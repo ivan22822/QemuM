@@ -5,6 +5,102 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
+sealed class WorkspaceSplit : SplitContainer {
+    Func<int> defaultWidth;
+    int minimumUserWidth, maximumUserWidth;
+    float scale = 1F;
+    bool applying, scaling, committingDrag;
+    internal int PreferredWidth { get; private set; }
+
+    public WorkspaceSplit() {
+        FixedPanel = FixedPanel.Panel1;
+        SplitterMoving += (sender, args) => {
+            int min, max;
+            if (!TryRange(out min, out max) || args.SplitX < min || args.SplitX > max) args.Cancel = true;
+        };
+        SplitterMoved += (sender, args) => {
+            if (committingDrag && !applying) RememberWidth();
+        };
+    }
+
+    internal void ConfigureWidth(Func<int> width, int preferred = 0, int minimum = 0, int maximum = 0) {
+        defaultWidth = width;
+        PreferredWidth = preferred;
+        minimumUserWidth = minimum;
+        maximumUserWidth = maximum;
+        ApplyWidth();
+    }
+
+    int Pixels(int width) { return (int)Math.Round(width * scale); }
+
+    bool TryRange(out int min, out int max) {
+        min = Panel1MinSize;
+        max = ClientSize.Width - Panel2MinSize - SplitterWidth;
+        if (max < min || Panel1Collapsed || Panel2Collapsed) return false;
+        if (maximumUserWidth > 0) max = Math.Max(min, Math.Min(max, Pixels(maximumUserWidth)));
+        return true;
+    }
+
+    void ApplyWidth() {
+        int min, max;
+        if (defaultWidth == null || applying || scaling || committingDrag || !TryRange(out min, out max)) return;
+        int logicalWidth = PreferredWidth > 0 ? PreferredWidth : defaultWidth();
+        if (maximumUserWidth > 0) logicalWidth = Math.Min(logicalWidth, maximumUserWidth);
+        SetDistance(Math.Max(min, Math.Min(max, Pixels(logicalWidth))));
+    }
+
+    void SetDistance(int distance) {
+        if (SplitterDistance == distance) return;
+        applying = true;
+        try { SplitterDistance = distance; }
+        finally { applying = false; }
+    }
+
+    void RememberWidth() { PreferredWidth = (int)Math.Round(SplitterDistance / scale); }
+
+    protected override void OnSizeChanged(EventArgs args) {
+        base.OnSizeChanged(args);
+        ApplyWidth();
+    }
+
+    protected override void ScaleControl(SizeF factor, BoundsSpecified specified) {
+        if ((specified & BoundsSpecified.Width) != 0) scale *= factor.Width;
+        scaling = true;
+        try { base.ScaleControl(factor, specified); }
+        finally { scaling = false; }
+        ApplyWidth();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs args) {
+        if (defaultWidth == null || args.KeyCode != Keys.Left && args.KeyCode != Keys.Right) {
+            base.OnKeyDown(args);
+            return;
+        }
+        args.Handled = true;
+        args.SuppressKeyPress = true;
+        int min, max;
+        if (!TryRange(out min, out max)) return;
+        int step = Pixels(16) * (args.KeyCode == Keys.Left ? -1 : 1);
+        int userMin = Math.Min(max, Math.Max(min, Pixels(minimumUserWidth)));
+        int position = Math.Max(userMin, Math.Min(max, SplitterDistance + step));
+        if (position == SplitterDistance) return;
+        SetDistance(position);
+        RememberWidth();
+    }
+
+    protected override void WndProc(ref Message message) {
+        // WinForms commits a native drag inside WM_LBUTTONUP; layout moves
+        // also raise SplitterMoved and must not replace the preference.
+        if (message.Msg != 0x0202 || IsSplitterFixed) {
+            base.WndProc(ref message);
+            return;
+        }
+        committingDrag = true;
+        try { base.WndProc(ref message); }
+        finally { committingDrag = false; }
+    }
+}
+
 // The scrollbar owns scroll position; the viewport owns measurement and clipping.
 // Neither component creates native scrollbars or changes Windows window styles.
 sealed class SlimScrollBar : Control {

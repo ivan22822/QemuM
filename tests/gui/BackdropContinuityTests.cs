@@ -42,10 +42,10 @@ static class BackdropContinuityTests {
                 Check(source.GetPixel(180,160).ToArgb()==Color.CornflowerBlue.ToArgb(),"blur worker always receives the original owner scene");
                 var effect=new Bitmap(source.Width,source.Height);using(var graphics=Graphics.FromImage(effect))graphics.Clear(Color.Lime);return effect;
             }))using(var entrance=new DialogEntrance(dialog)){
-                dialog.Show(owner);var ready=ReferenceDialogBackdrop.WaitFor(dialog);Wait(()=>ready.IsCompleted);
+                dialog.Show(owner);
                 var layer=owner.Controls.OfType<ReferenceBackdropSurface>().Single();
-                Check(layer.Blend==1&&dialog.Opacity==0,"background transition finishes before the first dialog frame");
-                Wait(()=>dialog.Opacity==1);
+                Check(layer.Visible&&layer.Blend==ReferenceBackdropSurface.InitialShade&&dialog.Opacity==0,"the shaded owner is painted before the first dialog frame");
+                Wait(()=>dialog.Opacity==1&&layer.Blend==1);
                 int visibilityChanges=0;layer.VisibleChanged+=(s,e)=>visibilityChanges++;int generation=layer.Generation;
                 owner.ClientSize=new Size(650,430);Wait(()=>layer.Generation>generation);
                 Check(layer.Visible&&visibilityChanges==0,"resize refresh never hides the painted background layer");
@@ -65,8 +65,9 @@ static class BackdropContinuityTests {
             }
             using(var dialog=new Form{ClientSize=new Size(170,120),StartPosition=FormStartPosition.Manual,Location=new Point(-2000,-2000)})
             using(var backdrop=new ReferenceDialogBackdrop(dialog,(source,sigma)=>(Bitmap)source.Clone()))using(var entrance=new DialogEntrance(dialog)){
-                dialog.Show(main);Wait(()=>ReferenceDialogBackdrop.WaitFor(dialog).IsCompleted);
+                dialog.Show(main);
                 var layer=main.Controls.OfType<ReferenceBackdropSurface>().Single();
+                Wait(()=>layer.Blend==1);
                 Check(layer.Bounds==main.ClientRectangle,"backdrop covers the full owner, including its docked header and footer: "+layer.Bounds+" vs "+main.ClientRectangle);
                 using(var displayed=new Bitmap(layer.Width,layer.Height)){
                     layer.DrawToBitmap(displayed,layer.ClientRectangle);displayed.Save(Path.Combine(output,"workspace-overlay.png"));

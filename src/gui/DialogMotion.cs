@@ -20,6 +20,12 @@ class MotionDialog : SmoothForm {
     DialogResult approvedResult;
     internal bool ClosingWithMotion { get { return closeApproved; } }
 
+    protected override bool ProcessDialogKey(Keys keyData) {
+        if (keyData != Keys.Escape || CancelButton != null) return base.ProcessDialogKey(keyData);
+        Close();
+        return true;
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs args) {
         if (closeApproved) {
             // WinForms re-enters on repeated WM_CLOSE and at final modal completion.
@@ -144,9 +150,8 @@ sealed class DialogEntrance : IDisposable, IMessageFilter {
             if (timing != null) timing.Mark("layout_start");
             form.PerformLayout();
             if (timing != null) timing.Mark("first_layout");
-            var backdrop = ReferenceDialogBackdrop.WaitFor(form);
-            if (Header == null) await backdrop;
-            else await Task.WhenAll(backdrop, Header.WhenPrepared());
+            ReferenceDialogBackdrop.PrepareFor(form);
+            if (Header != null) await Header.WhenPrepared();
             if (!IsCurrent(request)) return;
             if (!animate || liveInput || MotionPaint.Reduced || form.WindowState != FormWindowState.Normal) {
                 FinishOpening(); return;
@@ -284,15 +289,13 @@ sealed class DialogEntrance : IDisposable, IMessageFilter {
 }
 
 // Prepare the owner's visual response before expensive dialog constructors or
-// backend reads. The completed surface is transferred to the real dialog.
+// backend reads. The dialog adopts the shaded surface and prepares its blur.
 static class DialogLaunch {
     static readonly System.Collections.Generic.Dictionary<Form,Pending> pending=new System.Collections.Generic.Dictionary<Form,Pending>();
     sealed class Pending : IDisposable,IMessageFilter {
         internal readonly Form Owner;
         internal ReferenceBackdropSurface Surface;
         internal bool Executing,Disposed;
-        readonly Stopwatch fade= new Stopwatch();
-        TaskCompletionSource<bool> completed;
         public Pending(Form owner){Owner=owner;owner.FormClosed+=Cancel;owner.ClientSizeChanged+=Cancel;Application.AddMessageFilter(this);}
         void Cancel(object sender,EventArgs args){Dispose();}
         public bool PreFilterMessage(ref Message message){
@@ -302,42 +305,21 @@ static class DialogLaunch {
             if(message.Msg==0x100&&message.WParam.ToInt32()==(int)Keys.Escape)Dispose();
             return true;
         }
-        internal async Task<bool> Prepare(){
-            if(Program.TestMode)return true;
-            WindowFrame.PaintLive(Owner);
-            var original=WindowFrame.Capture(Owner);if(original==null)return true;
-            Surface=new ReferenceBackdropSurface{Bounds=Owner.ClientRectangle,BlockInput=true};
-            Surface.SetFrames(original,(Bitmap)original.Clone());Surface.Blend=0;
-            Owner.Controls.Add(Surface);Surface.BringToFront();Surface.Show();Surface.Update();
-            Bitmap effect=null;
-            try{
-                int dpi=Owner.DeviceDpi;
-                using(var work=(Bitmap)original.Clone())effect=await Task.Run(()=>MotionPaint.BlurBackdrop(work,10*dpi/96F));
-                if(Disposed)return false;
-                Surface.SetEffect(effect);effect=null;
-                completed=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                fade.Restart();
-                AnimationClock.Run(Surface,motion=>{
-                    if(Disposed)return false;
-                    float amount=motion?MotionPaint.Ease((float)fade.Elapsed.TotalMilliseconds/DialogEntrance.Duration,.2F,.8F,.2F,1):1;
-                    Surface.Blend=amount;
-                    if(amount>=1){Surface.Update();completed.TrySetResult(true);}
-                    return amount<1;
-                });
-                return await completed.Task;
-            }finally{if(effect!=null)effect.Dispose();}
+        internal async Task Prepare(){
+            if(Program.TestMode)return;
+            Surface=ReferenceBackdropSurface.ShowShade(Owner,true);
+            if(Surface!=null)await Task.Yield();
         }
         internal ReferenceBackdropSurface Take(){var surface=Surface;Surface=null;if(surface!=null)surface.BlockInput=false;return surface;}
         internal void ClearSurface(){if(Surface!=null){AnimationClock.Cancel(Surface);Surface.Dispose();Surface=null;if(!Owner.IsDisposed&&Owner.Visible)WindowFrame.PaintLive(Owner);}}
         public void Dispose(){
             if(Disposed)return;Disposed=true;Owner.FormClosed-=Cancel;Owner.ClientSizeChanged-=Cancel;Application.RemoveMessageFilter(this);
             Pending current;if(pending.TryGetValue(Owner,out current)&&Object.ReferenceEquals(current,this))pending.Remove(Owner);
-            if(completed!=null)completed.TrySetResult(false);
             ClearSurface();
         }
     }
-    internal static bool Defer(Form owner,Action action){Pending current;if(pending.TryGetValue(owner,out current)&&current.Executing)return false;Open(owner,()=>{action();return Task.FromResult(true);});return true;}
-    internal static void Open(Form owner,Func<Task> action){Open(owner,active=>action());}
+    internal static bool Defer(Form owner,Action action){Pending current;if(pending.TryGetValue(owner,out current)&&current.Executing)return false;Open(owner,_=>{action();return Task.FromResult(true);});return true;}
+    internal static void Open(Form owner,Func<Task> action){Open(owner,_=>action());}
     internal static async void Open(Form owner,Func<Func<bool>,Task> action){
         if(owner.IsDisposed||!owner.Visible||pending.ContainsKey(owner))return;
         // WinForms can uninstall its synchronization context after a modeless
@@ -346,10 +328,9 @@ static class DialogLaunch {
             System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         var request=new Pending(owner);pending.Add(owner,request);
         try{
-            bool prepared=false;
-            try{prepared=await request.Prepare();}
-            catch{request.ClearSurface();prepared=!request.Disposed;}
-            if(prepared&&!request.Disposed&&!owner.IsDisposed){request.Executing=true;await action(()=>!request.Disposed&&!owner.IsDisposed);}
+            try{await request.Prepare();}
+            catch{request.ClearSurface();}
+            if(!request.Disposed&&!owner.IsDisposed){request.Executing=true;await action(()=>!request.Disposed&&!owner.IsDisposed);}
         }
         catch(Exception error){request.Dispose();if(!owner.IsDisposed){if(Program.TestMode)throw;MessageBox.Show(owner,error.Message,"Открытие окна",MessageBoxButtons.OK,MessageBoxIcon.Warning);}}
         finally{Pending current;if(pending.TryGetValue(owner,out current)&&Object.ReferenceEquals(current,request))pending.Remove(owner);request.Dispose();}

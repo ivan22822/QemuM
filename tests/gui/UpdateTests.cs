@@ -24,6 +24,119 @@ static class UpdateTests {
         }
         return zip;
     }
+    const string RepairVersion="0.1.0-alpha.7";
+    static Feed RepairFeed(string zip,int build=5){
+        return new Feed{schema=1,min_launcher_protocol=1,version=RepairVersion,build=build,channel="alpha",
+            sha256=Core.Hash(zip),url=Core.Repository+"/releases/download/v"+RepairVersion+"/fixture.zip"};
+    }
+    static string RepairFixture(string parent,string name,string zip){
+        string root=Path.Combine(parent,name);
+        Directory.CreateDirectory(root);
+        Core.Activate(root,Core.Stage(zip,Core.Hash(zip),root));
+        Core.AtomicJson(Path.Combine(root,"runtime.json"),new RuntimeSettings());
+        Directory.CreateDirectory(Path.Combine(root,"data"));
+        File.WriteAllText(Path.Combine(root,"data","fixture-disk.txt"),"KEEP ORIGINAL DATA");
+        return root;
+    }
+    static string RepairTarget(string root){return Path.Combine(root,"versions",RepairVersion);}
+    static string RepairJournal(string root){return Path.Combine(root,"repair.json");}
+    static string Quarantine(string root,RepairIntent state){return Path.Combine(root,"repairs",state.id,"damaged");}
+    static void CheckFixtureData(string root){
+        Check(File.ReadAllText(Path.Combine(root,"data","fixture-disk.txt"))=="KEEP ORIGINAL DATA","repair preserves fixture VM data");
+    }
+    static void DamagedRepairTests(string parent){
+        string original=Make(parent,RepairVersion,build:5);
+        var feed=RepairFeed(original);
+        string root=RepairFixture(parent,"repair-extra",original);
+        string target=RepairTarget(root);
+        string extra=Path.Combine(target,"stand-library-ui.json");
+        File.WriteAllText(extra,"KEEP EXTRA FILE");
+        string activeHash=Core.Hash(Path.Combine(root,"active.json"));
+        Reject(()=>Core.VerifyDirectory(target),"strict launch rejects extra file");
+        Reject(()=>Core.RepairSameVersion(root,original,feed.sha256,expectedFeed:feed),"ordinary reinstall still rejects damaged folder");
+        Reject(()=>Core.RepairDamagedVersion(root,original,RepairFeed(original,6)),"explicit repair rejects archive build that differs from feed");
+        var wrongHash=RepairFeed(original);wrongHash.sha256=new string('0',64);
+        Reject(()=>Core.RepairDamagedVersion(root,original,wrongHash),"explicit repair rejects a bad ZIP checksum");
+        var wrongSource=RepairFeed(original);wrongSource.url="https://example.invalid/fixture.zip";
+        Reject(()=>Core.RepairDamagedVersion(root,original,wrongSource),"explicit repair rejects an unknown package source");
+        using(Core.Lock(root,"running.lock"))
+            Reject(()=>Core.RepairDamagedVersion(root,original,feed),"repair refuses while manager lock is held");
+        using(Core.Lock(root,"update.lock"))
+            Reject(()=>Core.RepairDamagedVersion(root,original,feed),"repair refuses while update lock is held");
+        Check(File.Exists(extra)&&!File.Exists(RepairJournal(root)),"refusals leave active directory and journal unchanged");
+        Core.RepairDamagedVersion(root,original,feed);
+        var state=Core.Read<RepairIntent>(RepairJournal(root));
+        string saved=Quarantine(root,state);
+        Check(state.old_manifest==state.new_manifest&&Core.VerifyDirectory(target).build==5,"same manifest still replaces damaged folder");
+        Check(File.ReadAllText(Path.Combine(saved,"stand-library-ui.json"))=="KEEP EXTRA FILE","original folder is quarantined intact");
+        Core.RepairDamagedVersion(root,original,feed);
+        Check(Core.Read<RepairIntent>(RepairJournal(root)).id==state.id,"repeat resumes the same verified transaction");
+        Reject(()=>Core.Rollback(root,RepairVersion),"failed repair cannot roll back to a damaged copy");
+        Reject(()=>Core.RecoverRepair(root),"failed first start blocks automatic retry");
+        Check(Core.Read<RepairIntent>(RepairJournal(root)).start_failed&&Directory.Exists(saved),"failed start and backup are retained");
+        Core.RepairDamagedVersion(root,original,feed);
+        var retry=Core.Read<RepairIntent>(RepairJournal(root));
+        Check(retry.id!=state.id&&Directory.Exists(saved)&&Directory.Exists(Quarantine(root,retry)),"explicit retry keeps both prior folders");
+        Core.CompleteRepair(root,RepairVersion);
+        Check(!File.Exists(RepairJournal(root))&&File.Exists(Path.Combine(root,"repairs",retry.id,"receipt.json")),"successful readiness completes the journal");
+        Check(Core.Hash(Path.Combine(root,"active.json"))==activeHash,"same-version recovery keeps active metadata");
+        CheckFixtureData(root);
+
+        string changed=RepairFixture(parent,"repair-changed",original);
+        string changedExe=Path.Combine(RepairTarget(changed),"App.exe");
+        File.WriteAllText(changedExe,"fixture mismatch");
+        Core.RepairDamagedVersion(changed,original,feed);
+        var changedState=Core.Read<RepairIntent>(RepairJournal(changed));
+        Check(File.ReadAllText(Path.Combine(Quarantine(changed,changedState),"App.exe"))=="fixture mismatch","modified file retained only in quarantine");
+        Core.CompleteRepair(changed,RepairVersion);
+
+        string busy=RepairFixture(parent,"repair-busy-file",original);
+        string busyExtra=Path.Combine(RepairTarget(busy),"held.txt");
+        File.WriteAllText(busyExtra,"KEEP OPEN FILE");
+        using(var open=new FileStream(busyExtra,FileMode.Open,FileAccess.Read,FileShare.Read)){
+            Reject(()=>Core.RepairDamagedVersion(busy,original,feed),"open file prevents moving application folder");
+            Check(File.Exists(busyExtra)&&File.Exists(RepairJournal(busy)),"blocked rename leaves original and resumable journal");
+        }
+        var busyState=Core.Read<RepairIntent>(RepairJournal(busy));
+        Core.RepairDamagedVersion(busy,original,feed);
+        Check(Core.VerifyDirectory(RepairTarget(busy)).build==5&&File.Exists(Path.Combine(Quarantine(busy,busyState),"held.txt")),
+            "retry after closing file resumes verified repair");
+        Core.CompleteRepair(busy,RepairVersion);
+        CheckFixtureData(busy);
+
+        foreach(bool firstMoveDone in new[]{false,true}){
+            string interrupted=RepairFixture(parent,firstMoveDone?"repair-after-move":"repair-before-move",original);
+            string interruptedTarget=RepairTarget(interrupted);
+            File.Delete(Path.Combine(interruptedTarget,"App.exe"));
+            string id=Guid.NewGuid().ToString("N");
+            Core.Stage(original,feed.sha256,interrupted,preparedId:id);
+            var intent=new RepairIntent{schema=2,id=id,version=RepairVersion,package_sha256=feed.sha256,
+                old_manifest=Core.Hash(Path.Combine(interruptedTarget,"package.json")),
+                new_manifest=Core.Hash(Path.Combine(interrupted,"staging","repair-"+id,"package.json"))};
+            Core.AtomicJson(RepairJournal(interrupted),intent);
+            string quarantine=Quarantine(interrupted,intent);
+            if(firstMoveDone){
+                Directory.CreateDirectory(Path.GetDirectoryName(quarantine));
+                Directory.Move(interruptedTarget,quarantine);
+                Directory.CreateDirectory(interruptedTarget);
+                Reject(()=>Core.RecoverRepair(interrupted),"recovery refuses to replace an unexpected destination");
+                Directory.Delete(interruptedTarget);
+            }
+            using(Core.Lock(interrupted,"running.lock"))
+            using(Core.Lock(interrupted,"update.lock")){
+                Check(Core.RecoverRepair(interrupted)&&Core.VerifyDirectory(interruptedTarget).build==5,
+                    firstMoveDone?"recovery completes after first move":"recovery completes before first move");
+                Check(Directory.Exists(quarantine)&&!File.Exists(Path.Combine(quarantine,"App.exe")),"missing-file copy is preserved");
+                Core.CompleteRepair(interrupted,RepairVersion);
+            }
+            CheckFixtureData(interrupted);
+        }
+
+        string badMetadata=RepairFixture(parent,"repair-bad-metadata",original);
+        Core.AtomicJson(Path.Combine(badMetadata,"active.json"),new Active{schema=1,current="../outside"});
+        Reject(()=>Core.RepairDamagedVersion(badMetadata,original,feed),"repair refuses a path outside the versions layout");
+        Check(Directory.Exists(RepairTarget(badMetadata))&&!File.Exists(RepairJournal(badMetadata)),"invalid metadata leaves version untouched");
+    }
     static void Main(string[] args){
         string root=Path.Combine(args[0],"update-"+Guid.NewGuid().ToString("N").Substring(0,12));Directory.CreateDirectory(root);
         try{
@@ -124,6 +237,7 @@ static class UpdateTests {
             Reject(()=>Core.VerifyDirectory(Path.GetDirectoryName(injected)),"unexpected installed code rejected");File.Delete(injected);
             File.WriteAllText(Path.Combine(root,"versions",one.version,"App.exe"),"tampered");
             Reject(()=>Core.VerifyDirectory(Path.Combine(root,"versions",one.version)),"tampered executable rejected");
+            DamagedRepairTests(root);
             File.WriteAllText(Path.Combine(args[0],"update-results.json"),"{\"passed\":"+count+"}");
         }catch(Exception error){File.WriteAllText(Path.Combine(args[0],"update-error.txt"),error.ToString());Environment.ExitCode=1;}
         // Fixtures remain under ignored build/test-results for inspection.

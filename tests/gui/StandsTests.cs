@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Drawing;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -24,26 +25,156 @@ static class StandsTests {
     }
     static void Check(bool ok,string message){if(trace!=null)File.AppendAllText(trace,message+Environment.NewLine);if(!ok)throw new Exception(message);checks++;}
     static void Wait(MainWindow main){var until=DateTime.UtcNow.AddSeconds(15);while((main.Busy||main.Reading||main.ModeSaving)&&DateTime.UtcNow<until){Application.DoEvents();System.Threading.Thread.Sleep(20);}Check(!main.Busy&&!main.Reading&&!main.ModeSaving&&main.TestError==null,"RPC did not complete cleanly: "+main.TestError);}
-    static void NetworkDialog(MainWindow main,Action<StandNetworkEditorWindow> interact){
-        bool handled=false;Exception failure=null;
+    static void NetworkDialog(MainWindow main,string scenario,Action<StandNetworkEditorWindow> interact,
+        Action<StandNetworkEditorWindow> observe=null){
+        StandNetworkEditorWindow editor=null;
+        bool clickReturned=false,closed=false;
+        Exception failure=null;
+        var deadline=Stopwatch.StartNew();
         using(var timer=new System.Windows.Forms.Timer{Interval=15}){
-            timer.Tick+=(sender,args)=>{
-                var editor=Application.OpenForms.OfType<StandNetworkEditorWindow>().FirstOrDefault(window=>window.Visible&&window.IsHandleCreated);
-                if(editor==null)return;timer.Stop();
-                try{interact(editor);}catch(Exception error){failure=error;editor.Close();}
-                handled=true;
+            Action<Exception> fail=error=>{
+                if(failure!=null)return;
+                failure=error;
+                File.AppendAllText(trace,scenario+" failure: "+error+Environment.NewLine);
+                timer.Stop();
+                var active=editor??Application.OpenForms.OfType<StandNetworkEditorWindow>()
+                    .FirstOrDefault(window=>window.Owner==main);
+                // End the nested modal loop even if a write is still pending.
+                if(active!=null&&!active.IsDisposed)active.Dispose();
             };
-            timer.Start();ConfigurationAction(main,"Сеть и соединения").PerformClick();
-            var until=DateTime.UtcNow.AddSeconds(15);
-            while(!handled&&DateTime.UtcNow<until){Application.DoEvents();System.Threading.Thread.Sleep(10);}
-            if(failure!=null)throw new Exception("Network dialog interaction failed",failure);
-            Check(handled,"network interaction waits for the asynchronously opened editor");
+            System.Threading.ThreadExceptionEventHandler asyncFailure=(sender,args)=>fail(args.Exception);
+            timer.Tick+=(sender,args)=>{
+                try{
+                    if(editor==null){
+                        var ready=Application.OpenForms.OfType<StandNetworkEditorWindow>()
+                            .SingleOrDefault(window=>window.Owner==main&&window.Modal&&window.Visible&&
+                                window.Opacity>0&&!window.ClosingWithMotion);
+                        if(ready!=null){
+                            editor=ready;
+                            editor.FormClosed+=(s,e)=>{closed=true;File.AppendAllText(trace,scenario+" closed"+Environment.NewLine);};
+                            deadline.Restart();
+                            File.AppendAllText(trace,scenario+" ready"+Environment.NewLine);
+                            interact(editor);
+                        }else if(deadline.ElapsedMilliseconds>=15000){
+                            throw new TimeoutException(scenario+" never reached a visible modal editor");
+                        }
+                    }else if(!closed){
+                        if(observe!=null)observe(editor);
+                        if(!closed&&deadline.ElapsedMilliseconds>=15000){
+                            bool saving=Field<bool>(editor,"busy");
+                            string notice=Field<Label>(editor,"errorNotice").Text;
+                            throw new TimeoutException(scenario+" did not close; saving="+saving+", manager busy="+main.Busy+
+                                ", visible="+editor.Visible+", message="+notice);
+                        }
+                    }else if(!clickReturned&&deadline.ElapsedMilliseconds>=15000){
+                        throw new TimeoutException(scenario+" closed but the open handler did not return");
+                    }
+                }catch(Exception error){fail(error);}
+            };
+            Application.ThreadException+=asyncFailure;
+            try{
+                timer.Start();
+                main.BeginInvoke((Action)(()=>{
+                    if(failure!=null)return;
+                    try{
+                        var open=ConfigurationAction(main,"Сеть и соединения");
+                        Check(open.CanSelect&&open.Enabled,scenario+" launch button accepts input");
+                        open.PerformClick();
+                        clickReturned=true;
+                    }catch(Exception error){fail(error);}
+                }));
+                while(failure==null&&!(closed&&clickReturned)){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+                if(failure!=null)throw new Exception("Network dialog interaction failed: "+scenario,failure);
+                Check(closed&&clickReturned,scenario+" returns after the editor closes");
+            }finally{Application.ThreadException-=asyncFailure;}
+        }
+    }
+
+    static void SubmitNetwork(StandNetworkEditorWindow editor){
+        var save=Field<Button>(editor,"saveButton");
+        Check(save.CanSelect&&save.Enabled,"network save button accepts input");
+        save.PerformClick();
+        Check(Field<bool>(editor,"busy")&&!save.Enabled,"network save starts one write and disables repeated input");
+        save.PerformClick();
+    }
+
+    static void NetworkCases(MainWindow main,string id,string folder){
+        var definition=Path.Combine(folder,"stands",id+".json");
+        var vm=Path.Combine(folder,"machines","test.json");
+        var parked=vm+".network-retry";
+        byte[] before=File.ReadAllBytes(definition);
+        int revision=J.N(J.Json().DeserializeObject(System.Text.Encoding.UTF8.GetString(before)),"revision");
+        NetworkDialog(main,"network cancel",editor=>{
+            var canvas=All(editor).OfType<StandTopologyCanvas>().Single();
+            typeof(StandTopologyCanvas).GetMethod("OnMouseDown",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(canvas,new object[]{new MouseEventArgs(MouseButtons.Left,1,70,75,0)});
+            typeof(StandTopologyCanvas).GetMethod("OnMouseMove",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(canvas,new object[]{new MouseEventArgs(MouseButtons.Left,1,105,120,0)});
+            typeof(StandTopologyCanvas).GetMethod("OnMouseUp",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(canvas,new object[]{new MouseEventArgs(MouseButtons.Left,1,105,120,0)});
+            if(Program.TestMode){
+                Field<WorkspaceTabs>(editor,"tabs").SelectedIndex=4;
+                Field<NumberInput>(editor,"delay").Value=1;
+            }
+            var cancel=All(editor).OfType<Button>().Single(button=>button.Text=="Отмена");
+            Check(cancel.CanSelect&&cancel.Enabled,"network cancel button accepts input");
+            cancel.PerformClick();
+        });
+        Check(before.SequenceEqual(File.ReadAllBytes(definition))&&StandDiagramLayout.Read(folder,id).ContainsKey("vm:test"),
+            "cancel leaves the stand byte-identical and keeps the separate diagram position");
+
+        bool retried=false;
+        try{
+            NetworkDialog(main,"network reopen and save",editor=>{
+                Field<WorkspaceTabs>(editor,"tabs").SelectedIndex=4;
+                Field<NumberInput>(editor,"delay").Value=2;
+                // The fixture deliberately makes one backend write fail
+                // before the store is touched. The same draft is retried.
+                File.Move(vm,parked);
+                SubmitNetwork(editor);
+            },editor=>{
+                if(Field<bool>(editor,"busy")||editor.ClosingWithMotion)return;
+                string message=Field<Label>(editor,"errorNotice").Text;
+                if(retried)throw new InvalidOperationException("Save retry did not close the editor: "+message);
+                Check(message.Contains("отсутствует")&&Field<Button>(editor,"saveButton").Enabled&&
+                    Field<NumberInput>(editor,"delay").Value==2,"failed network save leaves the editor and draft available: "+message);
+                Check(before.SequenceEqual(File.ReadAllBytes(definition)),"rejected write never updates the stand");
+                File.Move(parked,vm);
+                retried=true;
+                SubmitNetwork(editor);
+            });
+        }finally{if(File.Exists(parked))File.Move(parked,vm);}
+        Wait(main);
+        var saved=J.A(J.V(main.Backend.Call("stand_list"),"rows")).Single(row=>J.S(row,"id")==id);
+        Check(retried&&J.N(saved,"revision")==revision+1&&J.N(J.V(J.V(saved,"startup"),"test"),"delay")==2,
+            "retry persists the draft through one new backend revision");
+        Check(J.N(Field<object>(main,"selectedStand"),"revision")==revision+1,
+            "returning to the workspace displays the new revision");
+    }
+
+    static void NetworkOnly(string root,string python){
+        using(var main=new MainWindow(root,null,false,false)){
+            main.Backend=new Backend(root,python);
+            main.Backend.Open();
+            main.Show();
+            string id=Guid.NewGuid().ToString("N");
+            var saved=main.Backend.Call("stand_save",J.O("stand",J.O("id",id,"schema_version",1,"revision",0,
+                "name","Сеть тестового стенда","description","","members",new[]{"test"},"order",new[]{"test"},"links",new object[0]),"revision",0));
+            typeof(MainWindow).GetMethod("Fill",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,new[]{main.Backend.Call("list")});
+            All(main).OfType<CheckBox>().Single(c=>c.Text=="Режим стендов").Checked=true;
+            Wait(main);
+            typeof(MainWindow).GetMethod("SelectStandFolder",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,new[]{saved});
+            NetworkCases(main,id,root);
+            main.Close();
         }
     }
     [STAThread]static int Main(string[] args){
-        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Program.TestMode=true;
+        bool networkOnly=args.Contains("--network-only");
+        Application.SetUnhandledExceptionMode(networkOnly?UnhandledExceptionMode.CatchException:UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Program.TestMode=!args.Contains("--motion");
         trace=Path.Combine(args[1],"stands-progress.txt");File.WriteAllText(trace,"");
         try{
+            if(networkOnly){
+                NetworkOnly(args[0],args[2]);
+                File.WriteAllText(Path.Combine(args[1],"stands-results.json"),J.Json().Serialize(J.O("passed",checks,"network_only",true,"motion",!Program.TestMode)));
+                return 0;
+            }
             var multicast=J.O("id","lan","type","socket","mode","mcast","address","239.192.10.20","port",23456,"localaddr","127.0.0.1","model","e1000e","mac","52:54:00:00:00:01");
             string unchanged=J.Json().Serialize(multicast);
             using(var adapter=new NetworkAdapterDialog(multicast)){
@@ -236,17 +367,8 @@ static class StandsTests {
                 Check(J.S(J.A(J.V(main.Backend.Call("stand_list"),"rows"))[0],"name")=="Updated stand","edit survives RPC reread");
                 typeof(MainWindow).GetMethod("LoadStands",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,null);Wait(main);
                 Check(J.S(Field<object>(main,"selectedStand"),"id")==id&&J.S(Field<object>(main,"selectedStand"),"name")=="Updated stand","refresh retains selection and replaces stale metadata");
+                NetworkCases(main,id,args[0]);
                 byte[] standBefore=File.ReadAllBytes(Path.Combine(args[0],"stands",id+".json"));
-                NetworkDialog(main,editor=>{Check(All(editor).OfType<StandTopologyCanvas>().Count()==1,"network button opens one graph editor without a nested window");var canvas=All(editor).OfType<StandTopologyCanvas>().Single();
-                    typeof(StandTopologyCanvas).GetMethod("OnMouseDown",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(canvas,new object[]{new MouseEventArgs(MouseButtons.Left,1,70,75,0)});
-                    typeof(StandTopologyCanvas).GetMethod("OnMouseMove",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(canvas,new object[]{new MouseEventArgs(MouseButtons.Left,1,105,120,0)});
-                    typeof(StandTopologyCanvas).GetMethod("OnMouseUp",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(canvas,new object[]{new MouseEventArgs(MouseButtons.Left,1,105,120,0)});
-                    All(editor).OfType<Button>().Single(b=>b.Text=="Отмена").PerformClick();});
-                Check(standBefore.SequenceEqual(File.ReadAllBytes(Path.Combine(args[0],"stands",id+".json")))&&StandDiagramLayout.Read(args[0],id).ContainsKey("vm:test"),"cancelling network edits keeps stand byte-identical while local diagram placement persists");
-                NetworkDialog(main,editor=>{Field<WorkspaceTabs>(editor,"tabs").SelectedIndex=4;Field<NumberInput>(editor,"delay").Value=2;All(editor).OfType<Button>().Single(b=>b.Text=="Сохранить стенд").PerformClick();});Wait(main);
-                var savedNetwork=J.A(J.V(main.Backend.Call("stand_list"),"rows")).Single(row=>J.S(row,"id")==id);
-                Check(J.N(J.V(J.V(savedNetwork,"startup"),"test"),"delay")==2,"one-window network save persists startup settings through backend revision check");
-                standBefore=File.ReadAllBytes(Path.Combine(args[0],"stands",id+".json"));
                 main.BeginInvoke((Action)(()=>{
                     var form=Application.OpenForms.Cast<Form>().Single(f=>f.Text=="Соединения и запуск стенда");
                     Check(All(form).OfType<ThemedSelector>().Count()==3,"topology uses themed endpoint and readiness selectors");
@@ -307,7 +429,10 @@ static class StandsTests {
                 Check(!Field<Panel>(main,"standDetail").Controls.OfType<ScrollSurface>().Any(),"main stand pane has no outer scrolling");
                 Check(planButton.RectangleToScreen(planButton.ClientRectangle).Bottom<=main.RectangleToScreen(main.ClientRectangle).Bottom,"narrow view can scroll to the plan confirmation without another window");
                 using(var image=new Bitmap(main.Width,main.Height)){main.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(args[1],"stand-plan-narrow.png"));}
-                main.Size=normalSize;split.SplitterDistance=380;Application.DoEvents();
+                main.Size=normalSize;split.SplitterDistance=364;
+                typeof(Control).GetMethod("OnKeyDown",BindingFlags.NonPublic|BindingFlags.Instance)
+                    .Invoke(split,new object[]{new KeyEventArgs(Keys.Right)});
+                Application.DoEvents();
                 using(var image=new Bitmap(main.Width,main.Height)){main.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(args[1],"stands-folders.png"));}
                 toggle.Checked=false;Check(!Field<Panel>(main,"standDetail").Visible,"normal VM view restored");
                 Check(vm.SequenceEqual(File.ReadAllBytes(Path.Combine(args[0],"machines","test.json"))),"stand CRUD leaves VM byte-identical");

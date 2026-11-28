@@ -75,7 +75,7 @@ sealed class VirtualLibraryPanel : FlowLayoutPanel,IVirtualScrollContent {
   }
   Control control;if(shown.TryGetValue(key,out control))control.Focus();SelectedKey=key;if(activate&&model[index].Activate!=null)model[index].Activate();
  }
- internal void Navigate(string key,int delta){int index=model.FindIndex(row=>row.Key==key);if(index<0)index=0;index=Math.Max(0,Math.Min(model.Count-1,index+delta));if(model.Count>0)EnsureKeyVisible(model[index].Key,true);}
+ internal void Navigate(string key,int delta){if(model.Count==0)return;int index=model.FindIndex(row=>row.Key==key);index=index<0?(delta<0?model.Count-1:0):Math.Max(0,Math.Min(model.Count-1,index+delta));EnsureKeyVisible(model[index].Key,true);}
  protected override bool ProcessDialogKey(Keys keyData){
   if(virtualMode){Keys key=keyData&Keys.KeyCode;string current=SelectedKey;
    foreach(var pair in shown)if(pair.Value.ContainsFocus){current=pair.Key;break;}

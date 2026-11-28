@@ -125,9 +125,10 @@ static class MotionLifecycleTests {
     static void FailedGraphicsWorker(Form owner) {
         using (var dialog = new FixtureDialog((source, sigma) => { throw new IOException("synthetic blur failure"); })) {
             dialog.Show(owner);
-            Wait(() => dialog.Opacity == 1, "graphics failure releases entrance");
+            Wait(() => dialog.Opacity == 1 && dialog.Backdrop.LastError != null, "graphics failure releases entrance");
             Check(dialog.Backdrop.LastError.Contains("synthetic blur failure") &&
-                owner.Controls.OfType<ReferenceBackdropSurface>().All(layer => !layer.Visible), "background error falls back to native window");
+                owner.Controls.OfType<ReferenceBackdropSurface>().Any(layer => layer.Visible && layer.Snapshot == null &&
+                    layer.Blend == ReferenceBackdropSurface.InitialShade), "background error retains the same visible shade until close");
             dialog.Close();
             Wait(() => dialog.IsDisposed && GraphicsResources.Bytes("frame") == 0, "failed blur releases images");
         }

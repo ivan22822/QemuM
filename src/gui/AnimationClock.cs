@@ -1,19 +1,39 @@
-using System;using System.Collections.Generic;using System.Linq;using System.Windows.Forms;
+using System;using System.Collections.Generic;using System.Windows.Forms;
 
 // One UI-thread timer exists only while at least one visible transition needs frames.
 static class AnimationClock {
  [ThreadStatic]static Clock current;
  sealed class Entry {internal Control Owner;internal Func<bool,bool> Frame;internal EventHandler Disposed;}
  sealed class Clock {
-  internal readonly Timer Timer=new Timer{Interval=16};internal readonly Dictionary<Control,Entry> Entries=new Dictionary<Control,Entry>();internal long Frames;
+  // Request the minimum WinForms interval. Actual paint cadence still depends on the UI message loop.
+  internal readonly Timer Timer=new Timer{Interval=10};internal readonly Dictionary<Control,Entry> Entries=new Dictionary<Control,Entry>();internal long Frames;
+  readonly List<Entry> frameEntries=new List<Entry>();
+  bool ticking;
   internal Clock(){Timer.Tick+=(s,e)=>Tick();}
-  internal void Remove(Control owner){Entry entry;if(!Entries.TryGetValue(owner,out entry))return;Entries.Remove(owner);owner.Disposed-=entry.Disposed;if(Entries.Count==0)Timer.Stop();}
-  void Tick(){foreach(var entry in Entries.Values.ToArray()){Entry live;if(!Entries.TryGetValue(entry.Owner,out live)||!Object.ReferenceEquals(entry,live))continue;bool keep=false;try{Frames++;keep=entry.Frame(Allowed(entry.Owner));}finally{if((!keep||!Allowed(entry.Owner))&&Entries.TryGetValue(entry.Owner,out live)&&Object.ReferenceEquals(entry,live))Remove(entry.Owner);}}}
+  internal void Remove(Control owner,bool replacing=false){Entry entry;if(!Entries.TryGetValue(owner,out entry))return;Entries.Remove(owner);owner.Disposed-=entry.Disposed;if(!replacing&&Entries.Count==0)Timer.Stop();}
+  void Tick(){
+   if(ticking)return;
+   ticking=true;
+   try{
+    bool motion=!Program.TestMode&&!MotionPaint.Reduced;
+    frameEntries.AddRange(Entries.Values);
+    foreach(var entry in frameEntries){
+     Entry live;
+     if(!Entries.TryGetValue(entry.Owner,out live)||!Object.ReferenceEquals(entry,live))continue;
+     bool allowed=motion&&Visible(entry.Owner),keep=false;
+     try{Frames++;keep=entry.Frame(allowed);}
+     finally{if((!keep||!allowed)&&Entries.TryGetValue(entry.Owner,out live)&&Object.ReferenceEquals(entry,live))Remove(entry.Owner);}
+    }
+   }finally{frameEntries.Clear();ticking=false;}
+  }
  }
- static bool Allowed(Control owner){var form=owner.FindForm();return !owner.IsDisposed&&owner.IsHandleCreated&&owner.Visible&&!MotionPaint.Reduced&&!Program.TestMode&&(form==null||form.Visible&&form.WindowState!=FormWindowState.Minimized);}
+ static bool Visible(Control owner){var form=owner.FindForm();return !owner.IsDisposed&&owner.IsHandleCreated&&owner.Visible&&(form==null||form.Visible&&form.WindowState!=FormWindowState.Minimized);}
  internal static void Run(Control owner,Func<bool,bool> frame){
-  if(owner.IsDisposed)return;if(current==null)current=new Clock();current.Remove(owner);
-  if(!Allowed(owner)){frame(false);return;}var entry=new Entry{Owner=owner,Frame=frame};entry.Disposed=(s,e)=>current.Remove(owner);current.Entries.Add(owner,entry);owner.Disposed+=entry.Disposed;current.Timer.Start();
+  if(owner.IsDisposed)return;if(current==null)current=new Clock();
+  if(Program.TestMode||MotionPaint.Reduced||!Visible(owner)){current.Remove(owner);frame(false);return;}
+  current.Remove(owner,replacing:true);
+  var entry=new Entry{Owner=owner,Frame=frame};entry.Disposed=(s,e)=>current.Remove(owner);current.Entries.Add(owner,entry);owner.Disposed+=entry.Disposed;
+  if(!current.Timer.Enabled)current.Timer.Start();
  }
  internal static void Cancel(Control owner){if(current!=null)current.Remove(owner);}
  internal static int ActiveCount{get{return current==null?0:current.Entries.Count;}}

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -41,7 +41,7 @@ sealed partial class MainWindow {
     readonly HashSet<string> standOverviewPending=new HashSet<string>(StringComparer.Ordinal);
     int StandJobs;
     void LibraryPathSafe(string path){for(string p=Path.GetFullPath(path);!String.IsNullOrEmpty(p);p=Path.GetDirectoryName(p))if((File.Exists(p)||Directory.Exists(p))&&(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Настройки библиотеки через ссылки запрещены.");}
-    void InitStands(SplitContainer split,Panel header,Label title,Button add){
+    void InitStands(WorkspaceSplit split,Panel header,Label title,Button add){
         standLibraryTitle=title;standAdd=add;
         var toggle=new LibraryModeSwitch{Text="Режим стендов",AccessibleName="Переключить машины и стенды"};libraryMode=toggle;
         header.Height=175;search.Top=100;
@@ -50,15 +50,16 @@ sealed partial class MainWindow {
         add.Click+=(s,e)=>{if(standMode)EditStand(null);};
         split.Panel1.Resize+=(s,e)=>{int width=Math.Max(170,split.Panel1.ClientSize.Width-(int)(48*layoutScale));search.Width=width;searchButton.Left=Math.Max(96,header.ClientSize.Width-searchButton.Width-4);add.Width=width;};
         split.AccessibleName="Изменяемая ширина библиотеки";
-        split.TabStop=true;split.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Left||e.KeyCode==Keys.Right){split.SplitterDistance=Math.Max(220,Math.Min(split.SplitterDistance+(e.KeyCode==Keys.Right?16:-16),Math.Min(380,Math.Max(220,split.Width-427))));e.Handled=true;}};split.SplitterMoving+=(s,e)=>{if(e.SplitX>380*layoutScale)e.Cancel=true;};
+        split.TabStop=true;
         string prefs=Path.Combine(RootPath,"stand-library-ui.json");
         try{LibraryPathSafe(prefs);if(File.Exists(prefs)&&new FileInfo(prefs).Length<=65536)libraryPrefs=J.Json().DeserializeObject(File.ReadAllText(prefs));}catch(Exception error){standError="Не удалось прочитать настройки библиотеки: "+error.Message;}
         foreach(string id in J.A(J.V(libraryPrefs,"expanded")).Select(Convert.ToString))expandedStands.Add(id);
         restoreStand=J.S(libraryPrefs,"stand");
         selected=J.S(libraryPrefs,"machine",null);
-        Action arrangeLibrary=()=>{int reference=ClientSize.Width/layoutScale>=1300?265:ClientSize.Width/layoutScale<=1050?216:238;split.SplitterDistance=Math.Max(split.Panel1MinSize,Math.Min((int)(reference*layoutScale),Math.Max(split.Panel1MinSize,split.Width-split.Panel2MinSize-split.SplitterWidth)));};split.SizeChanged+=(s,e)=>arrangeLibrary();
-        Shown+=(s,e)=>{arrangeLibrary();toggle.Checked=J.B(libraryPrefs,"stands");};
-        FormClosed+=(s,e)=>{if(demo)return;try{LibraryPathSafe(prefs);Directory.CreateDirectory(RootPath);string temp=prefs+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(temp,J.Json().Serialize(J.O("machine",selected,"width",(int)(split.SplitterDistance/layoutScale),"stands",standMode,"stand",J.S(selectedStand,"id",restoreStand),"expanded",expandedStands.ToArray())));if(File.Exists(prefs))File.Replace(temp,prefs,null);else File.Move(temp,prefs);}finally{if(File.Exists(temp))File.Delete(temp);}}catch(Exception error){MessageBox.Show("Не удалось сохранить ширину и режим библиотеки: "+error.Message,"QemuM");}};
+        split.ConfigureWidth(()=>ClientSize.Width/layoutScale>=1300?265:ClientSize.Width/layoutScale<=1050?216:238,
+            J.N(libraryPrefs,"width"),minimum:220,maximum:380);
+        Shown+=(s,e)=>toggle.Checked=J.B(libraryPrefs,"stands");
+        FormClosed+=(s,e)=>{if(demo)return;try{LibraryPathSafe(prefs);Directory.CreateDirectory(RootPath);string temp=prefs+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(temp,J.Json().Serialize(J.O("machine",selected,"width",split.PreferredWidth,"stands",standMode,"stand",J.S(selectedStand,"id",restoreStand),"expanded",expandedStands.ToArray())));if(File.Exists(prefs))File.Replace(temp,prefs,null);else File.Move(temp,prefs);}finally{if(File.Exists(temp))File.Delete(temp);}}catch(Exception error){MessageBox.Show("Не удалось сохранить ширину и режим библиотеки: "+error.Message,"QemuM");}};
     }
     void LoadStands(){
         if(Backend==null){standError="Для стендов нужна фоновая служба.";RenderStands();return;}
@@ -373,10 +374,10 @@ sealed partial class MainWindow {
         standPlanNotice.ForeColor=standPendingForce?Theme.Red:Theme.Muted;standConfirmPlan.Text=standPendingForce?"Подтвердить остановку QEMU":"Подтвердить план";standConfirmPlan.Enabled=standDiscardPlan.Enabled=true;
         standIncludeExisting.Checked=J.V(plan,"include_existing") is bool && (bool)J.V(plan,"include_existing");standIncludeExisting.Enabled=false;
     }
-    void PlanStand(string id,string action,bool force=false,bool previewOnly=false){
+    void PlanStand(string id,string action,bool force=false,bool previewOnly=false,bool replacePreview=false){
         if(Backend==null||Busy||selectedStand==null||J.S(selectedStand,"id")!=id)return;
         if(standPendingPlan!=null){
-            if(standPendingId==id){standTabs.SelectedIndex=standPlanTabIndex;standPlanNotice.Text="Сначала подтверди или отмени текущий план. Затем можно выбрать другое действие.";return;}
+            if(standPendingId==id&&!replacePreview){standTabs.SelectedIndex=standPlanTabIndex;standPlanNotice.Text="Сначала подтверди или отмени текущий план. Затем можно выбрать другое действие.";return;}
             string old=J.S(standPendingPlan,"id");Run("Отменяю план предыдущего стенда…",()=>Backend.Call("stand_discard",J.O("plan_id",old)),value=>{standPendingPlan=null;standPendingId=null;PlanStand(id,action,force,previewOnly);});return;
         }
         bool include=action=="stop"&&standIncludeExisting!=null&&!standIncludeExisting.IsDisposed&&standIncludeExisting.Checked;

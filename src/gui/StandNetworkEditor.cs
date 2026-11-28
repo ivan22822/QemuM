@@ -70,8 +70,9 @@ sealed class StandNetworkEditorWindow : MotionDialog {
         canvas.ConnectionSelected+=(kind,index)=>{if(kind=="switch"){tabs.SelectedIndex=1;switchList.SelectedIndex=index;}else if(kind=="mcast"){tabs.SelectedIndex=2;multicastList.SelectedIndex=index;}else{tabs.SelectedIndex=0;linksList.SelectedIndex=index;}};
         canvas.VmSelected+=name=>{tabs.SelectedIndex=3;ShowAdaptersFor(name);};
         var graph=new ScrollSurface(canvas){BackColor=Theme.Bg};
-        var split=new SplitContainer{Dock=DockStyle.Fill,Size=new Size(1200,620),SplitterWidth=1,BackColor=Theme.Line};
-        split.Panel1MinSize=390;split.Panel2MinSize=390;split.SplitterDistance=540;split.AccessibleName="Ширина схемы и настроек";split.TabStop=true;split.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Left||e.KeyCode==Keys.Right){split.SplitterDistance=Math.Max(split.Panel1MinSize,Math.Min(split.Width-split.Panel2MinSize-split.SplitterWidth,split.SplitterDistance+(e.KeyCode==Keys.Right?16:-16)));e.Handled=true;}};
+        var split=new WorkspaceSplit{Dock=DockStyle.Fill,Size=new Size(1200,620),SplitterWidth=1,BackColor=Theme.Line,
+            Panel1MinSize=390,Panel2MinSize=390,AccessibleName="Ширина схемы и настроек",TabStop=true};
+        split.ConfigureWidth(()=>548);
         split.Panel1.BackColor=split.Panel2.BackColor=Theme.Bg;tabs.Dock=DockStyle.Fill;
         split.Panel1.Controls.Add(graph);split.Panel2.Controls.Add(tabs);snapshotStatus.Dock=DockStyle.Top;snapshotStatus.AutoSize=false;snapshotStatus.AutoEllipsis=true;snapshotStatus.Height=32;snapshotStatus.Padding=new Padding(18,6,8,0);snapshotStatus.TextChanged+=(s,e)=>snapshotStatus.AccessibleName=snapshotStatus.Text;split.Panel1.Controls.Add(snapshotStatus);
         var legend=Theme.Label("Схему можно перемещать мышью или Ctrl+стрелками. Расположение сохраняется отдельно; TCP, коммутатор и MCAST — после «Сохранить стенд».",9,Theme.Muted);
@@ -121,7 +122,7 @@ sealed class StandNetworkEditorWindow : MotionDialog {
 
     void ApplyNetworkReference(SplitContainer split,Control graph,Label legend,Control zoom,TableLayoutPanel footer){
         var header=Controls.OfType<ReferenceHeader>().Single();header.Present("Сеть и соединения · "+J.S(draft,"name"),"Изменения применяются после проверки и сохранения. Настройки отдельных VM не переписываются.","МЕНЕДЖЕР СЕТЕЙ");header.NetworkPresentation();
-        split.Padding=Padding.Empty;split.SplitterDistance=548;split.Panel1.Padding=new Padding(27,21,24,14);split.Panel1.BackColor=MotionPaint.Hex("#F3EFE7");split.Panel2.Padding=new Padding(26,13,26,15);tabs.NetworkPresentation();
+        split.Padding=Padding.Empty;split.Panel1.Padding=new Padding(27,21,24,14);split.Panel1.BackColor=MotionPaint.Hex("#F3EFE7");split.Panel2.Padding=new Padding(26,13,26,15);tabs.NetworkPresentation();
         split.Panel1.Controls.Clear();var left=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,BackColor=split.Panel1.BackColor,Margin=Padding.Empty};left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));foreach(var height in new[]{48,28,34})left.RowStyles.Add(new RowStyle(SizeType.Absolute,height));left.RowStyles.Add(new RowStyle(SizeType.Percent,100));left.RowStyles.Add(new RowStyle(SizeType.Absolute,28));left.RowStyles.Add(new RowStyle(SizeType.Absolute,49));
         legend.Dock=DockStyle.Fill;legend.Padding=Padding.Empty;legend.Margin=Padding.Empty;legend.Font=UiTypography.Make(10);snapshotStatus.Dock=DockStyle.Fill;snapshotStatus.Padding=Padding.Empty;snapshotStatus.Margin=Padding.Empty;snapshotStatus.Font=UiTypography.Make(9);left.Controls.Add(legend,0,0);left.Controls.Add(snapshotStatus,0,1);
         var labels=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=Padding.Empty};labels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));labels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));var a=Theme.Label("ВИРТУАЛЬНЫЕ МАШИНЫ",9,Theme.Accent);var b=Theme.Label("СЕТИ И СОЕДИНЕНИЯ",9,Theme.Muted);a.Dock=b.Dock=DockStyle.Fill;b.TextAlign=ContentAlignment.MiddleRight;labels.Controls.Add(a);labels.Controls.Add(b,1,0);left.Controls.Add(labels,0,2);

@@ -12,9 +12,13 @@ static class InstallTests {
     [DllImport("user32.dll")]static extern bool ShowWindow(IntPtr window,int command);
     delegate bool EnumProc(IntPtr window,IntPtr data);
     [DllImport("user32.dll")]static extern bool EnumWindows(EnumProc callback,IntPtr data);
+    [DllImport("user32.dll")]static extern bool EnumChildWindows(IntPtr parent,EnumProc callback,IntPtr data);
+    [DllImport("user32.dll")]static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr window,uint message,IntPtr wparam,StringBuilder text,uint flags,uint timeout,out IntPtr result);
     [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr window,StringBuilder name,int count);
-    [DllImport("user32.dll")]static extern IntPtr PostMessage(IntPtr window,int message,IntPtr wparam,IntPtr lparam);
+    [DllImport("user32.dll")]static extern bool PostMessage(IntPtr window,int message,IntPtr wparam,IntPtr lparam);
     static bool CloseOwnedFrontend(Process app){
         DateTime deadline=DateTime.UtcNow.AddSeconds(15);
         while(!app.HasExited&&DateTime.UtcNow<deadline){
@@ -24,7 +28,7 @@ static class InstallTests {
         return app.HasExited;
     }
     static void Check(bool value,string text){if(!value)throw new Exception(text);}
-    static int Main(string[] args){
+    [STAThread]static int Main(string[] args){
         string root=Path.Combine(args[0],"install-"+Guid.NewGuid().ToString("N").Substring(0,12));
         Process launcher=null,app=null;
         try{
@@ -34,6 +38,7 @@ static class InstallTests {
             var installer=System.Reflection.Assembly.LoadFile(Path.GetFullPath(args[8]));
             Check(ResourceHash(installer,"app.zip")==Core.Hash(args[1]),"published Setup embeds the exact checked app package");
             Check(ResourceHash(installer,"QemuM.exe")==Core.Hash(args[9]),"published Setup embeds the new root launcher");
+            Check(ResourceHash(installer,"QemuM-Refresh.exe")==Core.Hash(args[10]),"Setup embeds the exact recovery executable");
             }
             SetupCore.ExtractPython(args[3],Path.Combine(root,"runtime","python"));
             if(args.Length>6&&!String.IsNullOrEmpty(args[6])){var previous=Core.Stage(args[6],Core.Hash(args[6]),root);Core.Activate(root,previous);}
@@ -108,12 +113,111 @@ static class InstallTests {
             Check(File.ReadAllText(Path.Combine(root,"data","future-frontend.txt"))=="protocol-1","different frontend works without Python");
             Check(Core.Current(root).current==future.version,"replacement frontend acknowledged readiness");
             Check(Core.Current(root).previous==package.version,"previous implementation retained");
-            File.WriteAllText(Path.Combine(args[0],"install-results.json"),"{\"passed\":"+(setupVerified?19:17)+",\"existing_installation_touched\":false,\"pending_journal_preserved\":true,\"setup_payload_verified\":"+(setupVerified?"true":"false")+",\"same_version_patch_discovered\":true}");
+            if(setupVerified)InstalledRefresh(args[0],args[8],args[10],args[1],args[3]);
+            File.WriteAllText(Path.Combine(args[0],"install-results.json"),"{\"passed\":"+(setupVerified?20:17)+",\"existing_installation_touched\":false,\"pending_journal_preserved\":true,\"setup_payload_verified\":"+(setupVerified?"true":"false")+",\"installed_refresh_verified\":"+(setupVerified?"true":"false")+",\"same_version_patch_discovered\":true}");
             return 0;
         }catch(Exception error){File.WriteAllText(Path.Combine(args[0],"install-error.txt"),error.ToString());return 1;}
         finally{
             if(app!=null){if(!app.HasExited)app.Kill();app.Dispose();}
             if(launcher!=null){if(!launcher.HasExited)launcher.Kill();launcher.Dispose();}
+        }
+    }
+    static string WindowText(IntPtr window){
+        var text=new StringBuilder(256);IntPtr result;
+        SendMessageTimeout(window,0x000D,new IntPtr(text.Capacity),text,2,150,out result);
+        return text.ToString();
+    }
+    static IntPtr FindWindow(int pid,Func<IntPtr,bool> match){
+        IntPtr found=IntPtr.Zero;
+        EnumWindows((window,data)=>{
+            uint owner;GetWindowThreadProcessId(window,out owner);
+            if(owner!=(uint)pid||!match(window))return true;
+            found=window;return false;
+        },IntPtr.Zero);
+        return found;
+    }
+    static IntPtr WaitWindow(Process process,Func<IntPtr,bool> match,string reason){
+        var timer=Stopwatch.StartNew();
+        while(timer.ElapsedMilliseconds<20000&&!process.HasExited){
+            IntPtr result=FindWindow(process.Id,match);
+            if(result!=IntPtr.Zero)return result;
+            Thread.Sleep(80);
+        }
+        throw new IOException(reason);
+    }
+    static void ClickFixtureButton(Process process,string text){
+        IntPtr button=IntPtr.Zero;
+        WaitWindow(process,window=>{
+            EnumChildWindows(window,(child,data)=>{
+                if(!IsWindowEnabled(child)||WindowText(child)!=text)return true;
+                button=child;return false;
+            },IntPtr.Zero);
+            return button!=IntPtr.Zero;
+        },"Refresh action not available: "+text);
+        Check(PostMessage(button,0x00F5,IntPtr.Zero,IntPtr.Zero),"could not click fixture button");
+    }
+    static void InstalledRefresh(string output,string setupPath,string refreshPath,string packagePath,string pythonZip){
+        string fixture=Path.Combine(output,"repair-"+Guid.NewGuid().ToString("N").Substring(0,8));
+        string root=Path.Combine(fixture,"custom install"),programs=Path.Combine(fixture,"Start Menu");
+        Directory.CreateDirectory(root);
+        var setup=System.Reflection.Assembly.LoadFile(Path.GetFullPath(setupPath));
+        SetupCore.ExtractPython(pythonZip,Path.Combine(root,"runtime","python"));
+        Package installed;
+        using(Core.Lock(root,"update.lock"))installed=SetupCore.InstallApplication(root,"",item=>{},setup);
+        string refresh=Path.Combine(root,"QemuM-Refresh.exe"),target=Path.Combine(root,"versions",installed.version);
+        Check(Core.Hash(refresh)==Core.Hash(refreshPath),"installed Refresh matches built executable");
+        Check(Core.Hash(Path.Combine(root,"downloads","app.zip"))==Core.Hash(packagePath),"retained archive matches release package");
+        Check(!File.Exists(Path.Combine(target,"QemuM-Refresh.exe")),"Refresh is installed outside the version");
+        SetupCore.Shortcut(root,programs);
+        string link=Path.Combine(programs,"QemuM Alpha","QemuM — восстановление.lnk");
+        Check(SetupCore.ShortcutMatches(link,refresh,"--check-updates --install-root "+Quote(root)),
+            "recovery shortcut stores the installed executable and exact quoted custom path");
+        string data=Path.Combine(root,"data","fixture-data.txt"),extra=Path.Combine(target,"stand-library-ui.json");
+        File.WriteAllText(data,"PRESERVE VM DATA");
+        string dataHash=Core.Hash(data);
+        File.WriteAllText(extra,"PRESERVE EXTRA FILE");
+        Process updater=null,app=null;
+        try{
+            updater=Process.Start(new ProcessStartInfo(link){UseShellExecute=true,WindowStyle=ProcessWindowStyle.Hidden});
+            Check(updater!=null&&String.Equals(updater.MainModule.FileName,refresh,StringComparison.OrdinalIgnoreCase),
+                "launched the fixture shortcut into the installed Refresh");
+            ClickFixtureButton(updater,"Восстановить установку");
+            IntPtr dialog=WaitWindow(updater,window=>{
+                var name=new StringBuilder(64);GetClassName(window,name,64);
+                return name.ToString()=="#32770"&&WindowText(window)=="QemuM";
+            },"repair confirmation did not open");
+            Check(PostMessage(dialog,0x111,new IntPtr(1),IntPtr.Zero),"could not confirm fixture repair");
+            ClickFixtureButton(updater,"Запустить менеджер");
+            Check(updater.WaitForExit(15000),"Refresh exits after handing off startup");
+            string expected=Path.Combine(target,"VMManager.exe");
+            var time=Stopwatch.StartNew();
+            bool ready=false;
+            while(time.ElapsedMilliseconds<20000){
+                if(app==null)foreach(var candidate in Process.GetProcessesByName("VMManager")){
+                    try{if(String.Equals(candidate.MainModule.FileName,expected,StringComparison.OrdinalIgnoreCase)){app=candidate;continue;}}
+                    catch(System.ComponentModel.Win32Exception){}
+                    catch(InvalidOperationException){}
+                    catch(NullReferenceException){}
+                    candidate.Dispose();
+                }
+                if(app!=null&&app.MainWindowHandle!=IntPtr.Zero)ShowWindow(app.MainWindowHandle,0);
+                string health=Path.Combine(root,"health");
+                if(app!=null&&Directory.Exists(health)&&Directory.GetFiles(health,"*.ready").Any()){ready=true;break;}
+                Thread.Sleep(100);
+            }
+            Check(ready,"restored frontend reached readiness from the shortcut flow");
+            ShowWindow(app.MainWindowHandle,5);
+            Check(app.CloseMainWindow()&&CloseOwnedFrontend(app),"close restored fixture frontend");
+            var receiptTime=Stopwatch.StartNew();
+            string journal=Path.Combine(root,"repair.json");
+            while(File.Exists(journal)&&receiptTime.ElapsedMilliseconds<10000)Thread.Sleep(80);
+            Check(!File.Exists(journal)&&Core.VerifyDirectory(target).build==installed.build,"repaired package remains active");
+            string preserved=Directory.EnumerateFiles(Path.Combine(root,"repairs"),"stand-library-ui.json",SearchOption.AllDirectories).Single();
+            Check(File.ReadAllText(preserved)=="PRESERVE EXTRA FILE"&&Core.Hash(data)==dataHash,"quarantine and VM data remain intact");
+            Check(Directory.GetFiles(Path.Combine(root,"downloads"),"*.zip").Length==1,"repair uses the retained app ZIP");
+        }finally{
+            if(updater!=null){if(!updater.HasExited)updater.Kill();updater.Dispose();}
+            if(app!=null){if(!app.HasExited)app.Kill();app.Dispose();}
         }
     }
     static string Quote(string value){return "\""+value.Replace("\"","\\\"")+"\"";}

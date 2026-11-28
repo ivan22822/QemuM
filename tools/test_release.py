@@ -20,6 +20,7 @@ def main():
     output = ROOT / 'build' / 'test-results'
     output.mkdir(parents=True, exist_ok=True)
     exe = ROOT / 'build' / 'tests' / 'InstallTests.exe'
+    exe.parent.mkdir(parents=True, exist_ok=True)
     compile_launcher(exe, 'InstallTests',
                      [ROOT / 'tests' / 'gui' / 'InstallTests.cs', LAUNCHER / 'Setup.cs'])
     # The source checkout can be much deeper than a normal installation root.
@@ -41,8 +42,9 @@ def main():
     subprocess.run([str(exe), str(output), str(OUT / f'QemuM-{VERSION}-app.zip'),
                     str(args.launcher.resolve()) if args.launcher else str(OUT / 'QemuM.exe'), str(args.python_archive.resolve()), '', str(future_zip),
                     str(args.previous_package.resolve()) if args.previous_package else '',str(same_zip),
-                    '' if args.patch else str(OUT/f'QemuM-{VERSION}-Setup.exe'),str(OUT/'QemuM.exe')],
-                   timeout=75, creationflags=HIDDEN, check=True)
+                   '' if args.patch else str(OUT/f'QemuM-{VERSION}-Setup.exe'),str(OUT/'QemuM.exe'),
+                   str(OUT/'QemuM-Refresh.exe')],
+                   timeout=140 if not args.patch else 75, creationflags=HIDDEN, check=True)
     print('Release install/startup test passed; existing installations untouched.')
 
 

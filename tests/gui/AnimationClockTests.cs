@@ -4,6 +4,42 @@ static class AnimationClockTests {
  static void Pump(int ms){var t=Stopwatch.StartNew();while(t.ElapsedMilliseconds<ms){Application.DoEvents();Thread.Sleep(5);}}
  static T Field<T>(object value,string name){return (T)value.GetType().GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(value);}
  static void Mouse(Control control,string action){typeof(Control).GetMethod(action,BindingFlags.NonPublic|BindingFlags.Instance).Invoke(control,new object[]{EventArgs.Empty});}
+ static void Dropdown(string title){
+  using(var form=new Form{ClientSize=new Size(520,550),StartPosition=FormStartPosition.Manual,Location=new Point(30,30)}){
+   var inspector=new ConfigurationInspector(title,()=>{});
+   foreach(string label in new[]{"Память","Процессор","ISO","Сеть"})inspector.Value(label,"Пример");
+   var disclosure=new ConfigurationDisclosure(inspector){Location=new Point(290,15)};
+   form.Controls.Add(disclosure);form.Show();
+   disclosure.Expanded=true;
+   var popup=Field<ToolStripDropDown>(disclosure,"popup");
+   var size=popup.ClientSize;
+   var start=popup.Location;
+   Check(popup.Visible&&size.Height>1,title+" popup has final layout immediately");
+   if(!MotionPaint.Reduced)
+    Check(popup.Opacity<1&&(popup.Region==null||popup.Region.IsVisible(size.Width/2,size.Height/2)),title+" starts transparent with its full content");
+   Pump(240);
+   Check(popup.ClientSize==size&&popup.Opacity==1,title+" settles without changing layout");
+   if(!MotionPaint.Reduced)
+    Check(popup.Left==start.X&&popup.Top-start.Y==8,title+" slides down eight pixels");
+   disclosure.Expanded=false;
+   if(!MotionPaint.Reduced)Check(popup.Visible&&AnimationClock.Running,title+" remains visible while closing animates");
+   Pump(190);
+   Check(!popup.Visible&&popup.Opacity==1&&!AnimationClock.Running,title+" completes the closing animation");
+   disclosure.Expanded=true;disclosure.Expanded=false;Pump(40);
+   Check(!popup.Visible&&popup.Opacity==1&&AnimationClock.ActiveCount==0,title+" rapid close resets opacity and cancels motion");
+   Program.TestMode=true;disclosure.Expanded=true;
+   Check(!AnimationClock.Running&&popup.Opacity==1,title+" can open in one frame");
+   Program.TestMode=false;form.Close();
+  }
+ }
+ static double TimerGap(int interval){
+  using(var timer=new System.Windows.Forms.Timer{Interval=interval}){
+   var watch=Stopwatch.StartNew();var gaps=new System.Collections.Generic.List<double>();double last=0;
+   timer.Tick+=(sender,args)=>{double now=watch.Elapsed.TotalMilliseconds;if(last>0)gaps.Add(now-last);last=now;};
+   timer.Start();Pump(420);timer.Stop();gaps.Sort();
+   Check(gaps.Count>=3,"timer ticks while the message loop is pumped");return gaps[gaps.Count/2];
+  }
+ }
  [STAThread]static int Main(string[] args){try{Application.EnableVisualStyles();Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Program.TestMode=false;
   using(var form=new Form{ClientSize=new Size(650,370),StartPosition=FormStartPosition.Manual,Location=new Point(-6000,-5000)}){
    var buttons=Enumerable.Range(0,20).Select(i=>new PolarButton{Text="Button "+i,Size=new Size(100,30),Location=new Point(i%5*110,i/5*40)}).ToArray();form.Controls.AddRange(buttons);form.Show();Pump(30);
@@ -22,6 +58,8 @@ static class AnimationClockTests {
   using(var form=new Form{ClientSize=new Size(650,350),StartPosition=FormStartPosition.Manual,Location=new Point(-6000,-5000)}){
    var header=new ReferenceHeader("Settings","Fixture","TEST");form.Controls.Add(header);form.Show();var time=Stopwatch.StartNew();while(!header.GhostReady&&time.ElapsedMilliseconds<5000)Pump(10);Check(header.GhostReady,"header prepares its static image");long frames=AnimationClock.Frames;Pump(250);Check(frames==AnimationClock.Frames&&!AnimationClock.Running,"static header has no continuous animation");form.Close();
   }
-  File.WriteAllText(Path.Combine(args[1],"animation-clock-results.json"),J.Json().Serialize(J.O("passed",checks,"system_reduced_motion",MotionPaint.Reduced,"active_after",AnimationClock.ActiveCount)));return 0;
+  Dropdown("Параметры VM");Dropdown("Участники стенда");
+  double oldGap=TimerGap(16),newGap=TimerGap(10);
+  File.WriteAllText(Path.Combine(args[1],"animation-clock-results.json"),J.Json().Serialize(J.O("passed",checks,"system_reduced_motion",MotionPaint.Reduced,"active_after",AnimationClock.ActiveCount,"timer_16_median_ms",oldGap,"timer_10_median_ms",newGap)));return 0;
  }catch(Exception error){File.WriteAllText(Path.Combine(args[1],"animation-clock-error.txt"),"After "+checks+" checks: "+error);return 1;}}
 }

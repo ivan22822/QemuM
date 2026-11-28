@@ -62,7 +62,8 @@ jobs:
       - name: Verify embedded installer package
         shell: pwsh
         run: |
-          $releaseDir = Join-Path (Get-Location) 'build/release/0.1.0-alpha.7/build.5'
+          $build = (Get-Content -Raw BUILD-NUMBER).Trim()
+          $releaseDir = Join-Path (Get-Location) "build/release/0.1.0-alpha.7/build.$build"
           $assembly = [System.Reflection.Assembly]::LoadFile((Join-Path $releaseDir 'QemuM-0.1.0-alpha.7-Setup.exe'))
           $stream = $assembly.GetManifestResourceStream('app.zip')
           if ($null -eq $stream) { throw 'Installer package resource is missing' }
@@ -92,7 +93,7 @@ jobs:
               (target/'previous.exe').write_bytes(archive.read('QemuM.Update.exe'))
       - name: Test isolated upgrade with the released updater
         if: env.PRIOR_VALIDATION_RELEASE != 'true'
-        run: python tools/test_release.py --patch --python-archive build/release-inputs/python.zip --previous-package build/release-inputs/previous.zip --launcher build/release-inputs/previous.exe
+        run: python tools/test_release.py --python-archive build/release-inputs/python.zip --previous-package build/release-inputs/previous.zip --launcher build/release-inputs/previous.exe
       - name: Publish verified application and updater feeds
         env:
           GH_TOKEN: ${{ github.token }}
@@ -102,4 +103,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: alpha7-build5-release
-          path: build/release/0.1.0-alpha.7/build.5/
+          path: build/release/0.1.0-alpha.7/build.6/

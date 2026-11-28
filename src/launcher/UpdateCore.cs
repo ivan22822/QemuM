@@ -41,12 +41,28 @@ namespace QemuM.Update {
         public string version {get;set;}
         public string old_manifest {get;set;}
         public string new_manifest {get;set;}
+        public string package_sha256 {get;set;}
+        public bool start_failed {get;set;}
     }
     public sealed class RuntimeSettings {
         public string python {get;set;}
         public string qemu_dir {get;set;}
     }
+    sealed class PackageDamage : IOException {
+        public readonly string Details;
+        public PackageDamage(string message,string details):base(message){Details=details;}
+    }
+    sealed class InstallationInspection {
+        public readonly Package Package;
+        public readonly PackageDamage Damage;
+        public readonly string ResumeId;
+        public InstallationInspection(Package package,PackageDamage damage=null,string resumeId=null){
+            Package=package;Damage=damage;ResumeId=resumeId;
+        }
+    }
     public static class Core {
+        const int DamagedRepairSchema=2;
+        const string DamagedStartFailed="Восстановленная сборка не запустилась. Прежняя папка сохранена. Повтори восстановление через QemuM-Refresh.exe.";
         public const int Protocol=1;
         public const string Repository="https://github.com/ivan22822/QemuM";
         public const string Api="https://api.github.com/repos/ivan22822/QemuM/releases?per_page=100";
@@ -101,7 +117,11 @@ namespace QemuM.Update {
         }
         public static void NoLinks(string path){
             for(string current=Path.GetFullPath(path);!String.IsNullOrEmpty(current);current=Path.GetDirectoryName(current)){
-                if((File.Exists(current)||Directory.Exists(current))&&(File.GetAttributes(current)&FileAttributes.ReparsePoint)!=0)
+                FileAttributes attributes;
+                try{attributes=File.GetAttributes(current);}
+                catch(FileNotFoundException){continue;}
+                catch(DirectoryNotFoundException){continue;}
+                if((attributes&FileAttributes.ReparsePoint)!=0)
                     throw new IOException("Установка через ссылки и перенаправленные каталоги запрещена.");
             }
         }
@@ -136,15 +156,64 @@ namespace QemuM.Update {
             if(!package.entrypoint.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||!package.files.ContainsKey(package.entrypoint))
                 throw new IOException("В пакете отсутствует программа запуска.");
         }
-        public static Package VerifyDirectory(string directory){
-            NoLinks(directory);var package=Read<Package>(Path.Combine(directory,"package.json"));Validate(package);
+        static Package PackageMetadata(string directory){
+            string manifest=Path.Combine(directory,"package.json");
+            NoLinks(manifest);
+            var package=Read<Package>(manifest);
+            Validate(package);
+            return package;
+        }
+        public static Package VerifyDirectory(string directory,bool describeDamage=false){
+            var package=PackageMetadata(directory);
+            var damage=InspectContents(directory,package,describeDamage);
+            if(damage!=null)throw damage;
+            return package;
+        }
+        // Only file-list and hash mismatches qualify as repairable damage.
+        // Access failures, unsafe paths and unreadable metadata still throw.
+        static PackageDamage InspectContents(string directory,Package package,bool describeDamage){
             var actual=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Inventory(directory,directory,actual);
-            if(!actual.SetEquals(package.files.Keys.Concat(new[]{"package.json"})))throw new IOException("Установленная версия содержит неожиданные файлы.");
-            foreach(var pair in package.files){
-                string path=Path.Combine(directory,Relative(pair.Key));NoLinks(path);CheckHash(Hash(path),pair.Value);
+            if(!actual.SetEquals(package.files.Keys.Concat(new[]{"package.json"}))){
+                if(!describeDamage)return new PackageDamage("Установленная версия содержит неожиданные файлы.",null);
+                var expected=new HashSet<string>(package.files.Keys,StringComparer.OrdinalIgnoreCase);
+                expected.Add("package.json");
+                var missing=expected.Where(name=>!actual.Contains(name));
+                var extra=actual.Where(name=>!expected.Contains(name));
+                var lines=new List<string>();
+                int missingCount=AppendDamage(lines,missing,"Отсутствует: ");
+                int extraCount=AppendDamage(lines,extra,"Лишний файл: ");
+                int hidden=missingCount+extraCount-lines.Count;
+                if(hidden>0)lines.Add("Не показано файлов: "+hidden);
+                string summary=missingCount==0?"В папке версии есть лишние файлы.":
+                    extraCount==0?"В папке версии отсутствуют файлы программы.":"В папке версии есть лишние и отсутствующие файлы.";
+                return new PackageDamage(summary,String.Join(Environment.NewLine,lines));
             }
-            return package;
+            foreach(var pair in package.files){
+                string path=Path.Combine(directory,Relative(pair.Key));NoLinks(path);
+                if(Hash(path)!=pair.Value)return describeDamage?
+                    new PackageDamage("Изменён файл программы.","Контрольная сумма не совпадает: "+DisplayPath(pair.Key)):
+                    new PackageDamage("Контрольная сумма не совпадает.",null);
+            }
+            return null;
+        }
+        static int AppendDamage(List<string> lines,IEnumerable<string> names,string prefix){
+            int count=0;
+            foreach(string name in names){
+                count++;
+                if(lines.Count<12)lines.Add(prefix+DisplayPath(name));
+            }
+            return count;
+        }
+        static string DisplayPath(string name){
+            const int limit=160;
+            var value=new StringBuilder(Math.Min(limit,name.Length));
+            foreach(char character in name.Take(limit)){
+                var category=Char.GetUnicodeCategory(character);
+                value.Append(Char.IsControl(character)||category==System.Globalization.UnicodeCategory.Format?'?':character);
+            }
+            if(name.Length>limit)value.Append('…');
+            return value.ToString();
         }
         static void Inventory(string root,string directory,HashSet<string> files){
             NoLinks(directory);
@@ -198,21 +267,31 @@ namespace QemuM.Update {
             if(state==null||state.schema!=1)throw new IOException("Повреждён указатель установленной версии.");
             Version(state.current);if(state.previous!=null)Version(state.previous);return state;
         }
-        static RepairIntent RepairState(string root){
+        static RepairIntent RepairState(string root,Active active=null){
             string path=Path.Combine(root,"repair.json");NoLinks(path);if(!File.Exists(path))return null;
             var state=Read<RepairIntent>(path);Guid id;
-            if(state==null||state.schema!=1||!Guid.TryParseExact(state.id,"N",out id)||!Regex.IsMatch(state.old_manifest??"","^[0-9a-f]{64}$")||!Regex.IsMatch(state.new_manifest??"","^[0-9a-f]{64}$"))throw new IOException("Повреждён журнал переустановки; файлы сохранены.");
-            Version(state.version);var current=Current(root);if(current==null||current.current!=state.version)throw new IOException("Версия изменилась во время переустановки.");return state;
+            if(state==null||(state.schema!=1&&state.schema!=DamagedRepairSchema)||!Guid.TryParseExact(state.id,"N",out id)||
+               !Regex.IsMatch(state.old_manifest??"","^[0-9a-f]{64}$")||!Regex.IsMatch(state.new_manifest??"","^[0-9a-f]{64}$")||
+               (state.schema==DamagedRepairSchema&&!Regex.IsMatch(state.package_sha256??"","^[0-9a-f]{64}$")))
+                throw new IOException("Повреждён журнал переустановки; файлы сохранены.");
+            Version(state.version);var current=active??Current(root);if(current==null||current.current!=state.version)throw new IOException("Версия изменилась во время переустановки.");return state;
         }
         static string RepairBackup(string root,RepairIntent state){return Path.Combine(root,"repairs",state.id,"previous");}
+        static string DamagedBackup(string root,RepairIntent state){return Path.Combine(root,"repairs",state.id,"damaged");}
+        static string PreparedRepair(string root,string id){return Path.Combine(root,"staging","repair-"+id);}
         static void VerifyManifest(string directory,string expected){VerifyDirectory(directory);CheckHash(Hash(Path.Combine(directory,"package.json")),expected);}
-        static void FinishRepair(string root,RepairIntent state){
+        static void SaveRepairReceipt(string root,RepairIntent state){
             string folder=Path.Combine(root,"repairs",state.id);NoLinks(folder);Directory.CreateDirectory(folder);
-            AtomicJson(Path.Combine(folder,"receipt.json"),state);File.Delete(Path.Combine(root,"repair.json"));
+            AtomicJson(Path.Combine(folder,"receipt.json"),state);
+        }
+        static void FinishRepair(string root,RepairIntent state){
+            SaveRepairReceipt(root,state);
+            File.Delete(Path.Combine(root,"repair.json"));
         }
         // Caller holds both running.lock and update.lock, including during recovery.
         public static bool RecoverRepair(string root){
             var state=RepairState(root);if(state==null)return false;
+            if(state.schema==DamagedRepairSchema)return RecoverDamagedRepair(root,state);
             string target=Path.Combine(root,"versions",state.version),backup=RepairBackup(root,state);NoLinks(target);NoLinks(backup);
             if(Directory.Exists(target)){
                 string hash=Hash(Path.Combine(target,"package.json"));
@@ -221,6 +300,149 @@ namespace QemuM.Update {
                 VerifyManifest(target,state.old_manifest);FinishRepair(root,state);return false;
             }
             VerifyManifest(backup,state.old_manifest);Directory.Move(backup,target);FinishRepair(root,state);return false;
+        }
+        static void VerifyStoredManifest(string directory,string expected){
+            string path=Path.Combine(directory,"package.json");
+            NoLinks(path);
+            CheckHash(Hash(path),expected);
+        }
+        static RuntimeSettings RepairRuntime(string root){
+            string path=Path.Combine(root,"runtime.json");
+            NoLinks(path);
+            var runtime=Read<RuntimeSettings>(path);
+            if(runtime==null)throw new IOException("Повреждены параметры установки.");
+            return runtime;
+        }
+        static Package PendingRepairPackage(string root,RepairIntent state){
+            string prepared=PreparedRepair(root,state.id);
+            NoLinks(prepared);
+            string directory=Directory.Exists(prepared)?prepared:Path.Combine(root,"versions",state.version);
+            VerifyStoredManifest(directory,state.new_manifest);
+            var package=PackageMetadata(directory);
+            if(package.version!=state.version)throw new IOException("Манифест не соответствует установленной версии.");
+            return package;
+        }
+        internal static InstallationInspection InspectInstallation(string root){
+            var active=Current(root);
+            if(active==null)return new InstallationInspection(null);
+            var pending=RepairState(root,active);
+            if(pending!=null&&pending.schema==DamagedRepairSchema&&!pending.start_failed){
+                RepairRuntime(root);
+                var package=PendingRepairPackage(root,pending);
+                return new InstallationInspection(package,
+                    new PackageDamage("Нужно завершить начатое восстановление.",null),pending.id);
+            }
+            string target=Path.Combine(root,"versions",active.current);
+            var installed=PackageMetadata(target);
+            if(installed.version!=active.current)throw new IOException("Манифест не соответствует установленной версии.");
+            var damage=InspectContents(target,installed,true);
+            if(damage!=null&&pending!=null&&pending.schema!=DamagedRepairSchema)
+                throw new IOException("Нужна проверка ранее начатой переустановки. Файлы сохранены.");
+            if(pending!=null&&pending.schema==DamagedRepairSchema&&pending.start_failed){
+                VerifyStoredManifest(target,pending.new_manifest);
+                damage=new PackageDamage("Восстановленная сборка не подтвердила запуск.",damage==null?null:damage.Details);
+            }
+            if(damage!=null)RepairRuntime(root);
+            return new InstallationInspection(installed,damage);
+        }
+        static void MoveRepairDirectory(string source,string destination){
+            NoLinks(source);NoLinks(destination);
+            try{Directory.Move(source,destination);}
+            catch(IOException error){throw new IOException("Замена папки не завершена. Закрой использующие её программы и повтори восстановление.",error);}
+            catch(UnauthorizedAccessException error){throw new IOException("Замена папки не завершена. Проверь доступ к папке установки и повтори восстановление.",error);}
+        }
+        static bool RecoverDamagedRepair(string root,RepairIntent state){
+            if(state.start_failed)throw new IOException(DamagedStartFailed);
+            string target=Path.Combine(root,"versions",state.version);
+            string backup=DamagedBackup(root,state);
+            string prepared=PreparedRepair(root,state.id);
+            NoLinks(target);NoLinks(backup);NoLinks(prepared);
+            if(Directory.Exists(backup)){
+                VerifyStoredManifest(backup,state.old_manifest);
+                if(Directory.Exists(target)){
+                    if(Directory.Exists(prepared))throw new IOException("Папка версии занята неизвестными файлами после прерывания восстановления.");
+                    VerifyManifest(target,state.new_manifest);
+                    return true;
+                }
+                VerifyManifest(prepared,state.new_manifest);
+                AssertNoStandOperations(root);
+                MoveRepairDirectory(prepared,target);
+                return true;
+            }
+            // Interruption before the first rename. Never move an unrelated folder.
+            VerifyStoredManifest(target,state.old_manifest);
+            Inventory(target,target,new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            VerifyManifest(prepared,state.new_manifest);
+            AssertNoStandOperations(root);
+            Directory.CreateDirectory(Path.GetDirectoryName(backup));
+            MoveRepairDirectory(target,backup);
+            MoveRepairDirectory(prepared,target);
+            return true;
+        }
+        // Explicit repair owns both locks. Ordinary reinstall keeps its strict check.
+        public static void RepairDamagedVersion(string root,string zip,Feed feed,Action<int,int> progress=null){
+            root=Path.GetFullPath(root);
+            ValidateFeed(feed);
+            NoLinks(root);
+            if(Current(root)==null)throw new IOException("Установка не найдена.");
+            using(Lock(root,"running.lock"))
+            using(Lock(root,"update.lock")){
+                RepairDamagedVersionLocked(root,zip,feed,progress);
+            }
+        }
+        internal static Package ResumeDamagedVersionLocked(string root,string id){
+            var pending=RepairState(root);
+            if(pending==null||pending.schema!=DamagedRepairSchema||pending.start_failed||pending.id!=id)
+                throw new IOException("Состояние восстановления изменилось. Нажми «Проверить».");
+            var package=PendingRepairPackage(root,pending);
+            RecoverDamagedRepair(root,pending);
+            return package;
+        }
+        internal static void RepairDamagedVersionLocked(string root,string zip,Feed feed,Action<int,int> progress,string bootstrapSource=null){
+            ValidateFeed(feed);
+            AssertNoStandOperations(root);
+            var active=Current(root);
+            if(active==null||active.current!=feed.version)throw new IOException("Для восстановления требуется пакет текущей версии.");
+            var runtime=RepairRuntime(root);
+            var pending=RepairState(root,active);
+            if(pending!=null){
+                if(pending.schema!=DamagedRepairSchema)
+                    throw new IOException("Сначала заверши ранее начатую переустановку.");
+                if(!pending.start_failed){
+                    if(pending.package_sha256!=feed.sha256)
+                        throw new IOException("Для продолжения восстановления нужен тот же проверенный пакет.");
+                    RecoverDamagedRepair(root,pending);
+                    return;
+                }
+            }
+            string target=Path.Combine(root,"versions",active.current);
+            var installed=PackageMetadata(target);
+            if(installed.version!=active.current)throw new IOException("Манифест не соответствует установленной версии.");
+            if(feed.build<installed.build)throw new IOException("Пакет восстановления старее установленной сборки.");
+            string oldManifest=Hash(Path.Combine(target,"package.json"));
+            if(pending!=null)CheckHash(oldManifest,pending.new_manifest);
+            if(InspectContents(target,installed,false)==null&&pending==null)
+                throw new IOException("Файлы программы целы. Используй обычную переустановку.");
+            string id=Guid.NewGuid().ToString("N");
+            var package=Stage(zip,feed.sha256,root,progress,id);
+            MatchFeed(package,feed);
+            if(package.requires_python&&String.IsNullOrWhiteSpace(runtime.python))
+                throw new IOException("В параметрах установки отсутствует путь к Python.");
+            string prepared=PreparedRepair(root,id);
+            var state=new RepairIntent{schema=DamagedRepairSchema,id=id,version=active.current,
+                old_manifest=oldManifest,new_manifest=Hash(Path.Combine(prepared,"package.json")),package_sha256=feed.sha256};
+            string backup=DamagedBackup(root,state);
+            NoLinks(backup);
+            Directory.CreateDirectory(Path.GetDirectoryName(backup));
+            VerifyStoredManifest(target,state.old_manifest);
+            AssertNoStandOperations(root);
+            // The stable loader must understand the new journal even if the
+            // process is interrupted immediately after the first rename.
+            if(bootstrapSource!=null)RefreshBootstrap(root,bootstrapSource);
+            if(pending!=null)SaveRepairReceipt(root,pending);
+            AtomicJson(Path.Combine(root,"repair.json"),state);
+            MoveRepairDirectory(target,backup);
+            MoveRepairDirectory(prepared,target);
         }
         public static bool RepairSameVersion(string root,string zip,string expectedHash,Action<int,int> progress=null,Feed expectedFeed=null){
             AssertNoStandOperations(root);
@@ -252,7 +474,13 @@ namespace QemuM.Update {
                 if(File.Exists(target))File.Replace(temporary,target,Path.Combine(backups,Guid.NewGuid().ToString("N")+".exe"));else File.Move(temporary,target);
             }finally{if(File.Exists(temporary))File.Delete(temporary);}
         }
-        public static void CompleteRepair(string root,string version){var state=RepairState(root);if(state!=null&&state.version==version){VerifyManifest(Path.Combine(root,"versions",version),state.new_manifest);FinishRepair(root,state);}}
+        public static void CompleteRepair(string root,string version){
+            var state=RepairState(root);
+            if(state==null||state.version!=version)return;
+            if(state.schema==DamagedRepairSchema&&state.start_failed)throw new IOException(DamagedStartFailed);
+            VerifyManifest(Path.Combine(root,"versions",version),state.new_manifest);
+            FinishRepair(root,state);
+        }
         public static void Activate(string root,Package package){
             AssertNoStandOperations(root);
             if(File.Exists(Path.Combine(root,"repair.json")))throw new IOException("Сначала заверши проверку переустановки текущей версии.");
@@ -272,8 +500,15 @@ namespace QemuM.Update {
             }
         }
         public static bool Rollback(string root,string failed){
-            AssertNoStandOperations(root);
             var repair=RepairState(root);
+            if(repair!=null&&repair.version==failed&&repair.schema==DamagedRepairSchema){
+                // Recording a failed boot does not move files or affect active
+                // stands. Never use the quarantined folder as a rollback target.
+                repair.start_failed=true;
+                AtomicJson(Path.Combine(root,"repair.json"),repair);
+                throw new IOException(DamagedStartFailed);
+            }
+            AssertNoStandOperations(root);
             if(repair!=null&&repair.version==failed){
                 string target=Path.Combine(root,"versions",failed),backup=RepairBackup(root,repair),rejected=Path.Combine(root,"repairs",repair.id,"rejected");
                 NoLinks(rejected);VerifyManifest(target,repair.new_manifest);VerifyManifest(backup,repair.old_manifest);

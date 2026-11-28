@@ -182,7 +182,7 @@ sealed partial class MainWindow : SmoothForm {
         // Status text changes inside a permanently reserved strip. Reads and
         // writes must never resize the workspace while a dialog is opening.
         bottom.Visible=true;
-        var content=new SplitContainer { Dock=DockStyle.Fill,Size=new Size(1000,600),SplitterWidth=1,IsSplitterFixed=true,BackColor=Theme.Line,Panel1MinSize=195,Panel2MinSize=420,SplitterDistance=238 };
+        var content=new WorkspaceSplit { Dock=DockStyle.Fill,Size=new Size(1000,600),SplitterWidth=1,IsSplitterFixed=true,BackColor=Theme.Line,Panel1MinSize=195,Panel2MinSize=420 };
         var left=new BufferedPanel { Dock=DockStyle.Fill,Padding=new Padding(14,25,14,20),BackColor=Theme.Panel };
         var libraryHeader=new Panel { Dock=DockStyle.Top,Height=175,BackColor=Theme.Panel };libraryHeaderPanel=libraryHeader;
         var category=Theme.Label("",8,Theme.Muted);category.Location=new Point(9,0);category.Visible=false;
@@ -191,7 +191,7 @@ sealed partial class MainWindow : SmoothForm {
         search.Dock=DockStyle.None;search.SetBounds(9,80,208,40);search.AccessibleName="Поиск машин";
         search.TextChanged+=(sender,args)=>{searchDebounce.Stop();if(rows.Count<100&&stands.Count<100)RenderCards();else searchDebounce.Start();};
         search.Visible=true;searchOpen=true;searchButton=Theme.Button("Поиск",()=>SetSearchVisible(!searchOpen));searchButton.AccessibleName="Открыть или закрыть поиск";searchButton.AutoSize=false;searchButton.MinimumSize=Size.Empty;searchButton.SetBounds(132,0,90,32);searchButton.Padding=Padding.Empty;searchButton.BackColor=Theme.Panel;
-        searchButton.Visible=false;KeyPreview=true;KeyDown+=(sender,args)=>{if(args.Control&&args.KeyCode==Keys.F){SetSearchVisible(true);args.Handled=true;args.SuppressKeyPress=true;}else if(args.KeyCode==Keys.Escape&&searchOpen){if(search.Text.Length>0)search.Text="";else SetSearchVisible(false);args.Handled=true;args.SuppressKeyPress=true;}};
+        searchButton.Visible=false;KeyPreview=true;KeyDown+=(sender,args)=>{if(args.Control&&args.KeyCode==Keys.F){SetSearchVisible(true);args.Handled=true;args.SuppressKeyPress=true;}};
         var libraryTips=new ToolTip(uiComponents);libraryTips.SetToolTip(searchButton,"Поиск · Ctrl+F; закрытие очищает фильтр");
         libraryHeader.Controls.Add(category);libraryHeader.Controls.Add(library);libraryHeader.Controls.Add(libraryCount);libraryHeader.Controls.Add(search);
         cards.WrapContents=false;cards.BackColor=Theme.Panel;
@@ -404,8 +404,8 @@ sealed partial class MainWindow : SmoothForm {
     LibraryCard MachineCard(object row){
         string name=J.S(row,"name"),label=J.S(J.V(row,"data"),"label",name);var card=new LibraryCard(name,label,Theme.VmColor(row)){Width=Math.Max(170,cards.Width),BackColor=name==selected?Theme.Card:Theme.Panel};
         try{string choice=Visuals.Choice(name);var distro=Visuals.Resolve(choice,J.V(row,"data"),name,false);card.Logo=Visuals.AcquireLogo(distro,Math.Max(24,24*DeviceDpi/96));if(choice=="auto")card.ReferenceIcon=distro!=null&&distro.Id=="kali"?"layers":distro!=null&&distro.Id=="tails"?"shield":"cpu";}catch{card.ReferenceIcon="cpu";}card.SetStatus(State(name));
-        EventHandler select=(sender,args)=>SelectVm(name);card.Click+=select;card.DoubleClick+=select;
-        card.KeyDown+=(sender,args)=>{if(args.KeyCode==Keys.Enter||args.KeyCode==Keys.Space){SelectVm(name);args.Handled=true;}else if(args.KeyCode==Keys.Up||args.KeyCode==Keys.Down){var panel=(VirtualLibraryPanel)cards;if(panel.VirtualMode)panel.Navigate("vm/"+name,args.KeyCode==Keys.Up?-1:1);else{var items=cards.Controls.OfType<LibraryCard>().ToArray();int index=Array.IndexOf(items,card)+(args.KeyCode==Keys.Up?-1:1);if(index>=0&&index<items.Length){items[index].Focus();SelectVm(Convert.ToString(items[index].Tag));}}args.Handled=true;}};
+        EventHandler select=(sender,args)=>{card.Focus();SelectVm(name);};card.Click+=select;card.DoubleClick+=select;
+        card.KeyDown+=(sender,args)=>{if(args.KeyCode==Keys.Space){SelectVm(name);args.Handled=true;args.SuppressKeyPress=true;}};
         foreach(Control control in card.Controls){control.Click+=select;control.DoubleClick+=select;}return card;
     }
     internal void SaveAppearanceAfterOperation(string name,string choice){
@@ -505,13 +505,57 @@ sealed partial class MainWindow : SmoothForm {
         Activate();
     }
     public void OpenLogs(string name) { if(name==null)return;LogsWindow window;if(logs.TryGetValue(name,out window)&&!window.IsDisposed){window.Activate();return;}window=new LogsWindow(this,name);logs[name]=window;window.FormClosed+=(sender,args)=>logs.Remove(name);window.Show(); }
-    public void StartVm(string name,object snapshot=null) {
+    protected override bool ProcessCmdKey(ref Message message,Keys keyData) {
+        Control row=Control.FromChildHandle(message.HWnd);
+        while(row!=null&&row.Parent!=cards)row=row.Parent;
+        if((row!=null||cards.ContainsFocus||Focused||ActiveControl==null)&&(keyData==Keys.Up||keyData==Keys.Down||keyData==Keys.Enter)){
+            if(keyData!=Keys.Enter)NavigateLibrary(keyData==Keys.Up?-1:1,row);
+            else if((message.LParam.ToInt64()&0x40000000)==0)StartLibrarySelection();
+            return true;
+        }
+        return base.ProcessCmdKey(ref message,keyData);
+    }
+    protected override bool ProcessDialogKey(Keys keyData){
+        if(keyData!=Keys.Escape)return base.ProcessDialogKey(keyData);
+        Close();
+        return true;
+    }
+    void NavigateLibrary(int direction,Control source){
+        string key=standMode?(standSelectedVm!=null?"member/"+standSelectedParent+"/"+standSelectedVm:
+            "stand/"+J.S(selectedStand,"id")):"vm/"+selected;
+        var library=(VirtualLibraryPanel)cards;
+        if(library.VirtualMode){library.Navigate(key,direction);return;}
+        var items=cards.Controls.Cast<Control>().Where(c=>c.Visible&&(c is LibraryCard||c is StandTreeButton)).ToArray();
+        if(items.Length==0)return;
+        int index=source==null?Array.FindIndex(items,c=>c.ContainsFocus):Array.IndexOf(items,source);
+        if(index<0)index=Array.FindIndex(items,c=>{
+            var member=c as StandMemberButton;
+            if(member!=null)return member.StandId==standSelectedParent&&member.VmName==standSelectedVm;
+            return c is StandFolderButton?selectedStand!=null&&J.S(c.Tag,"id")==J.S(selectedStand,"id"):Equals(c.Tag,selected);
+        });
+        var next=items[index<0?(direction<0?items.Length-1:0):Math.Max(0,Math.Min(items.Length-1,index+direction))];
+        next.Focus();
+        if(next.Top<libraryScroll.ScrollOffset)libraryScroll.ScrollOffset=next.Top;
+        else if(next.Bottom>libraryScroll.ScrollOffset+libraryScroll.ClientSize.Height)
+            libraryScroll.ScrollOffset=next.Bottom-libraryScroll.ClientSize.Height;
+        var standButton=next as StandTreeButton;
+        if(standButton!=null)standButton.PerformClick();
+        else SelectVm(Convert.ToString(next.Tag));
+    }
+    void StartLibrarySelection(){
+        if(standMode&&selectedStand!=null){PlanStand(J.S(selectedStand,"id"),"start",replacePreview:true);return;}
+        string name=standMode?standSelectedVm:selected;
+        if(name==null||Row(name)==null)return;
+        if(State(name)=="paused"&&pauseButton.Enabled)ControlVm(name,"toggle");
+        else if(startButton.Enabled&&startButton.Visible)StartVm(name,quick:true);
+    }
+    public void StartVm(string name,object snapshot=null,bool quick=false) {
         if(name==null||Backend==null||Busy||modeSaving||modeUnconfirmed)return;
-        if(snapshot==null && mode=="snapshot"){Snapshots(name,true);return;}
-        if(State(name)=="error"&&MessageBox.Show(this,"Последний запуск QEMU завершился с ошибкой. Проверь журнал перед повтором. Продолжить?","Повторный запуск · "+name,MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+        if(!quick&&snapshot==null && mode=="snapshot"){Snapshots(name,true);return;}
+        if(!quick&&State(name)=="error"&&MessageBox.Show(this,"Последний запуск QEMU завершился с ошибкой. Проверь журнал перед повтором. Продолжить?","Повторный запуск · "+name,MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         object data=J.V(Row(name),"data");string boot=String.IsNullOrEmpty(J.S(data,"disk_path",J.S(data,"kind")=="disk"?J.S(data,"path"):""))?"iso":"disk";
         bool iso=!String.IsNullOrEmpty(J.S(data,"iso_path",J.S(data,"kind")=="iso"?J.S(data,"path"):""));
-        if(snapshot==null && boot=="disk" && iso) { using(var choice=new ChoiceDialog("Источник загрузки",new[]{"Виртуальный диск","Установочный / Live ISO"})) {if(choice.ShowDialog(this)!=DialogResult.OK)return;boot=choice.Selected==0?"disk":"iso";} }
+        if(!quick&&snapshot==null && boot=="disk" && iso) { using(var choice=new ChoiceDialog("Источник загрузки",new[]{"Виртуальный диск","Установочный / Live ISO"})) {if(choice.ShowDialog(this)!=DialogResult.OK)return;boot=choice.Selected==0?"disk":"iso";} }
         if(snapshot!=null)boot="disk";
         stateGeneration++;stateReadFailed=true;Run("Подготавливаю запуск…",()=>Backend.Call("start",J.O("name",name,"boot",boot,"snapshot",snapshot)),result=>{stateReadFailed=true;footer.Text=J.B(result,"attached")?"VM уже работает · управление справа":"QEMU запущен · "+J.S(result,"accelerator").ToUpperInvariant();OpenPanel(name);Poll();},error=>{stateReadFailed=true;SelectVm(selected);Poll();});
     }
@@ -527,6 +571,7 @@ sealed partial class MainWindow : SmoothForm {
         if(name==null||Backend==null)return;
         if(!boot){SelectVm(name);if(selected!=name)return;snapshotPage.SelectMachine(name);workspace.SelectedIndex=3;return;}
         if(bootSnapshots!=null&&!bootSnapshots.IsDisposed){if(bootSnapshotsName==name){bootSnapshots.Activate();return;}if(!bootSnapshots.View.CanClose())return;bootSnapshots.CloseImmediately();if(!bootSnapshots.IsDisposed)return;}
+        if(DialogLaunch.Defer(this,()=>Snapshots(name,true)))return;
         var cached=CachedSnapshots(name);var dialog=new SnapshotsWindow(this,name,cached,true);bootSnapshotsName=name;bootSnapshots=dialog;if(cached!=null)dialog.Shown+=async(sender,args)=>await dialog.Reload();dialog.Show(this);
     }
     void EditVm(string name,string page=null) {if(name==null||Backend==null)return;DialogLaunch.Open(this,async active=>{var result=await ReadAsync("machine/"+name,()=>Backend.Call("get",J.O("name",name)));if(selected!=name||!active())return;var dialog=new EditDialog(this,name,result);dialog.OpenPage(page);dialog.Show(this);});}

@@ -46,8 +46,6 @@ def release(patch=False):
     OUT.mkdir(parents=True, exist_ok=True)
     launcher = OUT / 'QemuM.exe'
     compile_launcher(launcher, 'Launcher', [LAUNCHER / 'Launcher.cs'])
-    refresh=OUT/'QemuM-Refresh.exe'
-    compile_launcher(refresh,'Launcher',[LAUNCHER/'Launcher.cs'])
     package = OUT / ('QemuM-' + VERSION + '-app.zip')
     with tempfile.TemporaryDirectory(prefix='release-source-', dir=ROOT / 'build') as temporary:
         stage = Path(temporary)
@@ -73,15 +71,19 @@ def release(patch=False):
     digest = hash_file(package)
     digest_path = OUT / 'app.sha256'
     digest_path.write_text(digest + '\n', encoding='ascii')
-    setup = OUT / ('QemuM-' + VERSION + '-Setup.exe')
-    if not patch:
-        compile_launcher(setup, 'Setup', [LAUNCHER / 'Setup.cs'],
-                         [(package, 'app.zip'), (digest_path, 'app.sha256'), (launcher, 'QemuM.exe')])
     asset_name=f'QemuM-{VERSION}-build.{BUILD_NUMBER}-app.zip' if BUILD_NUMBER else package.name
     update = dict(schema=1, min_launcher_protocol=1, version=VERSION, build=BUILD_NUMBER, channel='alpha',
                   url=f'https://github.com/ivan22822/QemuM/releases/download/v{VERSION}/{asset_name}',
                   sha256=digest)
     (OUT / 'update.json').write_text(json.dumps(update, indent=2), encoding='utf-8')
+    refresh = OUT / 'QemuM-Refresh.exe'
+    compile_launcher(refresh, 'Launcher', [LAUNCHER / 'Launcher.cs'],
+                     [(OUT / 'update.json', 'QemuM.SetupRecoveryFeed')])
+    setup = OUT / ('QemuM-' + VERSION + '-Setup.exe')
+    if not patch:
+        compile_launcher(setup, 'Setup', [LAUNCHER / 'Setup.cs'],
+                         [(package, 'app.zip'), (digest_path, 'app.sha256'), (launcher, 'QemuM.exe'),
+                          (refresh, 'QemuM-Refresh.exe')])
     assets = ([setup] if not patch else []) + [package, launcher, refresh, OUT / 'update.json']
     (OUT / 'SHA256SUMS.txt').write_text(
         ''.join(hash_file(path) + '  ' + path.name + '\n' for path in assets), encoding='ascii')

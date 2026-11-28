@@ -42,8 +42,9 @@ static class SetupCore {
         // Backend explicitly adds its own immutable version directory to sys.path.
         File.WriteAllText(Path.Combine(target,"python314._pth"),"python314.zip\r\n.\r\n",Encoding.ASCII);
     }
-    static void Resource(string name,string target){
-        using(var source=Assembly.GetExecutingAssembly().GetManifestResourceStream(name)){
+    static void Resource(Assembly installer,string name,string target){
+        Core.NoLinks(target);
+        using(var source=installer.GetManifestResourceStream(name)){
             if(source==null)throw new IOException("Нет встроенного ресурса: "+name);
             using(var output=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None))source.CopyTo(output);
         }
@@ -91,29 +92,69 @@ static class SetupCore {
             if(!Probe(Path.Combine(qemu,"qemu-system-x86_64.exe"),"-display help").Split('\n').Any(line=>line.Trim()=="sdl"))
                 throw new IOException("В найденной сборке QEMU отсутствует SDL. Установи сборку QEMU с SDL.");
             report(new InstallProgress("QEMU","Готов",1,1));
-            report(new InstallProgress("QemuM","Проверка пакета"));
-            string payload=Path.Combine(downloads,"app.zip");Resource("app.zip",payload);
-            string expected;using(var reader=new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("app.sha256")))expected=reader.ReadToEnd().Trim();
-            var package=Core.Stage(payload,expected,root,(done,total)=>report(new InstallProgress("QemuM","Распаковка файлов",done,total)));
-            Resource("QemuM.exe",Path.Combine(root,"QemuM.exe"));
-            Core.AtomicJson(Path.Combine(root,"runtime.json"),new RuntimeSettings{python="runtime\\python\\python.exe",qemu_dir=qemu});
-            Directory.CreateDirectory(Path.Combine(root,"data"));Core.Activate(root,package);
-            report(new InstallProgress("QemuM","Установлен",1,1));
+            InstallApplication(root,qemu,report,Assembly.GetExecutingAssembly());
         }
     }
-    public static void Shortcut(string root){
-        string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"QemuM Alpha");Directory.CreateDirectory(folder);
-        string path=Path.Combine(folder,"QemuM Alpha.lnk");
-        if(File.Exists(path))return;
+    internal static Package InstallApplication(string root,string qemu,Action<InstallProgress> report,Assembly installer){
+        report(new InstallProgress("QemuM","Проверка пакета"));
+        string downloads=Path.Combine(root,"downloads");Core.NoLinks(downloads);Directory.CreateDirectory(downloads);
+        string payload=Path.Combine(downloads,"app.zip");Resource(installer,"app.zip",payload);
+        string expected;using(var reader=new StreamReader(installer.GetManifestResourceStream("app.sha256")))expected=reader.ReadToEnd().Trim();
+        var package=Core.Stage(payload,expected,root,(done,total)=>report(new InstallProgress("QemuM","Распаковка файлов",done,total)));
+        Resource(installer,"QemuM.exe",Path.Combine(root,"QemuM.exe"));
+        Resource(installer,"QemuM-Refresh.exe",Path.Combine(root,"QemuM-Refresh.exe"));
+        Core.AtomicJson(Path.Combine(root,"runtime.json"),new RuntimeSettings{python="runtime\\python\\python.exe",qemu_dir=qemu});
+        Directory.CreateDirectory(Path.Combine(root,"data"));Core.Activate(root,package);
+        report(new InstallProgress("QemuM","Установлен",1,1));
+        return package;
+    }
+    public static void Shortcut(string root,string programs=null){
+        root=Path.GetFullPath(root);
+        string folder=Path.Combine(programs??Environment.GetFolderPath(Environment.SpecialFolder.Programs),"QemuM Alpha");
+        Core.NoLinks(folder);Directory.CreateDirectory(folder);
+        CreateShortcut(folder,"QemuM Alpha",root,"QemuM.exe","",false);
+        int trailing=root.Length-root.TrimEnd('\\').Length;
+        string args="--check-updates --install-root \""+root+new string('\\',trailing)+"\"";
+        CreateShortcut(folder,"QemuM — восстановление",root,"QemuM-Refresh.exe",args,true);
+    }
+    static void CreateShortcut(string folder,string name,string root,string executable,string args,bool distinguishInstall){
+        string path=Path.Combine(folder,name+".lnk");
+        string target=Path.Combine(root,executable);
+        Core.NoLinks(path);
+        if(File.Exists(path)){
+            if(!distinguishInstall)return;
+            if(ShortcutMatches(path,target,args))return;
+            string suffix;
+            using(var input=new MemoryStream(Encoding.UTF8.GetBytes(root.TrimEnd('\\').ToUpperInvariant())))
+                suffix=Core.Hash(input).Substring(0,12);
+            path=Path.Combine(folder,name+" ["+suffix+"].lnk");
+            Core.NoLinks(path);
+            if(File.Exists(path)){
+                if(ShortcutMatches(path,target,args))return;
+                throw new IOException("Имя ярлыка восстановления уже используется.");
+            }
+        }
         object shell=null,shortcut=null;
         try{
             Type type=Type.GetTypeFromProgID("WScript.Shell");shell=Activator.CreateInstance(type);
             shortcut=type.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{path});
             Type link=shortcut.GetType();
-            link.InvokeMember("TargetPath",BindingFlags.SetProperty,null,shortcut,new object[]{Path.Combine(root,"QemuM.exe")});
+            link.InvokeMember("TargetPath",BindingFlags.SetProperty,null,shortcut,new object[]{target});
             link.InvokeMember("WorkingDirectory",BindingFlags.SetProperty,null,shortcut,new object[]{root});
-            link.InvokeMember("Description",BindingFlags.SetProperty,null,shortcut,new object[]{"QemuM Alpha"});
+            link.InvokeMember("Description",BindingFlags.SetProperty,null,shortcut,new object[]{name});
+            link.InvokeMember("Arguments",BindingFlags.SetProperty,null,shortcut,new object[]{args});
             link.InvokeMember("Save",BindingFlags.InvokeMethod,null,shortcut,null);
+        }finally{if(shortcut!=null)Marshal.FinalReleaseComObject(shortcut);if(shell!=null)Marshal.FinalReleaseComObject(shell);}
+    }
+    internal static bool ShortcutMatches(string path,string target,string args){
+        object shell=null,shortcut=null;
+        try{
+            Type type=Type.GetTypeFromProgID("WScript.Shell");shell=Activator.CreateInstance(type);
+            shortcut=type.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{path});
+            Type link=shortcut.GetType();
+            string storedTarget=(string)link.InvokeMember("TargetPath",BindingFlags.GetProperty,null,shortcut,null);
+            string storedArgs=(string)link.InvokeMember("Arguments",BindingFlags.GetProperty,null,shortcut,null);
+            return String.Equals(storedTarget,target,StringComparison.OrdinalIgnoreCase)&&storedArgs==args;
         }finally{if(shortcut!=null)Marshal.FinalReleaseComObject(shortcut);if(shell!=null)Marshal.FinalReleaseComObject(shell);}
     }
 }
@@ -148,8 +189,9 @@ sealed class SetupWindow : Form {
         try{
             await Task.Run(()=>SetupCore.Install(root,Report));installedRoot=Path.GetFullPath(root);
             string shortcut="";
-            try{SetupCore.Shortcut(installedRoot);}catch(Exception error){shortcut="\nЯрлык не создан: "+error.Message+"\nЗапуск: "+Path.Combine(installedRoot,"QemuM.exe");}
-            status.Text="Готово. QemuM доступен в меню «Пуск».\n\nДобавь свой ISO или диск. Если WHPX недоступен, выбери профиль «Авто» или TCG в параметрах VM."+shortcut;
+            try{SetupCore.Shortcut(installedRoot);shortcut=" QemuM и восстановление доступны в меню «Пуск».";}
+            catch(Exception error){shortcut="\nЯрлыки созданы не полностью: "+error.Message+"\nВосстановление: "+Path.Combine(installedRoot,"QemuM-Refresh.exe");}
+            status.Text="Готово."+shortcut+"\n\nДобавь свой ISO или диск. Если WHPX недоступен, выбери профиль «Авто» или TCG в параметрах VM.";
             open.Enabled=true;
         }catch(Exception error){status.Text="Установка не завершена: "+error.Message+"\nИсправь причину и укажи новую пустую папку. Существующие файлы сохранены.";install.Enabled=true;path.Enabled=true;}
         finally{busy=false;}

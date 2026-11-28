@@ -43,7 +43,7 @@ def gui_tests(include_qemu=False,only=None):
     compile_launcher(bootstrap, 'BootstrapTests', [ROOT / 'tests/gui/BootstrapTests.cs', ROOT / 'src/launcher/Setup.cs', ROOT / 'src/launcher/Launcher.cs'])
     subprocess.run([str(bootstrap), str(output), str(output)], timeout=60, creationflags=HIDDEN, check=True)
     print('BootstrapTests: passed')
-    names = ['EditorTests', 'MenuTests', 'SelectorTests', 'InputStyleTests', 'AppearanceTests', 'SupportTests', 'ProfileTests', 'SnapshotUiTests', 'StandsTests','StandsScaleTests','StandsHierarchyTests','HtmlWorkspaceTests',
+    names = ['EditorTests', 'MenuTests', 'SelectorTests', 'InputStyleTests', 'AppearanceTests', 'SupportTests', 'ProfileTests', 'SnapshotUiTests', 'StandsTests','StandsScaleTests','StandsHierarchyTests','HtmlWorkspaceTests','SplitGeometryTests',
              'RequestQueueTests','Stage1InteractionTests','Stage2InteractionTests','VirtualLibraryTests','Stage3LifecycleTests','AnimationClockTests','WindowEntranceTests','MotionLifecycleTests','BackdropContinuityTests','DialogResponseTests','InputGlyphTests','EditLayoutTests','StateWordTransitionTests','ReadUiLifecycleTests','TaskbarLaunchTests']
     if include_qemu:
         names.append('GuiTests')
@@ -58,7 +58,7 @@ def gui_tests(include_qemu=False,only=None):
             iso, sentinel = fixture(root)
             if name == 'SupportTests':
                 args = [str(output), str(root)]
-            elif name in ('AppearanceTests', 'ProfileTests', 'StandsTests','StandsScaleTests','StandsHierarchyTests','HtmlWorkspaceTests',
+            elif name in ('AppearanceTests', 'ProfileTests', 'StandsTests','StandsScaleTests','StandsHierarchyTests','HtmlWorkspaceTests','SplitGeometryTests',
                           'Stage1InteractionTests','Stage2InteractionTests','VirtualLibraryTests','Stage3LifecycleTests','AnimationClockTests','WindowEntranceTests','MotionLifecycleTests','BackdropContinuityTests','DialogResponseTests','InputGlyphTests','EditLayoutTests','StateWordTransitionTests','ReadUiLifecycleTests','TaskbarLaunchTests'):
                 args = [str(root), str(output), sys.executable]
             elif name in ('GuiTests','SnapshotRpcTests'):
