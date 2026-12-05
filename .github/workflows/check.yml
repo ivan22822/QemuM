@@ -14,6 +14,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Audit tracked source files
+        run: python tools/audit.py --staged
       - name: Record user-approved use of prior validation
         if: env.PRIOR_VALIDATION_RELEASE == 'true'
         run: Write-Output 'User approved publishing using prior unit, GUI, motion and isolated upgrade checks. Latest StandsTests run timed out in the network editor; this limitation remains unresolved.'
@@ -36,8 +38,6 @@ jobs:
           python -c "import sys; sys.path.insert(0, 'tools'); import test; test.gui_tests(False, 'SupportTests')"
       - name: Build isolated development app
         run: python tools/build.py
-      - name: Audit tracked source files
-        run: python tools/audit.py --staged
 
   publish-alpha7-build1:
     if: github.event_name == 'push' && github.ref == 'refs/heads/codex/alpha7-build1-smooth-ui'

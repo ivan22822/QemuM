@@ -78,3 +78,23 @@ secrets*
 Thumbs.db
 .DS_Store
 **/.qemum-external-*/
+
+# Local agent instructions and working notes
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.cursorrules
+.agent-notes/
+.agents/
+.claude/
+.codex/
+.cursor/
+.gemini/
+/.github/copilot-instructions.md
+/.github/instructions/
+/docs/CHAT-ROUTING.md
+/docs/MODEL-ROUTING.md
+/docs/TASK-TEMPLATE.md
+/docs/WORKFLOW-OPTIMIZATION-REPORT.md
+/docs/WORKFLOW.md
+/docs/WORKING-CONTEXT.md

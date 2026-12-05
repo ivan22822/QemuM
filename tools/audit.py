@@ -18,6 +18,17 @@ FORBIDDEN_SUFFIXES = {'.exe', '.dll', '.pdb', '.iso', '.img', '.qcow', '.qcow2',
 FORBIDDEN_PARTS = {'machines', 'logs', 'backups', 'parameter-backups', 'runtime', 'snapshot-state', 'stands', 'build', 'dist',
     'releases', '__pycache__', 'node_modules', '.venv', 'sources', 'stand-runtime',
                    'data', 'downloads', 'staging', 'health', 'versions'}
+LOCAL_AGENT_NAMES = {'agents.md', 'claude.md', 'gemini.md', '.cursorrules'}
+LOCAL_AGENT_DIRS = {'.agent-notes', '.agents', '.claude', '.codex', '.cursor', '.gemini'}
+LOCAL_AGENT_PATHS = {
+    '.github/copilot-instructions.md',
+    'docs/chat-routing.md',
+    'docs/model-routing.md',
+    'docs/task-template.md',
+    'docs/workflow-optimization-report.md',
+    'docs/workflow.md',
+    'docs/working-context.md',
+}
 SECRETS = [
     re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----'),
     re.compile(rb'\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b'),
@@ -42,6 +53,11 @@ def main():
     for name in names:
         path = Path(name)
         parts = {part.lower() for part in path.parts}
+        relative_name = name.lower()
+        if (path.name.lower() in LOCAL_AGENT_NAMES or parts & LOCAL_AGENT_DIRS
+                or relative_name in LOCAL_AGENT_PATHS or relative_name.startswith('.github/instructions/')):
+            findings.append(dict(path=name, category='local agent file'))
+            continue
         if path.suffix.lower() in FORBIDDEN_SUFFIXES or parts & FORBIDDEN_PARTS or any(part.startswith(('.qemum-stage-','.qemum-external-')) for part in parts) or path.name.lower() in {
             'appearance.json', 'installation.json', 'manager-settings.json', 'launch-profiles.json', 'stand-library-ui.json', 'runtime.json', 'active.json', '.env'}:
             findings.append(dict(path=name, category='runtime/private/generated file'))

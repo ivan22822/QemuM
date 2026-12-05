@@ -68,7 +68,9 @@ def main():
     parser.add_argument('--allow-native', action='store_true', help='allow explicit socket/GUI/disposable VM profiles')
     args = parser.parse_args()
     if args.action == 'context':
-        print((ROOT / 'docs' / 'WORKING-CONTEXT.md').read_text(encoding='utf-8'))
+        context = ROOT / 'docs' / 'WORKING-CONTEXT.md'
+        if context.is_file():
+            print(context.read_text(encoding='utf-8'))
         for options in (['branch', '--show-current'], ['status', '--short']):
             result = subprocess.run(['git', *options], cwd=ROOT, capture_output=True, text=True)
             lines = result.stdout.splitlines()
