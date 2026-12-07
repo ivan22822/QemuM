@@ -290,7 +290,7 @@ sealed partial class MainWindow : SmoothForm {
             var tips=new ToolTip();tips.SetToolTip(settings,settings.AccessibleDescription);service.Disposed+=(s,e)=>tips.Dispose();
             body.Controls.Add(settings,0,0);
             body.Controls.Add(new ReferenceServiceTile("dialog:shield","Диагностика","QEMU, среда и возможности",()=>choose(()=>RunDoctor(null))),1,0);
-            body.Controls.Add(new ReferenceServiceTile("dialog:folder","Копии параметров","Сохранённые параметры машин",()=>choose(()=>CreateVm(true))),0,1);
+            body.Controls.Add(new ReferenceServiceTile("dialog:folder","Копии параметров","Копии, импорт и экспорт JSON",()=>choose(()=>CreateVm(true))),0,1);
             body.Controls.Add(new ReferenceServiceTile("dialog:layers","Обновления","Версия и канал обновлений",()=>choose(()=>AlphaIntegration.Updates(this))),1,1);
             var extras=Theme.Flow();extras.Margin=new Padding(0,12,0,0);
             extras.Controls.Add(Theme.Button("Обновить список",()=>choose(()=>{if(standMode)LoadStands();else Reload();})));
@@ -576,11 +576,62 @@ sealed partial class MainWindow : SmoothForm {
     }
     void EditVm(string name,string page=null) {if(name==null||Backend==null)return;DialogLaunch.Open(this,async active=>{var result=await ReadAsync("machine/"+name,()=>Backend.Call("get",J.O("name",name)));if(selected!=name||!active())return;var dialog=new EditDialog(this,name,result);dialog.OpenPage(page);dialog.Show(this);});}
     void CreateVm() {CreateVm(false);}
+    void ImportVmConfigs() {
+        if(Backend==null||Busy)return;
+        int mode;
+        using(var choices=new ChoiceDialog("Импорт конфигов VM",new[]{"Выбрать JSON-файлы","Импортировать все JSON из папки"})){
+            if(choices.ShowDialog(this)!=DialogResult.OK)return;
+            mode=choices.Selected;
+        }
+        object args;
+        if(mode==0){
+            using(var picker=new OpenFileDialog{Title="Конфиги QemuM",Filter="Конфиги QemuM (*.json)|*.json",Multiselect=true}){
+                if(picker.ShowDialog(this)!=DialogResult.OK)return;
+                args=J.O("files",picker.FileNames);
+            }
+        }else{
+            using(var picker=new FolderBrowserDialog{Description="Выбери папку с JSON-конфигами VM, например machines.",ShowNewFolderButton=false}){
+                if(picker.ShowDialog(this)!=DialogResult.OK)return;
+                args=J.O("folder",picker.SelectedPath);
+            }
+        }
+        if(MessageBox.Show(this,"Импортируй конфиги из доверенного источника. Существующие VM с тем же именем будут пропущены. Диски и ISO останутся по путям из настроек.","Импорт конфигов VM",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
+        Run("Импортирую конфиги VM…",()=>Backend.Call("config_import",args),result=>{
+            var imported=J.A(J.V(result,"imported"));
+            var skipped=J.A(J.V(result,"skipped"));
+            var summary="Добавлено: "+imported.Length+". Пропущено (имя уже занято): "+skipped.Length+".";
+            if(skipped.Length>0)summary+="\r\n"+String.Join(", ",skipped.Take(12).Select(Convert.ToString))+(skipped.Length>12?"…":"");
+            Reload();
+            MessageBox.Show(this,summary,"Импорт конфигов VM",MessageBoxButtons.OK,MessageBoxIcon.Information);
+        });
+    }
+    void ExportVmConfigs() {
+        if(Backend==null||Busy)return;
+        var machines=rows.Select(row=>J.S(row,"name")).ToArray();
+        if(machines.Length==0){
+            MessageBox.Show(this,"В библиотеке нет конфигов для экспорта.","Экспорт конфигов VM");
+            return;
+        }
+        int mode;
+        var options=new[]{"Все ВМ"}.Concat(machines).ToArray();
+        using(var choices=new ChoiceDialog("Экспорт конфигов VM",options)){
+            if(choices.ShowDialog(this)!=DialogResult.OK)return;
+            mode=choices.Selected;
+        }
+        using(var picker=new FolderBrowserDialog{Description="Выбери папку для JSON-конфигов."}){
+            if(picker.ShowDialog(this)!=DialogResult.OK)return;
+            var args=mode==0?J.O("folder",picker.SelectedPath):J.O("folder",picker.SelectedPath,"name",machines[mode-1]);
+            Run("Экспортирую конфиги VM…",()=>Backend.Call("config_export",args),result=>{
+                int count=J.A(J.V(result,"exported")).Length;
+                MessageBox.Show(this,"Экспортировано конфигов: "+count+".","Экспорт конфигов VM");
+            });
+        }
+    }
     void CreateVm(bool fromBackup) {
         if(Backend==null)return;
         DialogLaunch.Open(this,async active=>{var result=await ReadAsync("create/templates",()=>Backend.Call("template_list"));if(!active())return;
             if(fromBackup){
-                var library=new TemplatesWindow(result,id=>new CreateDialog(this,result,false,id).Show(this));
+                var library=new TemplatesWindow(result,id=>new CreateDialog(this,result,false,id).Show(this),ImportVmConfigs,ExportVmConfigs);
                 library.Show(this);
             }else new CreateDialog(this,result).Show(this);
         });
@@ -823,7 +874,7 @@ sealed class TemplatesWindow : MotionDialog {
     readonly Action<string> use;
     readonly Button create;
 
-    public TemplatesWindow(object saved,Action<string> use) {
+    public TemplatesWindow(object saved,Action<string> use,Action import=null,Action export=null) {
         this.use=use;
         templates=J.A(saved);
         Text="Копии параметров";
@@ -847,12 +898,19 @@ sealed class TemplatesWindow : MotionDialog {
         layout.Controls.Add(library,0,0);layout.Controls.Add(details,1,0);
         var buttons=Theme.Flow();
         create=Theme.Button("Создать VM из копии",Choose,true);create.Enabled=templates.Length>0;
-        buttons.Controls.Add(create);buttons.Controls.Add(Theme.Button("Закрыть",Close));
-        Theme.AuxiliaryDialog(this,layout,buttons,"Копии параметров","Знакомые настройки для новой установки системы.");
+        buttons.Controls.Add(create);
+        if(import!=null)buttons.Controls.Add(Theme.Button("Импорт JSON",()=>ContinueWith(import)));
+        if(export!=null)buttons.Controls.Add(Theme.Button("Экспорт JSON",()=>ContinueWith(export)));
+        buttons.Controls.Add(Theme.Button("Закрыть",Close));
+        Theme.AuxiliaryDialog(this,layout,buttons,"Копии параметров","Сохранённые копии и перенос конфигов ВМ. Диски и ISO остаются на своих местах.");
         list.SelectedIndexChanged+=(sender,args)=>SelectTemplate();
         list.DoubleClick+=(sender,args)=>Choose();
         if(templates.Length>0)list.SelectedIndex=0;
         else description.Text="Именные копии появятся здесь после удаления VM с сохранением параметров.\r\n\r\nКопия хранит настройки. Диск с системой и ISO выбираются отдельно.";
+    }
+    void ContinueWith(Action action) {
+        FormClosed+=(sender,args)=>action();
+        Close();
     }
     void SelectTemplate() {
         if(list.SelectedIndex<0)return;

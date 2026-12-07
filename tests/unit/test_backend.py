@@ -132,6 +132,72 @@ class BackendTests(unittest.TestCase):
         self.service.close()
         self.temp.cleanup()
 
+    def test_import_one_vm_preserves_paths_and_source(self):
+        folder = self.root / 'копии VM'
+        folder.mkdir()
+        source = folder / 'imported.json'
+        media = self.root / 'untouched.qcow2'
+        data = dict(self.data, label='Новая машина', disk_path=str(media), qmp_port=53010)
+        source.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8-sig')
+        original = source.read_bytes()
+        with patch.object(backend, 'image_command', side_effect=AssertionError('No disk processing')):
+            result = self.service.config_import({'files': [str(source)]})
+        self.assertEqual(result, {'imported': ['imported'], 'skipped': []})
+        self.assertEqual(vm.load('imported')['disk_path'], str(media))
+        self.assertEqual(vm.load('imported')['label'], 'Новая машина')
+        self.assertEqual(source.read_bytes(), original)
+        self.assertFalse(media.exists())
+
+    def test_import_folder_skips_existing_configs(self):
+        folder = self.root / 'copies'
+        folder.mkdir()
+        for name, port in [('test', 53010), ('node-a', 53011), ('node-b', 53012)]:
+            (folder / (name + '.json')).write_text(json.dumps(dict(self.data, qmp_port=port)), encoding='utf-8')
+        result = self.service.config_import({'folder': str(folder)})
+        self.assertEqual(result, {'imported': ['node-a', 'node-b'], 'skipped': ['test']})
+        self.assertEqual(self.path.read_bytes(), self.raw)
+
+    def test_import_rejects_invalid_batch_without_publishing(self):
+        first = self.root / 'node-a.json'
+        second = self.root / 'node-b.json'
+        first.write_text(json.dumps(dict(self.data, qmp_port=53011)), encoding='utf-8')
+        second.write_text('broken', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'node-b.json'):
+            self.service.config_import({'files': [str(first), str(second)]})
+        self.assertFalse(vm.config_path('node-a').exists())
+        second.write_bytes(first.read_bytes())
+        with self.assertRaisesRegex(ValueError, 'QMP'):
+            self.service.config_import({'files': [str(first), str(second)]})
+        self.assertFalse(vm.config_path('node-a').exists())
+
+    def test_export_one_or_all_keeps_exact_config_bytes(self):
+        copies = self.root / 'копии VM'
+        copies.mkdir()
+        second = vm.config_path('node-b')
+        second.write_text(json.dumps(dict(self.data, label='Вторая VM'), ensure_ascii=False), encoding='utf-8-sig')
+        self.assertEqual(self.service.config_export({'folder': str(copies), 'name': 'node-b'}),
+                         {'exported': ['node-b']})
+        self.assertEqual(list(copies.iterdir()), [copies / 'node-b.json'])
+        self.assertEqual((copies / 'node-b.json').read_bytes(), second.read_bytes())
+        (copies / 'node-b.json').unlink()
+        self.assertEqual(self.service.config_export({'folder': str(copies)}),
+                         {'exported': ['node-b', 'test']})
+        self.assertEqual((copies / 'test.json').read_bytes(), self.raw)
+        self.assertEqual(self.iso.read_bytes(), b'ISO sentinel: do not boot')
+        self.assertEqual(sorted(path.name for path in copies.iterdir()), ['node-b.json', 'test.json'])
+
+    def test_export_rejects_collision_before_writing_other_files(self):
+        copies = self.root / 'copies'
+        copies.mkdir()
+        vm.config_path('node-a').write_bytes(self.raw)
+        conflict = copies / 'test.json'
+        conflict.write_bytes(b'original')
+        with self.assertRaisesRegex(ValueError, 'test.json'):
+            self.service.config_export({'folder': str(copies)})
+        self.assertEqual(conflict.read_bytes(), b'original')
+        self.assertFalse((copies / 'node-a.json').exists())
+        self.assertEqual(self.path.read_bytes(), self.raw)
+
     def test_opening_library_does_not_initialize_or_migrate(self):
         before = {path.name: path.read_bytes() for path in vm.ROOT.iterdir()}
         result = self.service.list({})

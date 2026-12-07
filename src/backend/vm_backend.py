@@ -1,5 +1,6 @@
 """Console-free GUI service. JSON lines over inherited pipes, no network RPC."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import datetime
 import base64
 import hashlib
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -73,6 +75,28 @@ def normalized(data):
     vm.validate_extra_args(data)
     disk_format(data)
     return data
+
+
+def write_config_copies(destination, configs):
+    """Prepare a group before publishing files without replacing any destination."""
+    for name in configs:
+        if os.path.lexists(destination / name):
+            raise ValueError('В выбранной папке уже есть файл: ' + name)
+    published = []
+    with tempfile.TemporaryDirectory(prefix='.qemum-stage-config-', dir=destination) as folder:
+        stage = Path(folder)
+        for name, content in configs.items():
+            (stage / name).write_bytes(content)
+        try:
+            for name in configs:
+                target = destination / name
+                # Windows rename also rejects a destination created after validation.
+                (stage / name).rename(target)
+                published.append(target)
+        except OSError:
+            for target in reversed(published):
+                target.unlink()
+            raise
 
 
 class Service:
@@ -339,6 +363,80 @@ class Service:
             raise ValueError('Ожидаются параметры сети.')
         vm.validate_extra_args(data)
         return dict(args=network_args(data) + data.get('extra_args', []))
+
+    def config_import(self, args):
+        """Register copies of native VM JSON files, with no disk or VM operations."""
+        folder, files = args.get('folder'), args.get('files')
+        if folder is not None:
+            if files is not None or not isinstance(folder, str) or not Path(folder).is_absolute():
+                raise ValueError('Укажи папку с конфигурациями VM.')
+            sources = sorted(Path(folder).glob('*.json'))
+        elif isinstance(files, list) and all(isinstance(item, str) for item in files):
+            sources = [Path(item) for item in files]
+        else:
+            raise ValueError('Выбери JSON-файлы конфигураций VM.')
+        if not sources:
+            raise ValueError('Не выбраны JSON-конфиги VM.')
+
+        candidates = {}
+        for source in sources:
+            if not source.is_absolute() or source.suffix.lower() != '.json' or not vm.valid_name(source.stem):
+                raise ValueError('Некорректное имя JSON-конфигурации: ' + source.name)
+            if source.stem in candidates:
+                raise ValueError('Одна VM выбрана дважды: ' + source.stem)
+            candidates[source.stem] = source
+
+        skipped, configs = [], {}
+        vm.ROOT.mkdir(parents=True, exist_ok=True)
+        with ExitStack() as locks:
+            locks.enter_context(vm_lock(vm.ROOT, ':config-import'))
+            for name in sorted(candidates):
+                locks.enter_context(vm_lock(vm.ROOT, name))
+            ports = {}
+            for name, source in candidates.items():
+                if vm.config_path(name).exists():
+                    skipped.append(name)
+                    continue
+                try:
+                    with source.open('rb') as stream:
+                        raw = stream.read(1024 * 1024 + 1)
+                    if len(raw) > 1024 * 1024:
+                        raise ValueError('Размер конфигурации превышает 1 МБ.')
+                    data = json.loads(raw.decode('utf-8-sig'))
+                    extras = data.get('extra_args', []) if isinstance(data, dict) else []
+                    if not isinstance(extras, list) or not all(isinstance(arg, str) for arg in extras):
+                        raise ValueError('Extra args должны быть списком строк.')
+                    data = normalized(data)
+                    vm.build_args(name, data)
+                    port = vm.qmp_port(name, data)
+                    if port in ports:
+                        raise ValueError('Порт QMP совпадает с ' + ports[port] + '.')
+                    ports[port] = name
+                    configs[name + '.json'] = (json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
+                                               + '\n').encode('utf-8')
+                except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+                    raise ValueError('Ошибка импорта {}: {}'.format(source.name, error)) from error
+
+            if configs:
+                write_config_copies(vm.ROOT, configs)
+        return dict(imported=[Path(name).stem for name in configs], skipped=skipped)
+
+    def config_export(self, args):
+        folder = args.get('folder')
+        if not isinstance(folder, str) or not Path(folder).is_absolute() or not Path(folder).is_dir():
+            raise ValueError('Выбери существующую папку для экспорта конфигов.')
+        names = [self.name(args)] if 'name' in args else vm.entries()
+        if not names:
+            raise ValueError('В библиотеке нет конфигов для экспорта.')
+        with ExitStack() as locks:
+            for name in names:
+                locks.enter_context(vm_lock(vm.ROOT, name))
+            configs = {}
+            for name in names:
+                source = vm.config_path(name)
+                configs[source.name] = source.read_bytes()
+            write_config_copies(Path(folder), configs)
+        return dict(exported=names)
 
     def create(self, args):
         name = self.name(args)
@@ -802,7 +900,7 @@ class Service:
         return dict(protocol=1, python=sys.version.split()[0], pid=os.getpid(), root=str(self.root))
 
 
-COMMANDS = {'snapshot_export_plan','snapshot_job_start','snapshot_job_status','snapshot_cancel','profile_list', 'profile_save', 'profile_delete', 'ping', 'list', 'states', 'get', 'save', 'template_list', 'network_import', 'network_validate', 'create', 'start', 'control',
+COMMANDS = {'snapshot_export_plan','snapshot_job_start','snapshot_job_status','snapshot_cancel','profile_list', 'profile_save', 'profile_delete', 'ping', 'list', 'states', 'get', 'save', 'template_list', 'network_import', 'network_validate', 'config_import', 'config_export', 'create', 'start', 'control',
             'snapshots', 'snapshot_plan', 'snapshot_offline_plan', 'snapshot_operation_plan', 'snapshot_execute', 'snapshot_recover', 'snapshot_adopt', 'snapshot_metadata', 'snapshot_schedule', 'snapshot_chain_plan', 'snapshot_ram_restore', 'delete_plan', 'delete', 'mode', 'doctor', 'report_save', 'logs', 'support_export'}
 
 
