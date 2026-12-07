@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Diagnostics;
 using System.IO;
@@ -13,11 +13,16 @@ static class StandsTests {
     static string trace;
     static T Field<T>(object x,string n){return (T)x.GetType().GetField(n,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(x);}
     static IEnumerable<Control> All(Control x){foreach(Control c in x.Controls){yield return c;foreach(var d in All(c))yield return d;}}
-    static Button ConfigurationAction(MainWindow main,string text){
+    static ConfigurationDisclosure StandParameters(MainWindow main){
         var inspector=Field<ConfigurationInspector>(main,"standInspector");
         var panel=Field<Panel>(main,"standDetail");
         var disclosure=All(panel).OfType<ConfigurationDisclosure>().SingleOrDefault(item=>Object.ReferenceEquals(Field<Control>(item,"inspector"),inspector));
-        Check(disclosure!=null&&disclosure.Visible,"stand parameters are visible before action: main="+main.Visible+", stand="+panel.Visible+", headers="+All(panel).OfType<ConfigurationDisclosure>().Count());
+        Check(disclosure!=null&&disclosure.Visible,"stand parameters are visible before action: main="+main.Visible+", stand="+panel.Visible+", headers="+All(panel).OfType<ConfigurationDisclosure>().Count()+", error="+Field<string>(main,"standError"));
+        return disclosure;
+    }
+    static Button ConfigurationAction(MainWindow main,string text){
+        var disclosure=StandParameters(main);
+        var inspector=Field<ConfigurationInspector>(main,"standInspector");
         disclosure.Expanded=true;
         var button=All(inspector).OfType<Button>().SingleOrDefault(item=>item.Text==text);
         Check(button!=null,"stand action is available: "+text+"; actual: "+String.Join(" | ",All(inspector).OfType<Button>().Select(item=>item.Text)));
@@ -418,7 +423,9 @@ static class StandsTests {
                 try{
                     typeof(MainWindow).GetMethod("Fill",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,new[]{main.Backend.Call("list")});Wait(main);
                     typeof(MainWindow).GetMethod("LoadStands",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,null);Wait(main);
-                    Check(All(Field<Panel>(main,"standDetail")).OfType<Button>().Any(b=>b.Text=="Изменить состав и название"),"membership remains accessible from the stand header");
+                    var membership=ConfigurationAction(main,"Изменить состав и название");
+                    Check(membership.Visible&&membership.Enabled,"membership remains accessible from the stand header");
+                    StandParameters(main).Expanded=false;
                 }finally{File.Move(missing,config);}
                 typeof(MainWindow).GetMethod("Fill",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,new[]{main.Backend.Call("list")});Wait(main);
                 Size normalSize=main.Size;main.Size=new Size(800,600);split.SplitterDistance=240;Application.DoEvents();
