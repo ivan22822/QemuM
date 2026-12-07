@@ -161,6 +161,17 @@ sealed partial class MainWindow {
     readonly Dictionary<string,Button> memberActions=new Dictionary<string,Button>();
     ConfigurationInspector standInspector;StateStage standStage;Label standStateText;
     string shownStandSignature;
+    void RetireStandControl(Control control){
+        // A stand refresh can be re-entered while WinForms creates a native handle.
+        // Dispose the detached surface once the UI thread finishes that message.
+        EventHandler dispose=null;
+        dispose=(sender,args)=>{
+            Application.Idle-=dispose;Disposed-=dispose;
+            if(!control.IsDisposed)control.Dispose();
+        };
+        Application.Idle+=dispose;
+        Disposed+=dispose;
+    }
     void ShowStand(){
         string signature=J.Json().Serialize(selectedStand)+J.Json().Serialize(rows);
         if(shownStandSignature==signature&&standDetail.Controls.Count>0){foreach(Control sibling in detail.Controls)sibling.Visible=Object.ReferenceEquals(sibling,standDetail);standDetail.BringToFront();PaintStandStatus();return;}
@@ -168,7 +179,9 @@ sealed partial class MainWindow {
         breadcrumb.Text="Stands / "+J.S(selectedStand,"name");
         memberActions.Clear();
         standMemberButtons.Clear();standMemberStatusLabels.Clear();
-        foreach(Control child in standDetail.Controls.Cast<Control>().ToArray())child.Dispose();standDetail.Controls.Clear();
+        var previousLayout=standDetail.Controls.Cast<Control>().ToArray();
+        standDetail.Controls.Clear();
+        foreach(var child in previousLayout)RetireStandControl(child);
         var stack=Theme.Flow(true);stack.Dock=DockStyle.Top;
         var title=Theme.Label(J.S(selectedStand,"name"),18,null,true);title.MaximumSize=new Size(Math.Max(260,detail.Width-80),0);stack.Controls.Add(title);
         string standDescription=J.S(selectedStand,"description");if(!String.IsNullOrWhiteSpace(standDescription))stack.Controls.Add(Theme.Label(standDescription,10,Theme.Muted));
@@ -187,7 +200,7 @@ sealed partial class MainWindow {
                 string issues=String.Join("\n",J.A(J.V(result,"issues")).Select(Convert.ToString));MessageBox.Show(this,String.IsNullOrEmpty(issues)?"Сверка выполнена. Можно сформировать новый план запуска/продолжения.":issues,"Сверка стенда");
             });
         };
-        if(standActionsMenu!=null)standActionsMenu.Dispose();
+        if(standActionsMenu!=null)RetireStandControl(standActionsMenu);
         standActionsMenu=BuildMenu("Проверить после сбоя",reconcile,"Дублировать стенд",(Action)(()=>DuplicateStand(selectedStand)),"Удалить папку стенда",(Action)(()=>RemoveStand(selectedStand)),"Экспорт отчёта",(Action)(()=>ExportStand(standId)),"Справка о стендах",(Action)(()=>{using(var faq=new FaqWindow())faq.ShowDialog(this);}));
         var extra=Theme.Button("Ещё…",()=>{});extra.Click+=(s,e)=>standActionsMenu.Show(extra,new Point(0,extra.Height));configure.Controls.Add(extra);
         standPhase=Theme.Label("",10,Theme.Muted);standPhase.Visible=false;standPhase.MaximumSize=new Size(Math.Max(260,detail.ClientSize.Width-80),0);stack.Controls.Add(standPhase);
