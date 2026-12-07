@@ -55,7 +55,11 @@ static class InputStyleTests {
                 Check(Field<FlowLayoutPanel>(main,"cards").Controls.OfType<LibraryCard>().Count()==1,"search filters the machine library");
                 search.Text="";Application.DoEvents();
                 Check(search.Visible&&Field<FlowLayoutPanel>(main,"cards").Controls.OfType<LibraryCard>().Count()==4,"clearing the visible search restores the library");
-                var keyboardCard=Field<FlowLayoutPanel>(main,"cards").Controls.OfType<LibraryCard>().Skip(1).First();keyboardCard.Focus();SendMessage(keyboardCard.Handle,0x100,new IntPtr((int)Keys.Enter),IntPtr.Zero);Application.DoEvents();Check(Field<string>(main,"selected")=="ubuntu-server","keyboard activates a machine card");main.OpenPanel("ubuntu-desktop");
+                var keyboardCard=Field<FlowLayoutPanel>(main,"cards").Controls.OfType<LibraryCard>().First();
+                keyboardCard.Focus();
+                var down=Message.Create(keyboardCard.Handle,0x100,new IntPtr((int)Keys.Down),new IntPtr(1));
+                Check(keyboardCard.PreProcessMessage(ref down)&&Field<string>(main,"selected")=="ubuntu-server","Down selects the next machine card");
+                main.OpenPanel("ubuntu-desktop");
                 Check(AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(),new IntPtr(-4)),"Windows Forms process uses PerMonitorV2 instead of bitmap scaling");
                 foreach(string state in new[]{"shutdown","stopped","running","error"}){
                     main.ApplyStates(J.O("ubuntu-desktop",state));Application.DoEvents();

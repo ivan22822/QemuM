@@ -82,7 +82,7 @@ jobs:
           python_url = re.search(r'PythonUrl="([^"]+)"', setup).group(1)
           python_hash = re.search(r'PythonHash="([^"]+)"', setup).group(1)
           inputs = [('python.zip', python_url, python_hash),
-                    ('previous.zip', 'https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-app.zip', '4db41f73e56a9184dcdafedba32cfef5796bf4f39b4c272e6bee2049935f141e')]
+                    ('previous.zip', 'https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-build.6-app.zip', '2fa764c909a4ab4a2e41bd962e400800a19245941424cf98cccf80bf114a971d')]
           for name, url, digest in inputs:
               with urllib.request.urlopen(url, timeout=60) as response:
                   data = response.read(32*1024*1024+1)
@@ -102,5 +102,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: alpha7-build5-release
-          path: build/release/0.1.0-alpha.7/build.6/
+          name: alpha7-build7-release
+          path: build/release/0.1.0-alpha.7/build.7/
