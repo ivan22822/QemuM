@@ -39,12 +39,17 @@ def main():
     with zipfile.ZipFile(same_zip,'w') as archive:
         archive.write(future,'Future.exe')
         archive.writestr('package.json',json.dumps(dict(schema=1,min_launcher_protocol=1,channel='alpha',version=VERSION,entrypoint='Future.exe',requires_python=False,files={'Future.exe':hash_file(future)})))
-    subprocess.run([str(exe), str(output), str(OUT / f'QemuM-{VERSION}-app.zip'),
+    error_file = output / 'install-error.txt'
+    error_file.unlink(missing_ok=True)
+    result = subprocess.run([str(exe), str(output), str(OUT / f'QemuM-{VERSION}-app.zip'),
                     str(args.launcher.resolve()) if args.launcher else str(OUT / 'QemuM.exe'), str(args.python_archive.resolve()), '', str(future_zip),
                     str(args.previous_package.resolve()) if args.previous_package else '',str(same_zip),
                    '' if args.patch else str(OUT/f'QemuM-{VERSION}-Setup.exe'),str(OUT/'QemuM.exe'),
                    str(OUT/'QemuM-Refresh.exe')],
-                   timeout=140 if not args.patch else 75, creationflags=HIDDEN, check=True)
+                   timeout=140 if not args.patch else 75, creationflags=HIDDEN)
+    if result.returncode and error_file.is_file():
+        print(error_file.read_text(encoding='utf-8-sig', errors='replace'), flush=True)
+    result.check_returncode()
     print('Release install/startup test passed; existing installations untouched.')
 
 
