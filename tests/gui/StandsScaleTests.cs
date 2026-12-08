@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -13,7 +13,14 @@ static class StandsScaleTests {
     static T Field<T>(object x,string n){return (T)x.GetType().GetField(n,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(x);}
     static IEnumerable<Control> All(Control x){foreach(Control c in x.Controls){yield return c;foreach(var d in All(c))yield return d;}}
     static void Check(bool ok,string message){if(!ok)throw new Exception(message);checks++;}
-    static void Wait(MainWindow main){var until=DateTime.UtcNow.AddSeconds(30);while(main.Busy&&DateTime.UtcNow<until){Application.DoEvents();System.Threading.Thread.Sleep(10);}Check(!main.Busy&&main.TestError==null,"background load completes");}
+    static void Wait(MainWindow main){
+        var deadline=Stopwatch.StartNew();
+        while((main.Busy||main.Reading)&&deadline.Elapsed.TotalSeconds<30){
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(10);
+        }
+        Check(!main.Busy&&!main.Reading&&main.TestError==null,"background load completes: "+main.TestError);
+    }
     static void Call(MainWindow main,string name,params object[] args){typeof(MainWindow).GetMethod(name,BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,args);}
     [DllImport("user32.dll")]static extern uint GetGuiResources(IntPtr handle,uint flags);
     static void Trace(string output,string phase){File.AppendAllText(Path.Combine(output,"stands-performance-progress.txt"),DateTime.UtcNow.ToString("o")+" "+phase+Environment.NewLine);}
