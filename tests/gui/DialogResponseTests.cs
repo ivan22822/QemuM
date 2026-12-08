@@ -3,7 +3,10 @@ static class DialogResponseTests {
  static int checks;static double feedbackMs;static string trace;static void Check(bool value,string text){if(trace!=null)File.AppendAllText(trace,(value?"PASS ":"FAIL ")+text+Environment.NewLine);if(!value)throw new Exception(text);checks++;}
  static Form root;static void Wait(Func<bool> done){var watch=Stopwatch.StartNew();while(!done()&&watch.ElapsedMilliseconds<10000){Application.DoEvents();Thread.Sleep(2);}if(!done()&&root!=null)File.AppendAllText(trace,"TIMEOUT clock="+AnimationClock.ActiveCount+"/"+AnimationClock.Running+" layers="+String.Join(";",root.Controls.OfType<ReferenceBackdropSurface>().Select(l=>l.Generation+"/"+l.Blend+"/"+l.Visible))+Environment.NewLine);Check(done(),"operation completed");}
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr SendMessage(IntPtr window,int message,IntPtr word,IntPtr value);
- [DllImport("user32.dll")]static extern bool PostMessage(IntPtr window,int message,IntPtr word,IntPtr value);
+ static void SendEscape(Form owner){
+  var key=Message.Create(owner.Handle,0x100,new IntPtr((int)Keys.Escape),new IntPtr(1));
+  Check(Application.FilterMessage(ref key),"the pending window consumes Escape");
+ }
  sealed class ClickProbe:PolarButton{internal void Press(){OnMouseEnter(EventArgs.Empty);OnMouseDown(new MouseEventArgs(MouseButtons.Left,1,8,8,0));}internal void ActivateButton(){OnClick(EventArgs.Empty);}}
  static void EarlyBackdrop(Form owner,bool allowBlur){
   using(var release=new ManualResetEventSlim(false)){
@@ -66,10 +69,10 @@ static class DialogResponseTests {
     dialog.Close();Wait(()=>dialog.IsDisposed);Check(!owner.Controls.OfType<ReferenceBackdropSurface>().Any()&&original.Text=="джщсьшдсь — VM_12","closing restores one live owner with unchanged text");
     using(var image=WindowFrame.Capture(owner))image.Save(Path.Combine(args[1],"owner-after-close.png"));
    }
-   int cancelled=0;PostMessage(owner.Handle,0x100,new IntPtr((int)Keys.Escape),IntPtr.Zero);DialogLaunch.Open(owner,()=>{cancelled++;return Task.FromResult(true);});Wait(()=>!owner.Controls.OfType<ReferenceBackdropSurface>().Any());Check(cancelled==0,"Escape cancels pending opening before any constructor or read runs");
+   int cancelled=0;DialogLaunch.Open(owner,()=>{cancelled++;return Task.FromResult(true);});SendEscape(owner);Wait(()=>!owner.Controls.OfType<ReferenceBackdropSurface>().Any());Check(cancelled==0,"Escape cancels pending opening before any constructor or read runs");
    var gate=new TaskCompletionSource<bool>();bool reading=false,finished=false;
    DialogLaunch.Open(owner,async active=>{reading=true;await gate.Task;if(active())cancelled++;finished=true;});
-   Wait(()=>reading);PostMessage(owner.Handle,0x100,new IntPtr((int)Keys.Escape),IntPtr.Zero);Wait(()=>!owner.Controls.OfType<ReferenceBackdropSurface>().Any());
+   Wait(()=>reading);SendEscape(owner);Wait(()=>!owner.Controls.OfType<ReferenceBackdropSurface>().Any());
    var nextGate=new TaskCompletionSource<bool>();bool nextReading=false;DialogLaunch.Open(owner,async()=>{nextReading=true;await nextGate.Task;});Wait(()=>nextReading);
    gate.SetResult(true);Wait(()=>finished);Check(cancelled==0,"cancelled read completion never reopens a dialog or adopts a newer opening");nextGate.SetResult(true);Wait(()=>!owner.Controls.OfType<ReferenceBackdropSurface>().Any());
    EarlyBackdrop(owner,false);
