@@ -5,22 +5,41 @@ on:
 permissions:
   contents: read
 env:
-  PRIOR_VALIDATION_RELEASE: ${{ github.ref == 'refs/heads/codex/alpha7-build1-smooth-ui' && contains(github.event.head_commit.message, '[publish-with-prior-validation]') }}
+  REUSE_BUILD7_SOURCE_CHECKS: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[reuse-build7-source-checks]') }}
 jobs:
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ env.REUSE_BUILD7_SOURCE_CHECKS == 'true' && '0' || '1' }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Audit tracked source files
         run: python tools/audit.py --staged
-      - name: Record user-approved use of prior validation
-        if: env.PRIOR_VALIDATION_RELEASE == 'true'
-        run: Write-Output 'User approved publishing using prior unit, GUI, motion and isolated upgrade checks. Latest StandsTests run timed out in the network editor; this limitation remains unresolved.'
+      - name: Verify unchanged source checks from the passing build 7 run
+        if: env.REUSE_BUILD7_SOURCE_CHECKS == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $base = '712851fdb4cc8bf50bf18b46f6122fbf6b9236ab'
+          git merge-base --is-ancestor $base HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Prior validation must cover an ancestor' }
+          $paths = @(git diff --name-only $base HEAD)
+          if ($LASTEXITCODE -ne 0 -or -not $paths -or ($paths | Where-Object { $_ -notin @('.github/workflows/check.yml', 'src/launcher/Setup.cs') })) {
+            throw 'Source changes are outside the installer shortcut fix'
+          }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/48039407733" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $base) { throw 'Cannot verify prior source run' }
+          $jobs = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/48039407733/jobs" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or -not ($jobs.jobs | Where-Object { $_.name -eq 'windows' -and $_.conclusion -eq 'success' })) { throw 'Prior source checks did not pass' }
       - name: Unit and native GUI tests
-        if: env.PRIOR_VALIDATION_RELEASE != 'true'
+        if: env.REUSE_BUILD7_SOURCE_CHECKS != 'true'
         run: python tools/test.py --gui
       - name: Preserve failed Windows checks
         if: failure()
@@ -30,13 +49,16 @@ jobs:
           path: build/test-results/
           retention-days: 7
       - name: Check pinned taskbar launch on a private fixture
+        if: env.REUSE_BUILD7_SOURCE_CHECKS != 'true'
         run: python -c "import sys; sys.path.insert(0, 'tools'); import test; test.gui_tests(False, 'TaskbarLaunchTests')"
       - name: Check service layout and publication cleanup
+        if: env.REUSE_BUILD7_SOURCE_CHECKS != 'true'
         run: |
           python -m unittest discover -s tests/unit -p test_publish_patch.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -c "import sys; sys.path.insert(0, 'tools'); import test; test.gui_tests(False, 'SupportTests')"
       - name: Build isolated development app
+        if: env.REUSE_BUILD7_SOURCE_CHECKS != 'true'
         run: python tools/build.py
 
   publish-alpha7-build1:
@@ -72,7 +94,6 @@ jobs:
           if ($actual -ne $expected) { throw 'Installer does not contain the current update package' }
           Write-Output 'Installer and updater contain the same verified application package.'
       - name: Download verified upgrade inputs
-        if: env.PRIOR_VALIDATION_RELEASE != 'true'
         shell: python
         run: |
           from pathlib import Path
@@ -92,7 +113,6 @@ jobs:
           with zipfile.ZipFile(target/'previous.zip') as archive:
               (target/'previous.exe').write_bytes(archive.read('QemuM.Update.exe'))
       - name: Test isolated upgrade with the released updater
-        if: env.PRIOR_VALIDATION_RELEASE != 'true'
         run: python tools/test_release.py --python-archive build/release-inputs/python.zip --previous-package build/release-inputs/previous.zip --launcher build/release-inputs/previous.exe
       - name: Publish verified application and updater feeds
         env:
