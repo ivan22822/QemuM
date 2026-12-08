@@ -1,6 +1,5 @@
-using System;using System.IO;using System.Linq;using System.Drawing;using System.Reflection;using System.Diagnostics;using System.Threading;using System.Runtime.InteropServices;using System.Windows.Forms;
+using System;using System.IO;using System.Linq;using System.Drawing;using System.Reflection;using System.Diagnostics;using System.Threading;using System.Windows.Forms;
 static class VirtualLibraryTests {
- [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr window,int message,IntPtr word,IntPtr value);
  static int checks;static void Check(bool ok,string message){if(!ok)throw new Exception(message);checks++;}
  static T Field<T>(object value,string name){return (T)value.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(value);}
  static void Fill(MainWindow main,object[] rows){typeof(MainWindow).GetMethod("Fill",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,new[]{J.O("rows",rows,"mode","normal")});}
@@ -15,7 +14,12 @@ static class VirtualLibraryTests {
    panel.EnsureKeyVisible("vm/vm-199",true);Application.DoEvents();Check(Field<string>(main,"selected")=="vm-199"&&scroll.ScrollOffset>0,"last row can be selected and scrolled into view");
    Check(panel.Controls.Count<32&&panel.Controls.OfType<LibraryCard>().Any(c=>Convert.ToString(c.Tag)=="vm-199"),"last row is materialized without creating preceding controls");
    panel.AccessibilityObject.GetChild(0).DoDefaultAction();Application.DoEvents();Check(Field<string>(main,"selected")=="vm-0"&&scroll.ScrollOffset==0,"accessible default action restores an offscreen row");
-   for(int i=0;i<20;i++){var focused=panel.Controls.OfType<LibraryCard>().Single(c=>c.ContainsFocus);SendMessage(focused.Handle,0x100,new IntPtr((int)Keys.Down),IntPtr.Zero);Application.DoEvents();}
+   for(int i=0;i<20;i++){
+    var focused=panel.Controls.OfType<LibraryCard>().Single(c=>c.ContainsFocus);
+    var key=Message.Create(focused.Handle,0x100,new IntPtr((int)Keys.Down),new IntPtr(1));
+    if(!focused.PreProcessMessage(ref key))throw new Exception("The library did not handle Down.");
+    Application.DoEvents();
+   }
    Check(Field<string>(main,"selected")=="vm-20"&&scroll.ScrollOffset>0,"keyboard navigation crosses viewport boundaries");
    var visible=panel.Controls.Cast<Control>().OrderBy(c=>c.Top).ToArray();Check(visible.Zip(visible.Skip(1),(a,b)=>a.Bottom<=b.Top).All(v=>v),"visible rows never overlap");
    var search=Field<FieldInput>(main,"search");search.Text="vm-19";Pump(()=>panel.ModelCount==11);Check(panel.AccessibilityObject.GetChildCount()==11,"search filters model rows as well as visible controls");search.Clear();Pump(()=>panel.ModelCount==200);
