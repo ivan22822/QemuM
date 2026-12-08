@@ -2,57 +2,59 @@
 
 # QemuM
 
-**Менеджер QEMU для Windows 10 и 11 x64**
+**QEMU manager for Windows 10 and 11 x64**
 
-Запускайте отдельные виртуальные машины и готовые лаборатории из нескольких ВМ, управляйте их сетями и возвращайтесь к сохранённым состояниям.
+Run individual virtual machines or complete multi-VM labs, manage their networks, and return to saved states.
 
-[Скачать установщик](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-Setup.exe) · [Релизы](https://github.com/ivan22822/QemuM/releases/tag/v0.1.0-alpha.7) · [Руководство](docs/ALPHA-GUIDE.md) · [English](README.en.md)
+[Download installer](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-Setup.exe) · [Releases](https://github.com/ivan22822/QemuM/releases/tag/v0.1.0-alpha.7) · [User guide in Russian](docs/ALPHA-GUIDE.md) · [Русский](README.ru.md)
 
 </div>
 
-![Стенд из трёх виртуальных машин в QemuM](docs/screenshots/workspace.png)
+![A lab with three virtual machines in QemuM](docs/screenshots/workspace.png)
 
-## Возможности
+## Features
 
-| Раздел | Что можно сделать |
+| Area | What you can do |
 | --- | --- |
-| **Виртуальные машины** | Задать CPU, память, диск, ISO и аргументы QEMU. Запускать, приостанавливать и выключать ВМ через QMP. |
-| **Стенды** | Объединить ВМ в лабораторию, задать порядок запуска и задержки, просмотреть план и журнал операций. |
-| **Сеть** | Соединить адаптеры локальным L2-коммутатором, TCP или multicast. На схеме видны участники и состояния подключений QEMU. |
-| **Снимки** | Создавать и восстанавливать снимки дисков, экспортировать независимую ZIP-копию. Полное состояние с RAM доступно для проверенных конфигураций TCG. |
-| **Перенос параметров** | Начиная с build 7, в меню «Сервис → Копии параметров» можно перенести конфиг одной ВМ или целой библиотеки в JSON. Пути к дискам и ISO сохраняются в конфиге. |
+| **Virtual machines** | Configure CPU, memory, disks, ISO images, and QEMU arguments. Start, pause, and shut down VMs through QMP. |
+| **Labs** | Group VMs into a lab, define boot order and delays, and inspect the execution plan and operation log. |
+| **Networking** | Connect adapters through a local L2 switch, TCP links, or multicast. The topology shows lab members and QEMU connection status. |
+| **Snapshots** | Create and restore disk snapshots, or export an independent ZIP copy. Full state with RAM is available for tested TCG configurations. |
+| **Configuration transfer** | Starting with build 7, use Service → Configuration Copies to import or export JSON for one VM or the whole library. Configs retain references to disks and ISOs. |
 
-## Быстрый старт
+## Quick start
 
-1. Скачайте и запустите [установщик для Windows x64](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-Setup.exe). Установщик использует найденный QEMU или предложит его установить.
-2. Создайте первую ВМ и выберите диск или ISO. Для аппаратного ускорения WHPX включите виртуализацию в прошивке и компонент Windows Hypervisor Platform. Доступен и программный профиль TCG.
-3. Для лаборатории переключитесь в режим стендов, добавьте машины и откройте «Сеть и соединения». Настройте адреса внутри гостевых систем и проверьте связь между ними.
+1. Download and run the [Windows x64 installer](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-Setup.exe). Setup uses a detected QEMU installation or offers to install it.
+2. Create a VM and select a disk or ISO. For WHPX hardware acceleration, enable firmware virtualization and the Windows Hypervisor Platform feature. Software acceleration through TCG is also available.
+3. For a lab, switch to lab mode, add VMs, and open the network editor. Configure addresses in the guests and verify connectivity from within their operating systems.
 
-Стрелки **↑ / ↓** меняют выбранную ВМ или стенд, **Enter** запускает выбранный элемент, **Esc** закрывает диалог. Для обновлений откройте «Сервис → Обновления». Если менеджер перестал запускаться, в меню «Пуск» есть **QemuM — восстановление**. [Руководство по установке и восстановлению](docs/ALPHA-GUIDE.md)
+Use **↑ / ↓** to select a VM or lab, **Enter** to start it, and **Esc** to close a dialog. Open **Service → Updates** for new builds. If the manager fails to start, use the QemuM recovery shortcut in the Start menu. [Installation and recovery guide in Russian](docs/ALPHA-GUIDE.md)
 
-## Интерфейс
+## Interface
 
-| Параметры ВМ | Снимки |
+The screenshots show the Russian-language interface.
+
+| VM settings | Snapshots |
 | --- | --- |
-| ![CPU, память, экран и профиль запуска](docs/screenshots/machine-settings.png) | ![Список снимков и карточка снимка диска](docs/screenshots/snapshots.png) |
+| ![CPU, memory, display, and launch profile](docs/screenshots/machine-settings.png) | ![Snapshot list and disk snapshot details](docs/screenshots/snapshots.png) |
 
-![Сетевая топология стенда и состояние подключений](docs/screenshots/stand-network.png)
+![Lab network topology and connection status](docs/screenshots/stand-network.png)
 
-## Ограничения альфы
+## Alpha limitations
 
-- Пересылка VLAN-тегов работает в прозрачном режиме. Изоляция VLAN и горячее переключение адаптеров остаются в планах.
-- Схема подтверждает состояние подключений QEMU. IP-связность проверяется внутри гостевых ОС.
-- В проверенной конфигурации WHPX снимки с RAM отключены. Установщик альфы распространяется без подписи издателя. [Ограничения снимков](docs/SNAPSHOTS.md)
+- The switch passes VLAN tags through. VLAN isolation and live NIC switching remain planned.
+- The topology shows QEMU connection status. Verify IP reachability from within the guests.
+- RAM snapshots are disabled for the tested WHPX configuration. The alpha installer is distributed without a publisher signature. [Snapshot limits in Russian](docs/SNAPSHOTS.md)
 
-## Сборка и документация
+## Build and documentation
 
-Для локальной сборки нужны Windows, .NET Framework 4.x с `csc.exe` и Python 3.12+. QEMU нужен для запуска машин и интеграционных проверок.
+Local builds require Windows, .NET Framework 4.x with `csc.exe`, and Python 3.12+. QEMU is required to run VMs and integration checks.
 
 ```powershell
 python tools/build.py
 .\build\app\VMManager.exe
 ```
 
-`src/gui/` — WinForms, `src/backend/` — служба Python и QMP, `src/switch/` — локальный коммутатор, `src/launcher/` — установка и обновления. Проверки запускаются через `python tools/test.py`, с `--gui` для интерфейса и `--qemu` для временных гостей TCG.
+`src/gui/` contains the WinForms interface, `src/backend/` the Python and QMP service, `src/switch/` the local switch, and `src/launcher/` setup and updates. Run `python tools/test.py` for unit tests, add `--gui` for interface tests, or use `--qemu` for integration checks with disposable TCG guests.
 
-[Стенды](docs/STANDS.md) · [Снимки](docs/SNAPSHOTS.md) · [Архитектура](docs/architecture.md) · [Обновления](docs/UPDATE-PROTOCOL.md) · [Лицензии графики](assets/visual-assets/SOURCES.md) · [Сообщить об ошибке](https://github.com/ivan22822/QemuM/issues/new/choose)
+[Labs](docs/STANDS.md) · [Snapshots](docs/SNAPSHOTS.md) · [Architecture](docs/architecture.md) · [Updates](docs/UPDATE-PROTOCOL.md) · [Artwork licenses](assets/visual-assets/SOURCES.md) · [Report an issue](https://github.com/ivan22822/QemuM/issues/new/choose)
