@@ -178,9 +178,9 @@ static class InstallTests {
         File.WriteAllText(extra,"PRESERVE EXTRA FILE");
         Process updater=null,app=null;
         try{
-            updater=Process.Start(new ProcessStartInfo(link){UseShellExecute=true,WindowStyle=ProcessWindowStyle.Hidden});
-            Check(updater!=null&&String.Equals(updater.MainModule.FileName,refresh,StringComparison.OrdinalIgnoreCase),
-                "launched the fixture shortcut into the installed Refresh");
+            using(Process.Start(new ProcessStartInfo(link){UseShellExecute=true,WindowStyle=ProcessWindowStyle.Hidden})){
+                updater=WaitForFixtureProcess(refresh);
+            }
             ClickFixtureButton(updater,"Восстановить установку");
             IntPtr dialog=WaitWindow(updater,window=>{
                 var name=new StringBuilder(64);GetClassName(window,name,64);
@@ -219,6 +219,25 @@ static class InstallTests {
             if(updater!=null){if(!updater.HasExited)updater.Kill();updater.Dispose();}
             if(app!=null){if(!app.HasExited)app.Kill();app.Dispose();}
         }
+    }
+    static Process WaitForFixtureProcess(string executable){
+        string name=Path.GetFileNameWithoutExtension(executable);
+        var watch=Stopwatch.StartNew();
+        while(watch.ElapsedMilliseconds<10000){
+            Process match=null;
+            foreach(var candidate in Process.GetProcessesByName(name)){
+                try{
+                    var module=candidate.MainModule;
+                    if(match==null&&module!=null&&String.Equals(module.FileName,executable,StringComparison.OrdinalIgnoreCase))
+                        match=candidate;
+                }catch(System.ComponentModel.Win32Exception){}
+                catch(InvalidOperationException){}
+                finally{if(candidate!=match)candidate.Dispose();}
+            }
+            if(match!=null)return match;
+            Thread.Sleep(100);
+        }
+        throw new TimeoutException("The recovery shortcut did not launch the fixture Refresh executable.");
     }
     static string Quote(string value){return "\""+value.Replace("\"","\\\"")+"\"";}
     static string ResourceHash(System.Reflection.Assembly assembly,string name){

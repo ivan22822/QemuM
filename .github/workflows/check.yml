@@ -31,7 +31,7 @@ jobs:
           git merge-base --is-ancestor $base HEAD
           if ($LASTEXITCODE -ne 0) { throw 'Prior validation must cover an ancestor' }
           $paths = @(git diff --name-only $base HEAD)
-          if ($LASTEXITCODE -ne 0 -or -not $paths -or ($paths | Where-Object { $_ -notin @('.github/workflows/check.yml', 'src/launcher/Setup.cs') })) {
+          if ($LASTEXITCODE -ne 0 -or -not $paths -or ($paths | Where-Object { $_ -notin @('.github/workflows/check.yml', 'src/launcher/Setup.cs', 'tests/gui/InstallTests.cs') })) {
             throw 'Source changes are outside the installer shortcut fix'
           }
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/48039407733" | ConvertFrom-Json
