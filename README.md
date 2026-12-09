@@ -57,4 +57,4 @@ python tools/build.py
 
 `src/gui/` contains the WinForms interface, `src/backend/` the Python and QMP service, `src/switch/` the local switch, and `src/launcher/` setup and updates. Run `python tools/test.py` for unit tests, add `--gui` for interface tests, or use `--qemu` for integration checks with disposable TCG guests.
 
-[Labs](docs/STANDS.md) · [Snapshots](docs/SNAPSHOTS.md) · [Architecture](docs/architecture.md) · [Updates](docs/UPDATE-PROTOCOL.md) · [Artwork licenses](assets/visual-assets/SOURCES.md) · [Report an issue](https://github.com/ivan22822/QemuM/issues/new/choose)
+[Labs](docs/STANDS.md) · [Virtual L2 switch](docs/L2-SWITCH.md) · [Snapshots](docs/SNAPSHOTS.md) · [Architecture](docs/architecture.md) · [Updates](docs/UPDATE-PROTOCOL.md) · [Artwork licenses](assets/visual-assets/SOURCES.md) · [Report an issue](https://github.com/ivan22822/QemuM/issues/new/choose)

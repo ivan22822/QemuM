@@ -55,4 +55,4 @@ python tools/build.py
 
 `src/gui/` — WinForms, `src/backend/` — служба Python и QMP, `src/switch/` — локальный коммутатор, `src/launcher/` — установка и обновления. Проверки запускаются через `python tools/test.py`, с `--gui` для интерфейса и `--qemu` для временных гостей TCG.
 
-[Стенды](docs/STANDS.md) · [Снимки](docs/SNAPSHOTS.md) · [Архитектура](docs/architecture.md) · [Обновления](docs/UPDATE-PROTOCOL.md) · [Лицензии графики](assets/visual-assets/SOURCES.md) · [Сообщить об ошибке](https://github.com/ivan22822/QemuM/issues/new/choose)
+[Стенды](docs/STANDS.md) · [Виртуальный L2-коммутатор](docs/L2-SWITCH.ru.md) · [Снимки](docs/SNAPSHOTS.md) · [Архитектура](docs/architecture.md) · [Обновления](docs/UPDATE-PROTOCOL.md) · [Лицензии графики](assets/visual-assets/SOURCES.md) · [Сообщить об ошибке](https://github.com/ivan22822/QemuM/issues/new/choose)
