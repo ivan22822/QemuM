@@ -22,6 +22,40 @@ def validation_ports(row):
     return {key:20000+i for i,key in enumerate(keys)}
 
 
+def switch_vlan_ports(group):
+    """Validate managed segments and return the port policies in socket order."""
+    segments = group.get('segments')
+    if 'segments' not in group:
+        return None
+    if not isinstance(segments, list) or not 1 <= len(segments) <= 64:
+        raise ValueError('Управляемому коммутатору нужны 1–64 сегмента.')
+    by_id, tags, names = {}, set(), set()
+    for segment in segments:
+        if not isinstance(segment, dict) or set(segment) != {'id', 'name', 'vlan'}:
+            raise ValueError('Некорректное описание VLAN.')
+        key, name, tag = segment['id'], segment['name'], segment['vlan']
+        if not isinstance(key, str) or not re.fullmatch('[0-9a-f]{32}', key) or key in by_id:
+            raise ValueError('Некорректный или повторяющийся ID сегмента VLAN.')
+        if not isinstance(name, str) or not name.strip() or len(name) > 80 or any(ord(c) < 32 for c in name) or name.strip().casefold() in names:
+            raise ValueError('Названия сегментов VLAN должны быть уникальными и содержать 1–80 символов.')
+        if type(tag) is not int or not 1 <= tag <= 4094 or tag in tags:
+            raise ValueError('Номер VLAN должен быть уникальным и находиться в диапазоне 1–4094.')
+        by_id[key] = tag
+        tags.add(tag)
+        names.add(name.strip().casefold())
+    policies = []
+    for end in group['members']:
+        mode, refs = end.get('mode'), end.get('segments')
+        if mode not in ('access', 'trunk') or not isinstance(refs, list) or not 1 <= len(refs) <= len(by_id):
+            raise ValueError('Адаптеру нужно назначить Access или Trunk и выбрать сегменты.')
+        if any(not isinstance(ref, str) or ref not in by_id for ref in refs) or len(set(refs)) != len(refs):
+            raise ValueError('Назначение адаптера содержит неизвестный или повторяющийся сегмент VLAN.')
+        if mode == 'access' and len(refs) != 1:
+            raise ValueError('Access-порту нужен ровно один VLAN.')
+        policies.append(('a' if mode == 'access' else 't') + ','.join(str(by_id[ref]) for ref in refs))
+    return ';'.join(policies)
+
+
 def validate_topology(row):
     members=row['members'];order=row['order']
     if not isinstance(row['links'],list) or len(row['links'])>128:
@@ -69,17 +103,22 @@ def validate_topology(row):
     switches=row.get('switches',[])
     if not isinstance(switches,list) or len(switches)>32:raise ValueError('Допускается до 32 общих сетей.')
     for group in switches:
-        if not isinstance(group,dict) or set(group)!={'id','name','members'}:raise ValueError('Некорректная общая сеть.')
+        if not isinstance(group,dict) or set(group) not in ({'id','name','members'},{'id','name','members','segments'}):
+            raise ValueError('Некорректная общая сеть.')
+        managed = 'segments' in group
+        if managed and row['schema_version'] < 5:
+            raise ValueError('Для VLAN нужна схема стенда 5.')
         if not isinstance(group['id'],str) or not re.fullmatch('[0-9a-f]{32}',group['id']) or group['id'] in ids:raise ValueError('Повторяющийся ID сети.')
         ids.add(group['id'])
         if not isinstance(group['name'],str) or not group['name'].strip() or len(group['name'])>120 or any(ord(c)<32 for c in group['name']):raise ValueError('Название сети: 1–120 символов одной строкой.')
         if not isinstance(group['members'],list) or not 2<=len(group['members'])<=64:raise ValueError('Общая сеть: 2–64 участника.')
         names=set()
         for end in group['members']:
-            if not isinstance(end,dict) or set(end)!={'vm','nic'} or end['vm'] not in members or not isinstance(end['nic'],str) or not re.fullmatch('[A-Za-z_][A-Za-z0-9_.-]{0,63}',end['nic']):raise ValueError('Некорректный участник общей сети.')
+            if not isinstance(end,dict) or set(end)!=({'vm','nic','mode','segments'} if managed else {'vm','nic'}) or end['vm'] not in members or not isinstance(end['nic'],str) or not re.fullmatch('[A-Za-z_][A-Za-z0-9_.-]{0,63}',end['nic']):raise ValueError('Некорректный участник общей сети.')
             key=(end['vm'],end['nic'])
             if key in occupied or end['vm'] in names:raise ValueError('Адаптер уже занят либо VM повторяется в общей сети.')
             occupied.add(key);names.add(end['vm'])
+        switch_vlan_ports(group)
     settings=row.get('startup')
     if not isinstance(settings,dict) or set(settings)!=set(members):raise ValueError('Нужны условия запуска каждого участника.')
     for step in settings.values():

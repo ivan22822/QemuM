@@ -10,12 +10,42 @@ using System.Web.Script.Serialization;
 using System.Diagnostics;
 using System.Text;
 
+// A managed switch has one immutable VLAN policy per port. No policy list means transparent mode.
+sealed class SwitchPortVlan {
+    readonly HashSet<int> allowed;
+    public readonly int AccessId;
+    public bool IsTrunk { get { return AccessId == 0; } }
+
+    SwitchPortVlan(int accessId, HashSet<int> allowed) {
+        AccessId = accessId;
+        this.allowed = allowed;
+    }
+
+    static bool ValidId(int id) { return id >= 1 && id <= 4094; }
+
+    public static SwitchPortVlan Access(int id) {
+        if (!ValidId(id)) throw new ArgumentOutOfRangeException("id");
+        return new SwitchPortVlan(id, null);
+    }
+
+    public static SwitchPortVlan Trunk(IEnumerable<int> ids) {
+        if (ids == null) throw new ArgumentNullException("ids");
+        var values = new HashSet<int>();
+        foreach (int id in ids)
+            if (!ValidId(id) || !values.Add(id)) throw new ArgumentException("vlan-trunk-invalid", "ids");
+        if (values.Count == 0) throw new ArgumentException("vlan-trunk-empty", "ids");
+        return new SwitchPortVlan(0, values);
+    }
+
+    public bool Carries(int id) { return IsTrunk ? allowed.Contains(id) : AccessId == id; }
+}
+
 // Wire-compatible Ethernet switch core. No guest configuration or OS network changes.
 // Production entrypoint is SwitchService; the stdio entrypoint below is test-only.
 sealed class LocalSwitch : IDisposable {
     const int MaxFrame=65535,MaxMacs=4096,QueueFrames=64;
     readonly object gate=new object();
-    readonly Dictionary<string,Learned> macs=new Dictionary<string,Learned>();
+    readonly Dictionary<Tuple<int,string>,Learned> macs=new Dictionary<Tuple<int,string>,Learned>();
     readonly List<Port> ports=new List<Port>();
     readonly Queue<object> events=new Queue<object>();
     string lastEvent="";long lastOverflow=-1000;
@@ -27,16 +57,18 @@ sealed class LocalSwitch : IDisposable {
         public TcpListener Listener;public TcpClient Client;public Thread AcceptThread;
         public BlockingCollection<byte[]> Queue;public long Generation;
         public int OwnerPid;public long OwnerCreated;public int Index;
+        public SwitchPortVlan Vlan;
     }
     public int[] Addresses { get { return ports.Select(p=>((IPEndPoint)p.Listener.LocalEndpoint).Port).ToArray(); } }
     public long Received,Sent,Dropped,Rejected;
-    public LocalSwitch(int count,bool guarded=false,Func<long> clock=null,int[] requested=null){
+    public LocalSwitch(int count,bool guarded=false,Func<long> clock=null,int[] requested=null,SwitchPortVlan[] vlans=null){
         this.guarded=guarded;this.clock=clock??(()=>Environment.TickCount&0xffffffffL);
         if(count<2||count>64)throw new ArgumentOutOfRangeException("count");
         if(requested!=null&&(requested.Length!=count||requested.Any(p=>p<1024||p>65535)||requested.Distinct().Count()!=count))throw new ArgumentException("ports-invalid");
+        if(vlans!=null&&(vlans.Length!=count||vlans.Any(v=>v==null)))throw new ArgumentException("vlan-port-count-invalid", "vlans");
         try{
             for(int i=0;i<count;i++){
-                var p=new Port{Index=i,Listener=new TcpListener(IPAddress.Loopback,requested==null?0:requested[i])};
+                var p=new Port{Index=i,Vlan=vlans==null?null:vlans[i],Listener=new TcpListener(IPAddress.Loopback,requested==null?0:requested[i])};
                 p.Listener.Server.ExclusiveAddressUse=true;p.Listener.Start(1);ports.Add(p);
             }
             Note("helper-ready",-1);
@@ -96,24 +128,82 @@ sealed class LocalSwitch : IDisposable {
                 lock(gate){
                     if(port.Client!=client||port.Generation!=generation)return;
                     if(guarded&&!WindowsPeer.Alive(port.OwnerPid,port.OwnerCreated))return;
-                    long now=clock();
-                    foreach(var key in macs.Where(pair=>((now-pair.Value.Seen)&0xffffffffL)>300000).Select(pair=>pair.Key).ToArray())macs.Remove(key);
-                    if((frame[6]&1)==0&&frame.Skip(6).Take(6).Any(b=>b!=0)){
-                        string source=Mac(frame,6);
-                        if(macs.Count>=MaxMacs&&!macs.ContainsKey(source))macs.Remove(macs.OrderBy(pair=>pair.Value.Seen).First().Key);
-                        macs[source]=new Learned{Port=port,Seen=now};
-                    }
-                    Learned destination;
-                    var targets=(frame[0]&1)==0&&macs.TryGetValue(Mac(frame,0),out destination)?new[]{destination.Port}:ports.ToArray();
-                    foreach(var target in targets){
-                        if(target==port||target.Client==null)continue;
-                        if(!target.Queue.TryAdd(frame)){Interlocked.Increment(ref Dropped);if(((now-lastOverflow)&0xffffffffL)>=1000){lastOverflow=now;Note("queue-overflow",target.Index);}}
-                    }
+                    Forward(port,frame,clock());
                 }
             }
         }catch(EndOfStreamException){Note("partial-frame",port.Index);}catch(IOException){Note("read-error-or-timeout",port.Index);}catch(SocketException){Note("connection-error",port.Index);}catch(ObjectDisposedException){}
         finally{Disconnect(port,client,generation);}
     }
+    const int Dot1Q = 0x8100;
+    static int EtherType(byte[] frame, int offset) { return frame[offset] << 8 | frame[offset + 1]; }
+    static bool IsVlanTag(int etherType) {
+        return etherType == Dot1Q || etherType == 0x88a8 ||
+               etherType == 0x9100 || etherType == 0x9200 || etherType == 0x9300;
+    }
+
+    static bool TryIngress(SwitchPortVlan policy, byte[] frame, out int vlan) {
+        vlan = 0;
+        if (policy == null) return true;
+        int etherType = EtherType(frame, 12);
+        if (!policy.IsTrunk) {
+            vlan = policy.AccessId;
+            return !IsVlanTag(etherType);
+        }
+        if (etherType != Dot1Q || frame.Length < 18 || IsVlanTag(EtherType(frame, 16))) return false;
+        vlan = EtherType(frame, 14) & 0x0fff;
+        return policy.Carries(vlan);
+    }
+
+    static byte[] Retag(byte[] frame, bool tagged, int vlan) {
+        var result = new byte[frame.Length + (tagged ? -4 : 4)];
+        Buffer.BlockCopy(frame, 0, result, 0, 12);
+        if (tagged) {
+            Buffer.BlockCopy(frame, 16, result, 12, frame.Length - 16);
+        } else {
+            result[12] = (byte)(Dot1Q >> 8);
+            result[13] = (byte)(Dot1Q & 0xff);
+            result[14] = (byte)(vlan >> 8);
+            result[15] = (byte)(vlan & 0xff);
+            Buffer.BlockCopy(frame, 12, result, 16, frame.Length - 12);
+        }
+        return result;
+    }
+
+    // Called with gate held. Queues hold immutable frame buffers shared by identical egresses.
+    void Forward(Port port, byte[] frame, long now) {
+        int vlan;
+        if (!TryIngress(port.Vlan, frame, out vlan)) {
+            Interlocked.Increment(ref Dropped);
+            Note("vlan-ingress-rejected", port.Index);
+            return;
+        }
+        foreach(var key in macs.Where(pair=>((now-pair.Value.Seen)&0xffffffffL)>300000).Select(pair=>pair.Key).ToArray())macs.Remove(key);
+        if((frame[6]&1)==0&&frame.Skip(6).Take(6).Any(b=>b!=0)){
+            var source=Tuple.Create(vlan,Mac(frame,6));
+            if(macs.Count>=MaxMacs&&!macs.ContainsKey(source))macs.Remove(macs.OrderBy(pair=>pair.Value.Seen).First().Key);
+            macs[source]=new Learned{Port=port,Seen=now};
+        }
+        Learned destination;
+        IEnumerable<Port> targets=(frame[0]&1)==0&&macs.TryGetValue(Tuple.Create(vlan,Mac(frame,0)),out destination)
+            ? (IEnumerable<Port>)new[]{destination.Port} : ports;
+        bool ingressTagged = port.Vlan != null && port.Vlan.IsTrunk;
+        byte[] rewritten = null;
+        foreach(var target in targets){
+            if(target==port||target.Client==null||target.Vlan!=null&&!target.Vlan.Carries(vlan))continue;
+            bool egressTagged = target.Vlan != null && target.Vlan.IsTrunk;
+            byte[] output = frame;
+            if (ingressTagged != egressTagged) {
+                if (egressTagged && frame.Length > MaxFrame - 4) {
+                    Interlocked.Increment(ref Dropped);
+                    Note("vlan-egress-oversize", target.Index);
+                    continue;
+                }
+                output = rewritten ?? (rewritten = Retag(frame, ingressTagged, vlan));
+            }
+            if(!target.Queue.TryAdd(output)){Interlocked.Increment(ref Dropped);if(((now-lastOverflow)&0xffffffffL)>=1000){lastOverflow=now;Note("queue-overflow",target.Index);}}
+        }
+    }
+
     public void Authorize(int index,int pid,long created){
         if(index<0||index>=ports.Count||!WindowsPeer.Alive(pid,created))throw new ArgumentException("owner-invalid");
         lock(gate){var p=ports[index];if(p.Client!=null){if(p.OwnerPid==pid&&p.OwnerCreated==created)return;throw new InvalidOperationException("port-connected");}p.OwnerPid=pid;p.OwnerCreated=created;}

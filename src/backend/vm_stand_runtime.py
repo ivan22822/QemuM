@@ -16,7 +16,7 @@ import time
 import uuid
 
 from vm_stands import Store, identifier, replace_file
-from vm_stand_plan import upgrade, plan as topology_plan,switch_port
+from vm_stand_plan import switch_vlan_ports, upgrade, plan as topology_plan,switch_port
 from vm_runtime import vm_lock, watch_qmp_process
 
 
@@ -428,7 +428,12 @@ class Runtime:
                                 if record is None:journal['switches'].pop(group['id'],None)
                                 else:journal['switches'][group['id']]=record
                                 self._journal(key,journal)
-                            record=manager.start(group['id'],[value['ports'][switch_port(group,i)] for i in range(len(group['members']))],persist)
+                            socket_ports=[value['ports'][switch_port(group,i)] for i in range(len(group['members']))]
+                            vlan_ports=switch_vlan_ports(group)
+                            if vlan_ports is None:
+                                record=manager.start(group['id'],socket_ports,persist)
+                            else:
+                                record=manager.start(group['id'],socket_ports,persist,vlan_ports=vlan_ports)
                         for index,end in enumerate(group['members']):
                             if end['vm'] in confirmed:manager.authorize(record,index,confirmed[end['vm']])
                 for name in sequence:

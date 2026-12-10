@@ -15,7 +15,8 @@ class FakeSwitch:
     def status(self,record):
         if not self.check(record):raise ValueError('helper unavailable')
         return dict(protocol=1,ports=[dict(port=p,connected=(record['run_id'],i) in self.owners) for i,p in enumerate(record['ports'])])
-    def start(self,network,ports,persist):
+    def start(self,network,ports,persist,*,vlan_ports=None):
+        self.last_vlan_policy=vlan_ports
         self.starts+=1;run=uuid.uuid4().hex;record=dict(protocol=1,network_id=network,run_id=run,pipe='qemum-switch-'+run,pid=1000+self.starts,created=1,ports=ports,executable='fixture-helper',sha256='f'*64)
         self.running[run]=True;persist(record);return record
     def authorize(self,record,index,identity):self.status(record);self.owners[record['run_id'],index]=identity
@@ -42,6 +43,41 @@ class StandSwitchTests(unittest.TestCase):
             before=deepcopy(row);validate(row);self.assertEqual(row,before)
         bad=deepcopy(self.row);bad['schema_version']=99
         with self.assertRaises(ValueError):validate(bad)
+    def managed_row(self):
+        row=deepcopy(self.row)
+        row['schema_version']=5
+        group=row['switches'][0]
+        group['segments']=[dict(id='b'*32,name='Office',vlan=10),dict(id='c'*32,name='Lab',vlan=20)]
+        for endpoint,mode,refs in zip(group['members'],('access','trunk','access'),(['b'*32],['b'*32,'c'*32],['c'*32])):
+            endpoint.update(mode=mode,segments=refs)
+        return row
+
+    def test_managed_vlan_roundtrip_and_production_launch_order(self):
+        row=self.managed_row()
+        row=Store(self.root).save(row,row['revision'])
+        self.assertEqual(Store(self.root).read(row['id']),row)
+        self.finish(self.runtime.make_plan(row['id']))
+        self.assertEqual(self.manager.last_vlan_policy,'a10;t10,20;a20')
+        self.finish(self.runtime.make_plan(row['id'],action='stop',force=True))
+
+    def test_rejects_bad_managed_vlan_policies(self):
+        changes=[
+            lambda row, group: row.update(schema_version=4),
+            lambda row, group: group['segments'][1].update(vlan=10),
+            lambda row, group: group['segments'][1].update(id='b'*32),
+            lambda row, group: group['segments'][1].update(name='office'),
+            lambda row, group: group['segments'][1].update(vlan=True),
+            lambda row, group: group['members'][1].update(segments=[]),
+            lambda row, group: group['members'][1].update(segments=['b'*32,'b'*32]),
+            lambda row, group: group['members'][2].update(segments=['d'*32]),
+            lambda row, group: group['members'][0].update(segments=['b'*32,'c'*32]),
+        ]
+        for change in changes:
+            row=self.managed_row()
+            change(row,row['switches'][0])
+            with self.assertRaises(ValueError):
+                validate(row)
+
     def test_topology_conflicts_names_members_and_ids(self):
         for case in ('id','empty','missing','duplicate','name','tcp'):
             bad=deepcopy(self.row);group=bad['switches'][0]

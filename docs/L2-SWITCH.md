@@ -26,13 +26,19 @@ The switch forwards Ethernet frames. It provides no built-in DHCP, routing, or N
 4. Identify the shared-network interface inside each guest by MAC. For example, assign `192.168.77.11/24` to the first guest and `192.168.77.12/24` to the second. Choose an unused subnet for your lab. Leave the gateway blank on this interface when the segment is isolated.
 5. Ping in both directions from the guests. If ICMP is filtered, check the ARP or neighbor table and try a TCP connection to a known service on the other guest. For IPv6, start by checking the guest addresses and neighbor tables.
 
+## Managed VLANs
+
+In **Network and connections → Switches → VLAN segments**, add named VLANs and apply them to the draft. The initial switch to managed mode assigns existing members to Access on the first segment. Use the VLAN button next to each adapter to choose a different Access segment or configure a tagged-only Trunk. Save the lab after editing the draft. Stop a running lab before saving topology changes.
+
+Managed switches learn MAC addresses and flood frames within each VLAN. Access ports carry one segment and strip its tag on egress. Trunk ports preserve tags for their allowed VLANs. Lab schema 5 stores the named segments and port assignments. Existing transparent switches remain transparent until converted explicitly.
+
 ## Frame forwarding
 
 The QEMU socket stream carries a four-byte network-order length followed by an Ethernet frame. The switch assembles the header and body across TCP reads. Frames from 14 to 65,535 bytes fit the transport. Configure the guest interface MTU inside the guest.
 
 On arrival, the switch learns the source unicast MAC and its port. Known unicast goes to the learned destination port. Unknown unicast, broadcast, and multicast are forwarded to the other connected ports. Disconnecting a port removes its entries. A repeated source MAC on another port moves the entry. TCP peer authorization and MAC learning serve different purposes.
 
-ARP, IPv4, IPv6, and DHCP frames are forwarded with their payload intact. VLAN tags pass through. The MAC table and flooding scope are shared by the switch instance, so tags alone provide no isolation. Use separate switch instances to split lab networks and separate adapters for VMs that participate in several networks.
+ARP, IPv4, IPv6, and DHCP frames retain their payload. In transparent mode, VLAN tags pass through and the switch shares one MAC table and flooding scope. Managed mode separates forwarding by VLAN.
 
 Each port has its own reader, writer, and outbound queue. A full queue drops frames for the congested destination. The core limits each queue to 64 frames and the MAC table to 4,096 entries. Timeouts and ingress limits protect resources. These are implementation limits. Throughput depends on workload and environment.
 
@@ -67,6 +73,6 @@ The switch keeps running after the manager closes while authorized owners are al
 
 The **Status (Состояние)** tab and shared-network diagnostics show connections, received, sent and dropped frames, rejected connections, the number of learned MAC addresses, and recent event categories. A single flooded frame can result in several successful sends. The QEMU connection confirms the transport. Verify IP connectivity inside the guests. The diagnostics export redacts names and addresses. Review the report before sharing it.
 
-A [historical run with three Alpine/TCG guests](L2-SWITCH-LIVE-RESULTS.md) verified IPv4, IPv6, ARP, broadcast, and TCP transfer on Windows 11 with QEMU 11.1.1. Coverage for other guest systems, accelerators, and QEMU builds remains open. Managed VLANs, built-in address assignment, and live adapter changes are planned. Stop affected VMs before changing a running topology.
+A [historical run with three Alpine/TCG guests](L2-SWITCH-LIVE-RESULTS.md) verified IPv4, IPv6, ARP, broadcast, and TCP transfer on Windows 11 with QEMU 11.1.1. Coverage for other guest systems, accelerators, and QEMU builds remains open. Built-in address assignment and live adapter changes are planned. Stop affected VMs before changing a running topology.
 
 [Technical contract in Russian](L2-SWITCH-CONTRACT.md) · [QemuM architecture in Russian](architecture.md)

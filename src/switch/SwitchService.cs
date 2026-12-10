@@ -15,17 +15,29 @@ static class SwitchService {
         var bytes=new List<byte>();while(true){int c=input.ReadByte();if(c<0)throw new EndOfStreamException();if(c==10)return Encoding.UTF8.GetString(bytes.ToArray());if(bytes.Count>=4096)throw new IOException("command-too-long");bytes.Add((byte)c);}
     }
     static object Reply(LocalSwitch network,string run){using(var p=Process.GetCurrentProcess())return new{protocol=1,run_id=run,pid=p.Id,created=p.StartTime.ToUniversalTime().ToFileTimeUtc(),network=network.Status()};}
+    internal static SwitchPortVlan[] ParseVlans(string value, int portCount) {
+        var entries = value.Split(';');
+        if (entries.Length != portCount) throw new ArgumentException("vlan-port-count-invalid");
+        return entries.Select(entry => {
+            if (entry.Length < 2) throw new ArgumentException("vlan-port-invalid");
+            var ids = entry.Substring(1).Split(',').Select(id => Int32.Parse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            if (entry[0] == 'a' && ids.Length == 1) return SwitchPortVlan.Access(ids[0]);
+            if (entry[0] == 't' && ids.Length <= 64) return SwitchPortVlan.Trunk(ids);
+            throw new ArgumentException("vlan-port-invalid");
+        }).ToArray();
+    }
     public static int Main(string[] args){
         try{
             if(args.Length==1&&args[0]=="--probe"){Console.WriteLine("{\"protocol\":1,\"helper\":\"qemum-local-switch\"}");return 0;}
-            Guid run; if(args.Length!=5||args[0]!="--serve"||!Guid.TryParseExact(args[1],"N",out run)||args[2]!="qemum-switch-"+args[1])return 2;
+            Guid run; if((args.Length!=5&&args.Length!=6)||args[0]!="--serve"||!Guid.TryParseExact(args[1],"N",out run)||args[2]!="qemum-switch-"+args[1])return 2;
             int[] ports=args[3].Split(',').Select(Int32.Parse).ToArray();string marker=Path.GetFullPath(args[4]);
             foreach(var path in new[]{marker,Path.GetDirectoryName(marker)})if((File.Exists(path)||Directory.Exists(path))&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("marker-reparse");
+            var vlans=args.Length==6?ParseVlans(args[5],ports.Length):null;
             var security=new PipeSecurity();security.SetAccessRuleProtection(true,false);
             security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid,null),PipeAccessRights.FullControl,AccessControlType.Deny));
             security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
             using(var lease=new FileStream(marker,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read))
-            using(var network=new LocalSwitch(ports.Length,true,null,ports)){
+            using(var network=new LocalSwitch(ports.Length,true,null,ports,vlans)){
                 var json=new JavaScriptSerializer{MaxJsonLength=65536};int quit=0;
                 try{
                     while(Volatile.Read(ref quit)==0){

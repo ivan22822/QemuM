@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -182,7 +182,7 @@ sealed class StandNetworkEditorWindow : MotionDialog {
     }
 
     public object Result(){
-        StoreOrder();if(priorMulticast>=0&&priorMulticast<multicast.Count)StoreGroup(false,priorMulticast);ValidateConnections();draft["schema_version"]=4;draft["links"]=links.ToArray();draft["switches"]=switches.ToArray();draft["multicast"]=multicast.ToArray();draft["order"]=order.ToArray();draft["startup"]=startup;
+        StoreOrder();if(priorMulticast>=0&&priorMulticast<multicast.Count)StoreGroup(false,priorMulticast);ValidateConnections();draft["schema_version"]=switches.Any(group=>J.V(group,"segments")!=null)?5:4;draft["links"]=links.ToArray();draft["switches"]=switches.ToArray();draft["multicast"]=multicast.ToArray();draft["order"]=order.ToArray();draft["startup"]=startup;
         return draft;
     }
     protected override void Dispose(bool disposing){if(disposing&&!statusResourcesDisposed){statusResourcesDisposed=true;statusReadCancellation.Cancel();statusReadCancellation.Dispose();if(linkTips!=null)linkTips.Dispose();}base.Dispose(disposing);}
@@ -307,6 +307,113 @@ sealed class StandNetworkEditorWindow : MotionDialog {
     }
     void RemoveLink(){int i=linksList.SelectedIndex;if(i<0)return;links.RemoveAt(i);RefreshLinks();Changed();}
 
+    internal static string VlanPortText(object group,object member){
+        string mode=J.S(member,"mode");
+        if(mode.Length==0)return "";
+        var keys=new HashSet<string>(J.A(J.V(member,"segments")).Select(Convert.ToString));
+        var selected=J.A(J.V(group,"segments")).Where(segment=>keys.Contains(J.S(segment,"id")));
+        return (mode=="trunk"?"Trunk ":"Access ")+String.Join(", ",selected.Select(segment=>J.S(segment,"name")+" ["+J.N(segment,"vlan")+"]"));
+    }
+
+    sealed class VlanRow {
+        internal readonly string Id;
+        internal readonly FieldInput Name;
+        internal readonly NumberInput Tag;
+        internal readonly FlowLayoutPanel Controls=Theme.Flow();
+        internal VlanRow(object existing){
+            Id=existing==null?Guid.NewGuid().ToString("N"):J.S(existing,"id");
+            Name=Theme.Input(existing==null?"Сегмент":J.S(existing,"name"));
+            Name.Width=210;Name.AccessibleName="Название сегмента";
+            Tag=Theme.Number(existing==null?1:J.N(existing,"vlan"),1,4094);
+            Tag.Width=90;Tag.AccessibleName="Номер VLAN";
+            Controls.Controls.Add(Name);Controls.Controls.Add(Tag);
+        }
+    }
+
+    void EditVlanSegments(){
+        int index=switchList.SelectedIndex;
+        if(index<0)return;
+        var group=J.D(switches[index]);
+        var rows=new List<VlanRow>();
+        using(var form=new MotionDialog()){
+            var stack=Page();
+            var fields=Theme.Flow(true);
+            var warning=Theme.Label("",9,Theme.Red);
+            Action<object> add=value=>{
+                if(rows.Count>=64){warning.Text="Максимум 64 сегмента.";return;}
+                var row=new VlanRow(value);
+                if(value==null)row.Tag.Value=Enumerable.Range(1,4094).First(id=>!rows.Any(r=>(int)r.Tag.Value==id));
+                row.Controls.Controls.Add(Theme.Button("Удалить",()=>{rows.Remove(row);fields.Controls.Remove(row.Controls);row.Controls.Dispose();}));
+                rows.Add(row);fields.Controls.Add(row.Controls);
+            };
+            foreach(var segment in J.A(J.V(group,"segments")))add(segment);
+            if(rows.Count==0)add(null);
+            Add(stack,Theme.Label("Имя и номер VLAN от 1 до 4094. Настройка применяется при следующем запуске сети.",10,Theme.Muted));
+            Add(stack,fields);Add(stack,Theme.Button("+ Сегмент",()=>add(null)));Add(stack,warning);
+            var buttons=Theme.Flow();
+            buttons.Controls.Add(Theme.Button("Применить к черновику",()=>{
+                if(rows.Count==0||rows.Any(row=>String.IsNullOrWhiteSpace(row.Name.Text)||row.Name.Text.Trim().Length>80||row.Name.Text.Any(c=>c<32))
+                    ||rows.Select(row=>row.Name.Text.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=rows.Count
+                    ||rows.Select(row=>(int)row.Tag.Value).Distinct().Count()!=rows.Count){warning.Text="Нужны уникальные имена и номера VLAN.";return;}
+                var ids=new HashSet<string>(rows.Select(row=>row.Id));
+                var members=J.A(J.V(group,"members"));
+                if(members.SelectMany(end=>J.A(J.V(end,"segments"))).Any(id=>!ids.Contains(Convert.ToString(id)))){
+                    warning.Text="Сначала переназначьте адаптеры удаляемого сегмента.";return;
+                }
+                group["segments"]=rows.Select(row=>J.O("id",row.Id,"name",row.Name.Text.Trim(),"vlan",(int)row.Tag.Value)).ToArray();
+                foreach(var end in members.Where(e=>J.S(e,"mode").Length==0)){
+                    J.D(end)["mode"]="access";J.D(end)["segments"]=new[]{rows[0].Id};
+                }
+                form.DialogResult=DialogResult.OK;form.Close();
+            },true));
+            if(group.ContainsKey("segments"))buttons.Controls.Add(Theme.Button("Прозрачный режим",()=>{
+                group.Remove("segments");
+                foreach(var end in J.A(J.V(group,"members"))){J.D(end).Remove("mode");J.D(end).Remove("segments");}
+                form.DialogResult=DialogResult.OK;form.Close();
+            }));
+            buttons.Controls.Add(Theme.Button("Отмена",form.Close));
+            Theme.AuxiliaryDialog(form,new ScrollSurface(stack),buttons,"Сегменты VLAN","Access передаёт гостю кадры без тега. Trunk передаёт только тегированные кадры.");
+            if(form.ShowDialog(this)!=DialogResult.OK)return;
+        }
+        RefreshGroups(true);Changed();
+    }
+
+    void EditVlanPort(object group,object member){
+        var segments=J.A(J.V(group,"segments"));
+        if(segments.Length==0)return;
+        var ids=segments.Select(segment=>J.S(segment,"id")).ToArray();
+        var labels=segments.Select(segment=>J.S(segment,"name")+" ["+J.N(segment,"vlan")+"]").ToArray();
+        var selected=new HashSet<string>(J.A(J.V(member,"segments")).Select(Convert.ToString));
+        using(var form=new MotionDialog()){
+            var stack=Page();
+            var mode=Theme.Combo("Access","Trunk");mode.AccessibleName="Режим порта";
+            mode.SelectedIndex=J.S(member,"mode")=="trunk"?1:0;
+            var access=Theme.Combo(labels);access.AccessibleName="Сегмент Access";
+            int first=Array.FindIndex(ids,id=>selected.Contains(id));
+            access.SelectedIndex=first<0?0:first;
+            var trunk=Theme.Flow(true);
+            var checks=labels.Select((label,i)=>new CheckBox{Text=label,Checked=selected.Contains(ids[i]),AutoSize=true,ForeColor=Theme.Text}).ToArray();
+            foreach(var check in checks)trunk.Controls.Add(check);
+            Action show=()=>{access.Visible=mode.SelectedIndex==0;trunk.Visible=mode.SelectedIndex==1;};
+            mode.SelectedIndexChanged+=(s,e)=>show();
+            var warning=Theme.Label("",9,Theme.Red);
+            Add(stack,mode);Add(stack,access);Add(stack,trunk);Add(stack,warning);show();
+            var buttons=Theme.Flow();
+            buttons.Controls.Add(Theme.Button("Применить к черновику",()=>{
+                bool isTrunk=mode.SelectedIndex==1;
+                var keys=isTrunk?ids.Where((id,i)=>checks[i].Checked).ToArray():new[]{ids[access.SelectedIndex]};
+                if(keys.Length==0){warning.Text="Выберите хотя бы один сегмент Trunk.";return;}
+                J.D(member)["mode"]=isTrunk?"trunk":"access";
+                J.D(member)["segments"]=keys;
+                form.DialogResult=DialogResult.OK;form.Close();
+            },true));
+            buttons.Controls.Add(Theme.Button("Отмена",form.Close));
+            Theme.AuxiliaryDialog(form,new ScrollSurface(stack),buttons,"Назначение VLAN",End(member));
+            if(form.ShowDialog(this)!=DialogResult.OK)return;
+        }
+        LoadGroup(true);Changed();
+    }
+
     Control BuildGroups(bool switched){
         if(linkTips==null)linkTips=new ToolTip();
         if(switched){switchList=Theme.ListBox(10);switchName=Theme.Input();switchMembers=Theme.Flow(true);}
@@ -317,7 +424,10 @@ sealed class StandNetworkEditorWindow : MotionDialog {
         list.Height=64;list.AccessibleName=switched?"Локальные коммутаторы":"Сети MCAST";Add(stack,list);list.SelectedIndexChanged+=(s,e)=>{if(loading)return;if(!switched&&priorMulticast>=0&&priorMulticast<multicast.Count){try{StoreGroup(false,priorMulticast);}catch(InvalidOperationException error){Reject(error.Message);loading=true;list.SelectedIndex=priorMulticast;loading=false;return;}}if(!switched)priorMulticast=list.SelectedIndex;string selectedText=Convert.ToString(list.SelectedItem);list.AccessibleDescription=selectedText;linkTips.SetToolTip(list,selectedText);LoadGroup(switched);};
         var actions=Theme.Flow();actions.Controls.Add(Theme.Button(switched?"＋ Коммутатор":"＋ MCAST",()=>AddGroup(switched),true));actions.Controls.Add(Theme.Button("Убрать",()=>RemoveGroup(switched),false,true));Add(stack,actions);
         Add(stack,Caption(switched?"Название сети":"Адрес и порт MCAST"));
-        if(switched){Add(stack,switchName);switchName.TextChanged+=(s,e)=>ChangeGroup(true);}
+        if(switched){
+            Add(stack,switchName);switchName.TextChanged+=(s,e)=>ChangeGroup(true);
+            Add(stack,Theme.Button("Сегменты VLAN…",EditVlanSegments));
+        }
         else{Add(stack,address);Add(stack,port);Add(stack,Theme.Label("IPv4 интерфейса Windows (необязательно)",9,Theme.Muted));Add(stack,localAddress);foreach(Control field in new Control[]{address,port,localAddress})field.TextChanged+=(s,e)=>{try{ChangeGroup(false);}catch(InvalidOperationException error){Reject(error.Message);}};}
         Add(stack,Caption("Подключённые адаптеры"));members.WrapContents=false;Add(stack,members);
         Add(stack,Theme.Label("Выбери минимум две разные VM. Подключённый NIC будет занят этой сетью при запуске стенда; для NAT оставь отдельный адаптер.",9,Theme.Muted));
@@ -344,7 +454,12 @@ sealed class StandNetworkEditorWindow : MotionDialog {
         string groupVm=null;foreach(object end in endpoints.Concat(selected.Where(m=>!endpoints.Any(e=>Same(e,m))))){
             string vmName=J.S(end,"vm");if(groupVm!=vmName){groupVm=vmName;var memberHeading=Theme.Label(vmName,10,null,true);memberHeading.MaximumSize=new Size(Math.Max(180,members.Width-20),0);memberHeading.Margin=new Padding(0,8,0,2);members.Controls.Add(memberHeading);}
             bool available=endpoints.Any(e=>Same(e,end));string occupied=EndpointOwner(end,switched?"switch":"mcast",index);string suffix=!available?" · VM/NIC отсутствует; сними отметку, чтобы исключить":occupied.Length>0?" · занят: "+occupied:"";var check=new CheckBox{Text=End(end)+suffix,Checked=selected.Any(e=>Same(e,end)),Enabled=true,AutoSize=true,ForeColor=available?Theme.Text:Theme.Red,BackColor=Theme.Bg,Margin=new Padding(0,5,0,5)};
-            object captured=end;check.CheckedChanged+=(s,e)=>{if(loading)return;int current=GroupList(switched).SelectedIndex;if(current<0)return;if(check.Checked){if(!available){loading=true;check.Checked=false;loading=false;Reject("Адаптер отсутствует. Восстанови его в библиотеке VM.");return;}string owner=EndpointOwner(captured,switched?"switch":"mcast",current);if(owner.Length>0){loading=true;check.Checked=false;loading=false;Reject(End(captured)+" уже использует "+owner+". Выбери другой NIC.");return;}}var data=J.D(Groups(switched)[current]);var list=J.A(J.V(data,"members")).Where(m=>!Same(m,captured)).ToList();if(check.Checked){list.Add(captured);try{ValidateMacs(list,switched?"коммутаторе":"MCAST");}catch(InvalidOperationException error){loading=true;check.Checked=false;loading=false;Reject(error.Message);return;}}data["members"]=list.ToArray();Changed();};members.Controls.Add(check);
+            object captured=end;check.CheckedChanged+=(s,e)=>{if(loading)return;int current=GroupList(switched).SelectedIndex;if(current<0)return;if(check.Checked){if(!available){loading=true;check.Checked=false;loading=false;Reject("Адаптер отсутствует. Восстанови его в библиотеке VM.");return;}string owner=EndpointOwner(captured,switched?"switch":"mcast",current);if(owner.Length>0){loading=true;check.Checked=false;loading=false;Reject(End(captured)+" уже использует "+owner+". Выбери другой NIC.");return;}}var data=J.D(Groups(switched)[current]);var list=J.A(J.V(data,"members")).Where(m=>!Same(m,captured)).ToList();if(check.Checked){var member=J.O("vm",J.S(captured,"vm"),"nic",J.S(captured,"nic"));var segments=J.A(J.V(data,"segments"));if(switched&&segments.Length>0){member["mode"]="access";member["segments"]=new[]{J.S(segments[0],"id")};}list.Add(member);try{ValidateMacs(list,switched?"коммутаторе":"MCAST");}catch(InvalidOperationException error){loading=true;check.Checked=false;loading=false;Reject(error.Message);return;}}data["members"]=list.ToArray();Changed();if(switched&&J.V(data,"segments")!=null)BeginInvoke((Action)(()=>{if(!IsDisposed&&switchList.SelectedIndex==current)LoadGroup(true);}));};members.Controls.Add(check);
+            var configured=selected.FirstOrDefault(e=>Same(e,end));
+            if(switched&&available&&configured!=null&&J.V(group,"segments")!=null){
+                var button=Theme.Button("VLAN · "+VlanPortText(group,configured),()=>EditVlanPort(group,configured));
+                members.Controls.Add(button);
+            }
         }
         loading=false;
     }

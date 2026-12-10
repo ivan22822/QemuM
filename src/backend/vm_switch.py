@@ -121,7 +121,7 @@ class Manager:
         state=pipe_call(record,dict(action='status'))
         if not isinstance(state,dict) or not isinstance(state.get('ports'),list) or any(not isinstance(p,dict) for p in state['ports']) or [p.get('port') for p in state['ports']]!=record['ports']:raise SwitchError('Порты коммутатора не совпадают с журналом.','protocol')
         return state
-    def start(self,network,ports,persist=None):
+    def start(self,network,ports,persist=None,*,vlan_ports=None):
         digest=self.verify();identifier(network);run=uuid.uuid4().hex
         folder=self.root/'stand-runtime'/'active';self.safe(folder);folder.mkdir(parents=True,exist_ok=True)
         marker=folder/(run+'.lock');self.safe(marker)
@@ -130,7 +130,10 @@ class Manager:
         logs=self.root/'stand-runtime'/'switch-logs';self.safe(logs);logs.mkdir(parents=True,exist_ok=True);logpath=logs/(run+'.log');self.safe(logpath)
         try:
             with logpath.open('xb') as log:
-                child=subprocess.Popen([str(self.helper),'--serve',run,'qemum-switch-'+run,','.join(map(str,ports)),str(marker)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                command=[str(self.helper),'--serve',run,'qemum-switch-'+run,','.join(map(str,ports)),str(marker)]
+                if vlan_ports is not None:
+                    command.append(vlan_ports)
+                child=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         except OSError as error:
             if persist:persist(None)  # CreateProcess failed; there is no child to recover.
             raise SwitchError('Не удалось создать процесс коммутатора: '+str(error),'permission' if getattr(error,'winerror',None)==5 else 'helper-start') from error

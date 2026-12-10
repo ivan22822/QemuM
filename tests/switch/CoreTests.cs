@@ -10,8 +10,101 @@ static class SwitchCoreTests {
     static void Send(TcpClient c,byte[] f){byte[] h={0,0,0,(byte)f.Length};c.GetStream().Write(h,0,4);c.GetStream().Write(f,0,f.Length);}
     static void Receive(TcpClient c){byte[] f=new byte[64];int n=0;while(n<f.Length){int read=c.GetStream().Read(f,n,f.Length-n);if(read==0)throw new Exception("EOF");n+=read;}}
     static void Quiet(TcpClient c){try{c.GetStream().ReadByte();throw new Exception("unexpected frame");}catch(IOException){}}
+    static void Expect(TcpClient client,byte[] frame){
+        var expected=new byte[frame.Length+4];
+        expected[2]=(byte)(frame.Length>>8);
+        expected[3]=(byte)frame.Length;
+        Buffer.BlockCopy(frame,0,expected,4,frame.Length);
+        var stream=client.GetStream();
+        for(int i=0;i<expected.Length;i++)
+            if(stream.ReadByte()!=expected[i])throw new Exception("unexpected frame byte "+i);
+    }
+    static byte[] Tag(byte[] frame,int tci){
+        var result=new byte[frame.Length+4];
+        Buffer.BlockCopy(frame,0,result,0,12);
+        result[12]=0x81;result[14]=(byte)(tci>>8);result[15]=(byte)tci;
+        Buffer.BlockCopy(frame,12,result,16,frame.Length-12);
+        return result;
+    }
+    static void ManagedVlans(){
+        var policies=new[]{SwitchPortVlan.Access(10),SwitchPortVlan.Access(10),SwitchPortVlan.Access(20),
+            SwitchPortVlan.Trunk(new[]{10,20}),SwitchPortVlan.Trunk(new[]{10})};
+        using(var network=new LocalSwitch(policies.Length,vlans:policies))
+        using(var a=new TcpClient())using(var b=new TcpClient())using(var c=new TcpClient())
+        using(var trunk=new TcpClient())using(var restricted=new TcpClient()){
+            int[] ports=network.Addresses;
+            var clients=new[]{a,b,c,trunk,restricted};
+            for(int i=0;i<clients.Length;i++){
+                clients[i].Connect(IPAddress.Loopback,ports[i]);clients[i].ReceiveTimeout=300;
+            }
+            var json=new JavaScriptSerializer();
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            while(json.Serialize(network.Status()).Split(new[]{"\"connected\":true"},StringSplitOptions.None).Length!=6){
+                if(watch.ElapsedMilliseconds>=3000)throw new Exception("VLAN ports did not connect");
+                Thread.Sleep(10);
+            }
+
+            var broadcast=Frame(1,9);
+            for(int i=0;i<6;i++)broadcast[i]=255;
+            Send(a,broadcast);
+            Expect(b,broadcast);Expect(trunk,Tag(broadcast,10));Expect(restricted,Tag(broadcast,10));Quiet(c);
+
+            var sameSource=Frame(1,9);
+            Send(c,sameSource);
+            Expect(trunk,Tag(sameSource,20));Quiet(a);Quiet(b);Quiet(restricted);
+
+            var known=Frame(2,1);
+            Send(b,known);
+            Expect(a,known);Quiet(c);Quiet(trunk);Quiet(restricted);
+
+            var priorityTagged=Tag(Frame(3,8),0xa00a);
+            Send(trunk,priorityTagged);
+            Expect(a,Frame(3,8));Expect(b,Frame(3,8));Expect(restricted,priorityTagged);Quiet(c);
+
+            var doubleTagged=Tag(Tag(Frame(4,8),10),10);
+            Send(trunk,doubleTagged);
+            Send(trunk,Tag(Frame(4,8),0));
+            Send(trunk,Tag(Frame(4,8),4095));
+            Send(trunk,Frame(4,8));
+            var providerTag=Tag(Frame(4,8),10);
+            providerTag[12]=0x88;providerTag[13]=0xa8;
+            Send(trunk,providerTag);
+            var shortTag=new byte[15];shortTag[12]=0x81;
+            Send(trunk,shortTag);
+            Send(trunk,Tag(Frame(4,8),10));
+            Expect(a,Frame(4,8));Expect(b,Frame(4,8));Expect(restricted,Tag(Frame(4,8),10));Quiet(c);
+
+            Send(restricted,Tag(Frame(5,8),20));
+            Send(restricted,Tag(Frame(5,8),10));
+            Expect(a,Frame(5,8));Expect(b,Frame(5,8));Expect(trunk,Tag(Frame(5,8),10));Quiet(c);
+
+            Send(a,Tag(Frame(6,8),10));
+            Send(a,Frame(6,8));
+            Expect(b,Frame(6,8));Expect(trunk,Tag(Frame(6,8),10));Expect(restricted,Tag(Frame(6,8),10));Quiet(c);
+            if(Interlocked.Read(ref network.Dropped)!=8)throw new Exception("invalid VLAN frames not counted");
+        }
+
+        using(var network=new LocalSwitch(2))using(var a=new TcpClient())using(var b=new TcpClient()){
+            a.Connect(IPAddress.Loopback,network.Addresses[0]);
+            b.Connect(IPAddress.Loopback,network.Addresses[1]);b.ReceiveTimeout=1000;
+            var json=new JavaScriptSerializer();
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            while(json.Serialize(network.Status()).Split(new[]{"\"connected\":true"},StringSplitOptions.None).Length!=3){
+                if(watch.ElapsedMilliseconds>=3000)throw new Exception("transparent ports did not connect");
+                Thread.Sleep(10);
+            }
+            var transparent=Tag(Tag(Frame(1,2),20),10);
+            Send(a,transparent);
+            Expect(b,transparent);
+        }
+        try{SwitchPortVlan.Trunk(new[]{10,10});throw new Exception("duplicate trunk VLAN accepted");}catch(ArgumentException){}
+        try{SwitchPortVlan.Trunk(new int[0]);throw new Exception("empty trunk accepted");}catch(ArgumentException){}
+        try{SwitchPortVlan.Access(4095);throw new Exception("reserved VLAN accepted");}catch(ArgumentOutOfRangeException){}
+        Console.WriteLine("VLAN isolation, MAC scope, byte-exact access/trunk and legacy passthrough: passed");
+    }
     static int Main(){
         try{
+            ManagedVlans();
             long now=0;
             using(var s=new LocalSwitch(3,false,()=>Interlocked.Read(ref now)))using(var a=new TcpClient())using(var b=new TcpClient())using(var c=new TcpClient()){
                 int[] ports=s.Addresses;a.Connect(IPAddress.Loopback,ports[0]);b.Connect(IPAddress.Loopback,ports[1]);c.Connect(IPAddress.Loopback,ports[2]);

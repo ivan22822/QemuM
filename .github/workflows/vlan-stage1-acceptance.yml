@@ -1,0 +1,48 @@
+name: VLAN stage 1 acceptance
+on:
+  push:
+    branches:
+      - 'codex/vlan-stage1-acceptance'
+permissions:
+  contents: read
+jobs:
+  guest:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the switch service
+        run: python -c "import sys; sys.path.insert(0, 'tools'); from build import APP, compile_switch; compile_switch(APP)"
+      - name: Prepare verified QEMU and Alpine inputs
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'qemum-vlan-fixtures'
+          New-Item -ItemType Directory -Path $fixture -Force | Out-Null
+          $setup = Join-Path $fixture 'qemu.exe'
+          Invoke-WebRequest 'https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe' -OutFile $setup
+          $expected = '5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543'
+          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA512).Hash -ne $expected) { throw 'QEMU installer checksum mismatch' }
+          $qemu = Join-Path $fixture 'qemu'
+          $install = Start-Process -FilePath $setup -ArgumentList "/S /D=$qemu" -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $qemu 'qemu-system-x86_64.exe'))) { throw 'QEMU installation failed' }
+          $qemu | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          Invoke-WebRequest 'https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-virt-3.24.3-x86_64.iso' -OutFile (Join-Path $fixture 'alpine.iso')
+      - name: Verify native switch, QMP, guest connectivity and isolation
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'qemum-vlan-fixtures'
+          python tools/test_switch_vlan_live.py --live --iso (Join-Path $fixture 'alpine.iso') --work-dir (Join-Path $fixture 'runs') --sha256 cdc1bc0efc64d8d611bf3733f54868172a545888dfd726f518bf279bcb0ff1af
+          exit $LASTEXITCODE
+      - name: Preserve acceptance receipt and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vlan-stage1-acceptance
+          path: |
+            ${{ runner.temp }}/qemum-vlan-fixtures/runs/*/results.json
+            ${{ runner.temp }}/qemum-vlan-fixtures/runs/*/guest-*.log
+            ${{ runner.temp }}/qemum-vlan-fixtures/runs/*/stand-runtime/switch-logs/*.log
+          if-no-files-found: ignore
