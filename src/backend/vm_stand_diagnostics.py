@@ -3,7 +3,7 @@ from collections import Counter
 
 CATEGORIES = {'helper-unavailable','helper-start','port-unavailable','permission','identity','protocol','connection',
               'nic-conflict','mac-conflict','missing-nic','missing-vm'}
-EVENTS = {'helper-ready','owner-rejected','port-busy','port-connected','malformed-frame','rate-limit',
+EVENTS = {'helper-ready','owner-rejected','port-busy','port-connected','vlan-access-moved','malformed-frame','rate-limit',
           'queue-overflow','partial-frame','read-error-or-timeout','connection-error','port-disconnected'}
 
 
@@ -36,6 +36,7 @@ def summarize(row, configs, states, networks):
             members.append(dict(vm=end['vm'],nic=end['nic'],mac=mac,model=(nic or {}).get('model',''),
                                 vm_state=states.get(end['vm'],'unknown'),problem=problem,
                                 connected=port.get('connected') is True,port=number(port.get('port')),
+                                access_vlan=port.get('access_vlan') if type(port.get('access_vlan')) is int else None,
                                 nat=[n.get('id','') for n in adapters if n.get('type')=='user' and n.get('id')!=end['nic']]))
         for member in members:
             if member['mac'] and macs.count(member['mac'])>1:member['problem']='mac-conflict'

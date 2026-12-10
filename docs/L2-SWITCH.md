@@ -32,6 +32,10 @@ In **Network and connections → Switches → VLAN segments**, add named VLANs a
 
 Managed switches learn MAC addresses and flood frames within each VLAN. Access ports carry one segment and strip its tag on egress. Trunk ports preserve tags for their allowed VLANs. Lab schema 5 stores the named segments and port assignments. Existing transparent switches remain transparent until converted explicitly.
 
+## Move a running Access port
+
+Open the saved lab and select **Live VLAN change** next to its Access adapter. Choose another segment on the same local switch. The VM keeps its adapter and MAC, and the saved lab changes after the switch confirms the new assignment. The guest may need to renew its DHCP lease or change a static IP when the subnet changes. Refresh network status to reconcile an interrupted move.
+
 ## Frame forwarding
 
 The QEMU socket stream carries a four-byte network-order length followed by an Ethernet frame. The switch assembles the header and body across TCP reads. Frames from 14 to 65,535 bytes fit the transport. Configure the guest interface MTU inside the guest.
@@ -73,6 +77,6 @@ The switch keeps running after the manager closes while authorized owners are al
 
 The **Status (Состояние)** tab and shared-network diagnostics show connections, received, sent and dropped frames, rejected connections, the number of learned MAC addresses, and recent event categories. A single flooded frame can result in several successful sends. The QEMU connection confirms the transport. Verify IP connectivity inside the guests. The diagnostics export redacts names and addresses. Review the report before sharing it.
 
-A [historical run with three Alpine/TCG guests](L2-SWITCH-LIVE-RESULTS.md) verified IPv4, IPv6, ARP, broadcast, and TCP transfer on Windows 11 with QEMU 11.1.1. Coverage for other guest systems, accelerators, and QEMU builds remains open. Built-in address assignment and live adapter changes are planned. Stop affected VMs before changing a running topology.
+A [historical run with three Alpine/TCG guests](L2-SWITCH-LIVE-RESULTS.md) verified IPv4, IPv6, ARP, broadcast, and TCP transfer on Windows 11 with QEMU 11.1.1. Coverage for other guest systems, accelerators, and QEMU builds remains open. Built-in address assignment and other live adapter changes are planned. Save general topology edits with the affected VMs stopped.
 
 [Technical contract in Russian](L2-SWITCH-CONTRACT.md) · [QemuM architecture in Russian](architecture.md)

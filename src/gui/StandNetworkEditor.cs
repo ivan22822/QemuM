@@ -17,6 +17,8 @@ sealed class StandNetworkEditorWindow : MotionDialog {
     readonly Action<StandNetworkEditorWindow,object> save;
     readonly StandTopologyCanvas canvas;
     readonly Func<object> statusProvider;
+    readonly Func<object,object> liveMove;
+    public object LiveResult { get; private set; }
     readonly System.Threading.CancellationTokenSource statusReadCancellation=new System.Threading.CancellationTokenSource();
     readonly Action<Dictionary<string,Point>> placementChanged;
     ThemedEditor diagnostics;
@@ -53,10 +55,10 @@ sealed class StandNetworkEditorWindow : MotionDialog {
     static FlowLayoutPanel Section(string index,string title){var flow=Theme.Flow(true);var eyebrow=Theme.Label(index+" / ПАРАМЕТРЫ СЕТИ",9,Theme.Accent);eyebrow.Tag="network-overline";flow.Controls.Add(eyebrow);var heading=Theme.Label(title,18,null,true);heading.Tag="network-title";flow.Controls.Add(heading);return flow;}
     static void SetWidth(Control control,int width=370){control.Width=width;control.Margin=new Padding(0,0,0,10);}
 
-    public StandNetworkEditorWindow(object original,Func<string,object> vmRow,Action<StandNetworkEditorWindow,object> save,Dictionary<string,Point> positions=null,Action<Dictionary<string,Point>> placementChanged=null,Func<object> statusProvider=null,bool openStatus=false,NetworkOpenTiming timing=null){
+    public StandNetworkEditorWindow(object original,Func<string,object> vmRow,Action<StandNetworkEditorWindow,object> save,Dictionary<string,Point> positions=null,Action<Dictionary<string,Point>> placementChanged=null,Func<object> statusProvider=null,bool openStatus=false,NetworkOpenTiming timing=null,Func<object,object> liveMove=null){
         OpeningTiming=timing??NetworkOpenTiming.Start();
         MarkOpening("editor_constructor_start");
-        this.vmRow=vmRow;this.save=save;this.placementChanged=placementChanged;this.statusProvider=statusProvider;
+        this.vmRow=vmRow;this.save=save;this.placementChanged=placementChanged;this.statusProvider=statusProvider;this.liveMove=liveMove;
         draft=J.Json().DeserializeObject(J.Json().Serialize(original)) as Dictionary<string,object>;
         if(draft==null)throw new ArgumentException("Некорректное определение стенда.");
         links=J.A(J.V(draft,"links")).ToList();switches=J.A(J.V(draft,"switches")).ToList();multicast=J.A(J.V(draft,"multicast")).ToList();
@@ -414,6 +416,36 @@ sealed class StandNetworkEditorWindow : MotionDialog {
         LoadGroup(true);Changed();
     }
 
+    async void MoveLiveVlan(object group,object member){
+        if(liveMove==null||busy)return;
+        if(dirty){Reject("Сначала сохрани или отмени черновик сети.");return;}
+        var current=new HashSet<string>(J.A(J.V(member,"segments")).Select(Convert.ToString));
+        var targets=J.A(J.V(group,"segments")).Where(segment=>!current.Contains(J.S(segment,"id"))).ToArray();
+        if(targets.Length==0){Reject("На коммутаторе нет другого сегмента VLAN.");return;}
+        string target;
+        using(var form=new MotionDialog()){
+            var stack=Page();
+            var choice=Theme.Combo(targets.Select(s=>J.S(s,"name")+" ["+J.N(s,"vlan")+"]").ToArray());
+            choice.AccessibleName="Целевой сегмент VLAN";Add(stack,choice);
+            Add(stack,Theme.Label("ВМ останется запущенной. Если подсеть меняется, обнови адрес или DHCP-аренду внутри гостевой ОС.",10,Theme.Muted));
+            var buttons=Theme.Flow();
+            buttons.Controls.Add(Theme.Button("Переключить",()=>{form.DialogResult=DialogResult.OK;form.Close();},true));
+            buttons.Controls.Add(Theme.Button("Отмена",form.Close));
+            Theme.AuxiliaryDialog(form,new ScrollSurface(stack),buttons,"Горячая смена VLAN",End(member));
+            if(form.ShowDialog(this)!=DialogResult.OK||choice.SelectedIndex<0)return;
+            target=J.S(targets[choice.SelectedIndex],"id");
+        }
+        var request=J.O("id",J.S(draft,"id"),"revision",J.N(draft,"revision"),"network",J.S(group,"id"),
+            "vm",J.S(member,"vm"),"nic",J.S(member,"nic"),"target",target);
+        busy=true;saveButton.Enabled=false;notice.Text="Переключаю VLAN и сверяю состояние…";
+        try{
+            LiveResult=await System.Threading.Tasks.Task.Run(()=>liveMove(request));
+            if(!IsDisposed)SaveSucceeded();
+        }catch(Exception error){
+            if(!IsDisposed)SaveFailed(error);
+        }
+    }
+
     Control BuildGroups(bool switched){
         if(linkTips==null)linkTips=new ToolTip();
         if(switched){switchList=Theme.ListBox(10);switchName=Theme.Input();switchMembers=Theme.Flow(true);}
@@ -459,6 +491,8 @@ sealed class StandNetworkEditorWindow : MotionDialog {
             if(switched&&available&&configured!=null&&J.V(group,"segments")!=null){
                 var button=Theme.Button("VLAN · "+VlanPortText(group,configured),()=>EditVlanPort(group,configured));
                 members.Controls.Add(button);
+                if(liveMove!=null&&J.S(configured,"mode")=="access"&&J.A(J.V(group,"segments")).Length>1)
+                    members.Controls.Add(Theme.Button("Горячая смена VLAN…",()=>MoveLiveVlan(group,configured)));
             }
         }
         loading=false;

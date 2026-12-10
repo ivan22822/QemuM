@@ -81,6 +81,10 @@ def pipe_call(record,command):
         if reply.get('protocol')!=1 or reply.get('run_id')!=record['run_id']:raise SwitchError('Версия или идентичность коммутатора не совпадает.')
         if 'error' in reply:raise SwitchError('Коммутатор: '+str(reply['error']),reply.get('category','protocol'))
         if (reply.get('pid'),reply.get('created'))!=(record['pid'],record['created']):raise SwitchError('Идентичность коммутатора изменилась.')
+        if command.get('action')=='move-access':
+            if reply.get('move') not in ('applied','already-applied','busy'):
+                raise SwitchError('Некорректный ответ переключения VLAN.','protocol')
+            return reply['move']
         return reply['network']
     except (OSError,KeyError,TypeError,json.JSONDecodeError) as error:raise SwitchError('Ошибка протокола коммутатора: '+str(error)) from error
     finally:api.CloseHandle(handle)
@@ -121,7 +125,7 @@ class Manager:
         state=pipe_call(record,dict(action='status'))
         if not isinstance(state,dict) or not isinstance(state.get('ports'),list) or any(not isinstance(p,dict) for p in state['ports']) or [p.get('port') for p in state['ports']]!=record['ports']:raise SwitchError('Порты коммутатора не совпадают с журналом.','protocol')
         return state
-    def start(self,network,ports,persist=None,*,vlan_ports=None):
+    def start(self,network,ports,persist=None,*,vlan_ports=None,vlan_segments=None):
         digest=self.verify();identifier(network);run=uuid.uuid4().hex
         folder=self.root/'stand-runtime'/'active';self.safe(folder);folder.mkdir(parents=True,exist_ok=True)
         marker=folder/(run+'.lock');self.safe(marker)
@@ -133,6 +137,8 @@ class Manager:
                 command=[str(self.helper),'--serve',run,'qemum-switch-'+run,','.join(map(str,ports)),str(marker)]
                 if vlan_ports is not None:
                     command.append(vlan_ports)
+                    if vlan_segments is not None:
+                        command.append(','.join(map(str,vlan_segments)))
                 child=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         except OSError as error:
             if persist:persist(None)  # CreateProcess failed; there is no child to recover.
@@ -165,6 +171,12 @@ class Manager:
     def authorize(self,record,index,identity):
         self.status(record)
         return pipe_call(record,dict(action='authorize',index=index,pid=identity['pid'],created=identity['created']))
+    def move_access(self,record,index,epoch,expected,target,identity):
+        if not self.check(record):
+            raise SwitchError('Коммутатор остановлен.','connection')
+        return pipe_call(record,dict(action='move-access',index=index,epoch=epoch,expected=expected,
+                                     target=target,pid=identity['pid'],created=identity['created']))
+
     def stop(self,record):
         if not self.check(record):return
         try:pipe_call(record,dict(action='quit'))

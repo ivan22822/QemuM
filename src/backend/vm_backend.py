@@ -137,6 +137,10 @@ class Service:
     def stand_cancel(self,args):
         return self.stand_runtime.cancel(args.get('operation_id'))
 
+    def stand_move_vlan(self,args):
+        return self.stand_runtime.move_vlan(args.get('id'),args.get('revision'),args.get('network'),
+                                            args.get('vm'),args.get('nic'),args.get('target'))
+
     def stand_overview(self,args):
         return self.stand_runtime.overview(args.get('id'))
 
@@ -162,6 +166,7 @@ class Service:
     def _stand_save(self,args,row):
         from vm_stands import Store
         journal=self.stand_runtime._journal(row['id'])
+        if journal.get('vlan_move'):raise ValueError('Сначала обнови состояние VLAN и выполни сверку.')
         for record in journal.get('switches',{}).values():
             if record.get('pending'):raise ValueError('Сначала выполни сверку неподтверждённой общей сети.')
             if self.stand_runtime.host.switch_manager().check(record):raise ValueError('Сначала останови общую сеть стенда перед изменением определения.')
@@ -904,7 +909,7 @@ COMMANDS = {'snapshot_export_plan','snapshot_job_start','snapshot_job_status','s
             'snapshots', 'snapshot_plan', 'snapshot_offline_plan', 'snapshot_operation_plan', 'snapshot_execute', 'snapshot_recover', 'snapshot_adopt', 'snapshot_metadata', 'snapshot_schedule', 'snapshot_chain_plan', 'snapshot_ram_restore', 'delete_plan', 'delete', 'mode', 'doctor', 'report_save', 'logs', 'support_export'}
 
 
-COMMANDS |= {'stand_list', 'stand_save','stand_plan','stand_execute','stand_status','stand_cancel','stand_overview','stand_discard','stand_activity'}
+COMMANDS |= {'stand_list', 'stand_save','stand_plan','stand_execute','stand_status','stand_cancel','stand_overview','stand_move_vlan','stand_discard','stand_activity'}
 COMMANDS |= {'stand_remove','stand_duplicate','stand_reconcile','stand_report_preview','stand_report_save'}
 
 

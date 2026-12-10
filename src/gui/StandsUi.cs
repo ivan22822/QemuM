@@ -275,7 +275,10 @@ sealed partial class MainWindow {
             Run("Проверяю и сохраняю сеть стенда…",()=>Backend.Call("stand_save",J.O("stand",draft,"revision",J.N(existing,"revision"))),result=>{
                 window.SaveSucceeded();selectedStand=result;ShowStand();LoadStands();
             },error=>window.SaveFailed(error),false);
-        },layout,value=>{StandDiagramLayout.Save(RootPath,id,value);if(standGraph!=null&&!standGraph.IsDisposed&&J.S(selectedStand,"id")==id)standGraph.SetPositions(value);},()=>Backend.Call("stand_overview",J.O("id",id)),status,timing)){editor.ShowDialog(this);}
+        },layout,value=>{StandDiagramLayout.Save(RootPath,id,value);if(standGraph!=null&&!standGraph.IsDisposed&&J.S(selectedStand,"id")==id)standGraph.SetPositions(value);},()=>Backend.Call("stand_overview",J.O("id",id)),status,timing,request=>Backend.Call("stand_move_vlan",request))){
+            editor.ShowDialog(this);
+            if(editor.LiveResult!=null){selectedStand=editor.LiveResult;ShowStand();LoadStands();}
+        }
     }
     void EditStandTopology(object existing){
         using(var form=new MotionDialog()){

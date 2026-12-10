@@ -88,8 +88,22 @@ static class VlanEditorTests {
                         "apply button fits the dialog at simulated 150% scaling");
                     modal.Close();
                 });
+                object request=null;
+                using(var live=new StandNetworkEditorWindow(result,name=>J.O("data",J.O("network_adapters",
+                    new[]{J.O("id","lan","model","virtio-net-pci","mac",name=="a"?"52:54:00:00:00:01":"52:54:00:00:00:02")})),
+                    (window,draft)=>{},liveMove:value=>{request=value;return result;})){
+                    live.Show(owner);Application.DoEvents();
+                    Field<WorkspaceTabs>(live,"tabs").SelectedIndex=1;Application.DoEvents();
+                    Field<ThemedList>(live,"switchList").SelectedIndex=0;
+                    Dialog(live,Button(live,"Горячая смена VLAN…"),modal=>Button(modal,"Переключить").PerformClick());
+                    var wait=System.Diagnostics.Stopwatch.StartNew();
+                    while(live.LiveResult==null&&wait.ElapsedMilliseconds<2000){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+                    Check(live.LiveResult!=null&&J.S(request,"vm")=="b"&&J.S(request,"nic")=="lan","hot move uses only the saved Access port");
+                    var target=J.A(J.V(group,"segments"))[1];
+                    Check(J.S(request,"target")==J.S(target,"id")&&J.N(request,"revision")==1,"hot move passes the target and stand revision");
+                }
             }
-            Console.WriteLine("VLAN editor: Escape, segment and Trunk edits, isolated draft, window sizes and simulated 150% scaling passed");
+            Console.WriteLine("VLAN editor: draft, keyboard, simulated scaling and hot Access confirmation passed");
             return 0;
         }catch(Exception error){Console.Error.WriteLine(error);return 1;}
     }

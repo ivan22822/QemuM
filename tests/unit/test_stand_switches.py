@@ -4,20 +4,31 @@ import json,sys,tempfile,time,unittest,uuid
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'src/backend'))
 from vm_stands import Store,create,validate
 from vm_stand_plan import upgrade,effective,validation_ports
-from vm_stand_runtime import Runtime,Conflict
+from vm_stand_runtime import Runtime,Conflict,fingerprint
 from vm_stand_lifecycle import duplicate,reconcile
 from test_stand_runtime import FakeHost
 
 class FakeSwitch:
-    def __init__(self,host):self.host=host;self.running={};self.owners={};self.starts=0
+    def __init__(self,host):self.host=host;self.running={};self.owners={};self.starts=0;self.policies={}
     def verify(self):return 'f'*64
     def check(self,record):return bool(self.running.get(record['run_id']))
     def status(self,record):
         if not self.check(record):raise ValueError('helper unavailable')
-        return dict(protocol=1,ports=[dict(port=p,connected=(record['run_id'],i) in self.owners) for i,p in enumerate(record['ports'])])
-    def start(self,network,ports,persist,*,vlan_ports=None):
+        run=record['run_id']
+        return dict(protocol=1,ports=[dict(index=i,port=p,connected=(run,i) in self.owners,authorized=(run,i) in self.owners,
+                                          access_vlan=self.policies[run][i][0],vlan_epoch=self.policies[run][i][1])
+                                      for i,p in enumerate(record['ports'])])
+    def move_access(self,record,index,epoch,expected,target,identity):
+        run=record['run_id']
+        if self.owners[run,index]!=identity or self.policies[run][index]!=(expected,epoch):
+            raise Conflict('fixture unexpected policy')
+        self.policies[run][index]=(target,epoch+1)
+        return 'applied'
+    def start(self,network,ports,persist,*,vlan_ports=None,vlan_segments=None):
         self.last_vlan_policy=vlan_ports
         self.starts+=1;run=uuid.uuid4().hex;record=dict(protocol=1,network_id=network,run_id=run,pipe='qemum-switch-'+run,pid=1000+self.starts,created=1,ports=ports,executable='fixture-helper',sha256='f'*64)
+        modes=vlan_ports.split(';') if vlan_ports else ['']*len(ports)
+        self.policies[run]=[(int(mode[1:]) if mode.startswith('a') else None,0) for mode in modes]
         self.running[run]=True;persist(record);return record
     def authorize(self,record,index,identity):self.status(record);self.owners[record['run_id'],index]=identity
     def stop(self,record):
@@ -59,6 +70,56 @@ class StandSwitchTests(unittest.TestCase):
         self.finish(self.runtime.make_plan(row['id']))
         self.assertEqual(self.manager.last_vlan_policy,'a10;t10,20;a20')
         self.finish(self.runtime.make_plan(row['id'],action='stop',force=True))
+
+    def start_hot_fixture(self):
+        row=self.managed_row()
+        row=Store(self.root).save(row,row['revision'])
+        self.finish(self.runtime.make_plan(row['id']))
+        return row
+
+    def test_hot_move_persists_without_restart(self):
+        row=self.start_hot_fixture()
+        key=row['id'];network=row['switches'][0]['id'];before=deepcopy(self.host.active)
+        moved=self.runtime.move_vlan(key,row['revision'],network,'a','lan','c'*32)
+        self.assertEqual(self.host.active,before)
+        self.assertEqual(moved['switches'][0]['members'][0]['segments'],['c'*32])
+        self.assertEqual(self.runtime._journal(key)['topology'],fingerprint(moved))
+        with self.assertRaises(Conflict):self.runtime.move_vlan(key,row['revision'],network,'a','lan','b'*32)
+        self.finish(self.runtime.make_plan(key,action='stop',force=True))
+
+    def test_hot_move_recovers_after_save_and_before_journal_write(self):
+        from unittest.mock import patch
+        row=self.start_hot_fixture()
+        key=row['id'];network=row['switches'][0]['id'];write=self.runtime._journal
+        def fail_final(id,value=None):
+            if value is not None and 'vlan_move' not in value:
+                raise OSError('fixture journal commit denied')
+            return write(id,value)
+        with patch.object(self.runtime,'_journal',side_effect=fail_final):
+            with self.assertRaises(OSError):
+                self.runtime.move_vlan(key,row['revision'],network,'a','lan','c'*32)
+        self.assertIn('vlan_move',write(key))
+        self.runtime.close();self.runtime=Runtime(self.root,self.host)
+        self.assertEqual(self.runtime.overview(key)['revision'],row['revision']+1)
+        self.assertNotIn('vlan_move',self.runtime._journal(key))
+        self.finish(self.runtime.make_plan(key,action='stop',force=True))
+
+    def test_hot_move_lost_reply_and_busy(self):
+        from unittest.mock import patch
+        row=self.start_hot_fixture()
+        key=row['id'];network=row['switches'][0]['id']
+        with patch.object(self.manager,'move_access',return_value='busy'):
+            with self.assertRaises(Conflict):self.runtime.move_vlan(key,row['revision'],network,'a','lan','c'*32)
+        self.assertEqual(Store(self.root).read(key),row)
+        self.assertNotIn('vlan_move',self.runtime._journal(key))
+        move=self.manager.move_access
+        def lost(*args):
+            move(*args)
+            raise TimeoutError('fixture reply lost')
+        with patch.object(self.manager,'move_access',side_effect=lost):
+            changed=self.runtime.move_vlan(key,row['revision'],network,'a','lan','c'*32)
+        self.assertEqual(changed['revision'],row['revision']+1)
+        self.finish(self.runtime.make_plan(key,action='stop',force=True))
 
     def test_rejects_bad_managed_vlan_policies(self):
         changes=[

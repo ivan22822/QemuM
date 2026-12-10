@@ -38,6 +38,12 @@ sealed class SwitchPortVlan {
     }
 
     public bool Carries(int id) { return IsTrunk ? allowed.Contains(id) : AccessId == id; }
+    public IEnumerable<int> SegmentIds {
+        get {
+            if (IsTrunk) foreach (int id in allowed) yield return id;
+            else yield return AccessId;
+        }
+    }
 }
 
 // Wire-compatible Ethernet switch core. No guest configuration or OS network changes.
@@ -52,20 +58,36 @@ sealed class LocalSwitch : IDisposable {
     volatile bool closed;
     readonly bool guarded;
     readonly Func<long> clock;
+    readonly HashSet<int> segments;
     sealed class Learned { public Port Port;public long Seen; }
+    sealed class Delivery {
+        internal readonly Port Source;
+        internal readonly long SourceEpoch, TargetEpoch;
+        internal readonly byte[] Frame;
+        internal Delivery(Port source, Port target, byte[] frame) {
+            Source=source;SourceEpoch=source.VlanEpoch;TargetEpoch=target.VlanEpoch;Frame=frame;
+        }
+    }
     sealed class Port {
         public TcpListener Listener;public TcpClient Client;public Thread AcceptThread;
-        public BlockingCollection<byte[]> Queue;public long Generation;
+        public BlockingCollection<Delivery> Queue;public long Generation;
+        public long VlanEpoch;
+        public int WritesInFlight;
         public int OwnerPid;public long OwnerCreated;public int Index;
         public SwitchPortVlan Vlan;
     }
     public int[] Addresses { get { return ports.Select(p=>((IPEndPoint)p.Listener.LocalEndpoint).Port).ToArray(); } }
     public long Received,Sent,Dropped,Rejected;
-    public LocalSwitch(int count,bool guarded=false,Func<long> clock=null,int[] requested=null,SwitchPortVlan[] vlans=null){
+    public LocalSwitch(int count,bool guarded=false,Func<long> clock=null,int[] requested=null,SwitchPortVlan[] vlans=null,int[] configuredSegments=null){
         this.guarded=guarded;this.clock=clock??(()=>Environment.TickCount&0xffffffffL);
         if(count<2||count>64)throw new ArgumentOutOfRangeException("count");
         if(requested!=null&&(requested.Length!=count||requested.Any(p=>p<1024||p>65535)||requested.Distinct().Count()!=count))throw new ArgumentException("ports-invalid");
         if(vlans!=null&&(vlans.Length!=count||vlans.Any(v=>v==null)))throw new ArgumentException("vlan-port-count-invalid", "vlans");
+        if(configuredSegments!=null&&(vlans==null||configuredSegments.Length>64||configuredSegments.Any(id=>id<1||id>4094)||
+            configuredSegments.Distinct().Count()!=configuredSegments.Length))throw new ArgumentException("vlan-segments-invalid", "configuredSegments");
+        segments=new HashSet<int>(configuredSegments??(vlans==null?new int[0]:vlans.SelectMany(v=>v.SegmentIds).ToArray()));
+        if(vlans!=null&&vlans.SelectMany(v=>v.SegmentIds).Any(id=>!segments.Contains(id)))
+            throw new ArgumentException("vlan-segment-missing", "vlans");
         try{
             for(int i=0;i<count;i++){
                 var p=new Port{Index=i,Vlan=vlans==null?null:vlans[i],Listener=new TcpListener(IPAddress.Loopback,requested==null?0:requested[i])};
@@ -95,10 +117,10 @@ sealed class LocalSwitch : IDisposable {
                 catch(SocketException){}catch(ObjectDisposedException){}catch(System.ComponentModel.Win32Exception){}
                 if(!allowed){Interlocked.Increment(ref Rejected);Note("owner-rejected",port.Index);client.Close();Thread.Sleep(20);continue;}
             }
-            BlockingCollection<byte[]> queue;long generation;
+            BlockingCollection<Delivery> queue;long generation;
             lock(gate){
                 if(closed||port.Client!=null||(guarded&&(port.OwnerPid!=acceptedPid||port.OwnerCreated!=acceptedCreated))){Interlocked.Increment(ref Rejected);Note("port-busy",port.Index);client.Close();continue;}
-                port.Client=client;queue=new BlockingCollection<byte[]>(QueueFrames);port.Queue=queue;generation=++port.Generation;
+                port.Client=client;queue=new BlockingCollection<Delivery>(QueueFrames);port.Queue=queue;generation=++port.Generation;
                 Note("port-connected",port.Index);
             }
             new Thread(()=>Write(port,client,queue,generation)){IsBackground=true}.Start();
@@ -119,6 +141,7 @@ sealed class LocalSwitch : IDisposable {
             while(!closed){
                 // Idle links are allowed; a started header/body has a finite deadline.
                 stream.ReadTimeout=Timeout.Infinite;int first=stream.ReadByte();if(first<0)break;
+                long vlanEpoch=Interlocked.Read(ref port.VlanEpoch);
                 stream.ReadTimeout=5000;byte[] rest=Exact(stream,3);
                 uint n=((uint)first<<24)|((uint)rest[0]<<16)|((uint)rest[1]<<8)|rest[2];
                 if(n<14||n>MaxFrame){Interlocked.Increment(ref Dropped);Note("malformed-frame",port.Index);break;}
@@ -128,6 +151,7 @@ sealed class LocalSwitch : IDisposable {
                 lock(gate){
                     if(port.Client!=client||port.Generation!=generation)return;
                     if(guarded&&!WindowsPeer.Alive(port.OwnerPid,port.OwnerCreated))return;
+                    if(vlanEpoch!=port.VlanEpoch){Interlocked.Increment(ref Dropped);continue;}
                     Forward(port,frame,clock());
                 }
             }
@@ -200,7 +224,28 @@ sealed class LocalSwitch : IDisposable {
                 }
                 output = rewritten ?? (rewritten = Retag(frame, ingressTagged, vlan));
             }
-            if(!target.Queue.TryAdd(output)){Interlocked.Increment(ref Dropped);if(((now-lastOverflow)&0xffffffffL)>=1000){lastOverflow=now;Note("queue-overflow",target.Index);}}
+            if(!target.Queue.TryAdd(new Delivery(port,target,output))){Interlocked.Increment(ref Dropped);if(((now-lastOverflow)&0xffffffffL)>=1000){lastOverflow=now;Note("queue-overflow",target.Index);}}
+        }
+    }
+
+    // The controller supplies the owner and its expected VLAN from current status.
+    // Retry a busy move after the in-flight socket writes have drained.
+    internal string MoveAccess(int index,long expectedEpoch,int expected,int target,int ownerPid=0,long ownerCreated=0){
+        lock(gate){
+            if(closed||index<0||index>=ports.Count)throw new ArgumentOutOfRangeException("index");
+            var port=ports[index];
+            if(port.Client==null||port.Vlan==null||port.Vlan.IsTrunk)throw new InvalidOperationException("vlan-access-port-unavailable");
+            if(guarded&&(port.OwnerPid!=ownerPid||port.OwnerCreated!=ownerCreated||!WindowsPeer.Alive(ownerPid,ownerCreated)))
+                throw new InvalidOperationException("owner-invalid");
+            if(!segments.Contains(target))throw new ArgumentException("vlan-segment-missing", "target");
+            if(port.Vlan.AccessId==target&&(port.VlanEpoch==expectedEpoch||port.VlanEpoch-1==expectedEpoch))return "already-applied";
+            if(port.VlanEpoch!=expectedEpoch||port.Vlan.AccessId!=expected)throw new InvalidOperationException("vlan-stale");
+            if(port.WritesInFlight!=0)return "busy";
+            Interlocked.Increment(ref port.VlanEpoch);
+            port.Vlan=SwitchPortVlan.Access(target);
+            foreach(var key in macs.Where(pair=>pair.Value.Port==port).Select(pair=>pair.Key).ToArray())macs.Remove(key);
+            Note("vlan-access-moved",index);
+            return "applied";
         }
     }
 
@@ -210,13 +255,27 @@ sealed class LocalSwitch : IDisposable {
     }
     public bool CanStop(){lock(gate)return !ports.Any(p=>p.OwnerPid>0&&WindowsPeer.MayBeAlive(p.OwnerPid,p.OwnerCreated));}
     public bool HasOwners(){lock(gate)return ports.Any(p=>p.OwnerPid>0);}
-    public object Status(){lock(gate)return new{protocol=1,received=Interlocked.Read(ref Received),sent=Interlocked.Read(ref Sent),dropped=Interlocked.Read(ref Dropped),rejected=Interlocked.Read(ref Rejected),learned=macs.Count,last_event_utc=lastEvent,events=events.ToArray(),ports=ports.Select((p,i)=>new{index=i,port=((IPEndPoint)p.Listener.LocalEndpoint).Port,connected=p.Client!=null,authorized=p.OwnerPid>0}).ToArray()};}
-    void Write(Port port,TcpClient client,BlockingCollection<byte[]> queue,long generation){
+    public object Status(){lock(gate)return new{protocol=1,received=Interlocked.Read(ref Received),sent=Interlocked.Read(ref Sent),dropped=Interlocked.Read(ref Dropped),rejected=Interlocked.Read(ref Rejected),learned=macs.Count,last_event_utc=lastEvent,events=events.ToArray(),ports=ports.Select((p,i)=>new{index=i,port=((IPEndPoint)p.Listener.LocalEndpoint).Port,connected=p.Client!=null,authorized=p.OwnerPid>0,access_vlan=p.Vlan==null||p.Vlan.IsTrunk?(int?)null:p.Vlan.AccessId,vlan_epoch=p.VlanEpoch}).ToArray()};}
+    void Write(Port port,TcpClient client,BlockingCollection<Delivery> queue,long generation){
         try{
             var stream=client.GetStream();
-            foreach(byte[] frame in queue.GetConsumingEnumerable()){
-                int n=frame.Length;byte[] header={(byte)(n>>24),(byte)(n>>16),(byte)(n>>8),(byte)n};
-                stream.Write(header,0,4);stream.Write(frame,0,n);Interlocked.Increment(ref Sent);
+            foreach(var delivery in queue.GetConsumingEnumerable()){
+                lock(gate){
+                    if(port.Client!=client||port.Generation!=generation)return;
+                    if(delivery.SourceEpoch!=delivery.Source.VlanEpoch||delivery.TargetEpoch!=port.VlanEpoch){
+                        Interlocked.Increment(ref Dropped);
+                        continue;
+                    }
+                    delivery.Source.WritesInFlight++;
+                    port.WritesInFlight++;
+                }
+                try{
+                    byte[] frame=delivery.Frame;
+                    int n=frame.Length;byte[] header={(byte)(n>>24),(byte)(n>>16),(byte)(n>>8),(byte)n};
+                    stream.Write(header,0,4);stream.Write(frame,0,n);Interlocked.Increment(ref Sent);
+                }finally{
+                    lock(gate){delivery.Source.WritesInFlight--;port.WritesInFlight--;}
+                }
             }
         }catch(IOException){}catch(SocketException){}catch(ObjectDisposedException){}
         finally{Disconnect(port,client,generation);}

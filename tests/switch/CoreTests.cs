@@ -102,8 +102,38 @@ static class SwitchCoreTests {
         try{SwitchPortVlan.Access(4095);throw new Exception("reserved VLAN accepted");}catch(ArgumentOutOfRangeException){}
         Console.WriteLine("VLAN isolation, MAC scope, byte-exact access/trunk and legacy passthrough: passed");
     }
+    static void MoveAccessLive(){
+        var rules=new[]{SwitchPortVlan.Access(10),SwitchPortVlan.Access(10),SwitchPortVlan.Access(20)};
+        using(var network=new LocalSwitch(3,vlans:rules,configuredSegments:new[]{10,20,30}))
+        using(var a=new TcpClient())using(var b=new TcpClient())using(var c=new TcpClient()){
+            var clients=new[]{a,b,c};
+            for(int i=0;i<clients.Length;i++){
+                clients[i].Connect(IPAddress.Loopback,network.Addresses[i]);clients[i].ReceiveTimeout=300;
+            }
+            var json=new JavaScriptSerializer();
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            while(json.Serialize(network.Status()).Split(new[]{"\"connected\":true"},StringSplitOptions.None).Length!=4){
+                if(watch.ElapsedMilliseconds>=3000)throw new Exception("VLAN ports did not connect");
+                Thread.Sleep(10);
+            }
+            Send(a,Frame(1,2));Expect(b,Frame(1,2));Quiet(c);
+            if(network.MoveAccess(0,0,10,20)!="applied")throw new Exception("first move failed");
+            if(network.MoveAccess(0,0,10,20)!="already-applied")throw new Exception("duplicate move failed");
+            Send(a,Frame(1,3));Expect(c,Frame(1,3));Quiet(b);
+            Send(c,Frame(3,1));Expect(a,Frame(3,1));Quiet(b);
+            Send(b,Frame(2,1));Quiet(a);Quiet(c);
+            if(network.MoveAccess(0,1,20,10)!="applied")throw new Exception("return move failed");
+            try{network.MoveAccess(0,0,10,20);throw new Exception("stale move applied");}catch(InvalidOperationException){}
+            Send(a,Frame(1,2));Expect(b,Frame(1,2));Quiet(c);
+            if(network.MoveAccess(0,2,10,30)!="applied")throw new Exception("unused declared segment not reachable");
+            Send(a,Frame(1,2));Quiet(b);Quiet(c);
+        }
+        Console.WriteLine("Live access move preserves sockets, enforces VLAN isolation and rejects stale retries: passed");
+    }
+
     static int Main(){
         try{
+            MoveAccessLive();
             ManagedVlans();
             long now=0;
             using(var s=new LocalSwitch(3,false,()=>Interlocked.Read(ref now)))using(var a=new TcpClient())using(var b=new TcpClient())using(var c=new TcpClient()){

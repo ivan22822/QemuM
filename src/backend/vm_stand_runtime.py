@@ -249,6 +249,101 @@ class Runtime:
         terminal=[key for key,job in self.jobs.items() if job['state'] not in ('queued','running')]
         for key in terminal[:-20]:
             self.jobs.pop(key,None);self.plans.pop(key,None)
+    @staticmethod
+    def _vlan_port(manager,record,index):
+        port=manager.status(record)['ports'][index]
+        if (port.get('index')!=index or port.get('connected') is not True or port.get('authorized') is not True
+                or type(port.get('access_vlan')) is not int or type(port.get('vlan_epoch')) is not int):
+            raise Conflict('Нужен подключённый Access-порт с подтверждённым владельцем.')
+        return port
+
+    @staticmethod
+    def _vlan_group(row,network):
+        try:return next(group for group in row.get('switches',[]) if group['id']==network and 'segments' in group)
+        except StopIteration:raise Conflict('Управляемый коммутатор не найден.') from None
+
+    def _vlan_target(self,row,network,index,target):
+        candidate=deepcopy(row);group=self._vlan_group(candidate,network)
+        if not 0<=index<len(group['members']) or group['members'][index].get('mode')!='access':
+            raise Conflict('Выбранный порт не работает в режиме Access.')
+        segment=next((s for s in group['segments'] if s['id']==target),None)
+        if segment is None:raise Conflict('Целевой сегмент VLAN не найден.')
+        group['members'][index]['segments']=[target]
+        return candidate,segment['vlan']
+
+    def _finish_vlan_move(self,row,journal):
+        intent=journal['vlan_move'];key=row['id'];current=fingerprint(row)
+        if current not in (intent['before'],intent['after']):
+            raise Conflict('Сохранённая топология изменилась во время переключения VLAN.')
+        record=journal.get('switches',{}).get(intent['network'])
+        if not record or record['run_id']!=intent['run_id']:
+            raise Conflict('Коммутатор изменился. Требуется сверка VLAN.')
+        port=self._vlan_port(self.host.switch_manager(),record,intent['index'])
+        observed=(port['access_vlan'],port['vlan_epoch'])
+        if observed==(intent['target_vlan'],intent['epoch']+1):
+            if current==intent['before']:
+                candidate,_=self._vlan_target(row,intent['network'],intent['index'],intent['target'])
+                row=self.store.save(candidate,row['revision'])
+            if fingerprint(row)!=intent['after']:
+                raise Conflict('Сохранённое переключение VLAN требует сверки.')
+            applied=True
+        elif observed==(intent['old_vlan'],intent['epoch']) and current==intent['before']:
+            applied=False
+        else:
+            raise Conflict('Фактическое назначение VLAN отличается от ожидаемого. Требуется сверка.')
+        journal['topology']=fingerprint(row)
+        journal.pop('vlan_move')
+        self._journal(key,journal)
+        return row,applied
+
+    def move_vlan(self,key,revision,network,vm,nic,target):
+        key=identifier(key);network=identifier(network);target=identifier(target)
+        if type(revision) is not int or not isinstance(vm,str) or not isinstance(nic,str):
+            raise ValueError('Некорректное переключение VLAN.')
+        with vm_lock(self.root,'stand-execution-'+key):
+            row=self.store.read(key);journal=self._journal(key)
+            if journal.get('vlan_move'):
+                row,_=self._finish_vlan_move(row,journal)
+            if row['revision']!=revision:
+                raise Conflict('Стенд изменился. Обнови рабочее окно сети.')
+            if journal.get('pending') or (journal.get('current') or {}).get('state') in ('queued','running','interrupted'):
+                raise Conflict('Сначала завершите операцию со стендом и обновите его состояние.')
+            group=self._vlan_group(row,network)
+            index=next((i for i,end in enumerate(group['members']) if (end['vm'],end['nic'])==(vm,nic)),None)
+            if index is None:raise Conflict('Адаптер отсутствует в коммутаторе.')
+            candidate,target_vlan=self._vlan_target(row,network,index,target)
+            record=journal.get('switches',{}).get(network)
+            if not record or journal.get('topology')!=fingerprint(row):
+                raise Conflict('Активная топология стенда не подтверждена.')
+            owner=journal.get('owned',{}).get(vm,{});identity=owner.get('identity')
+            config=self.host.config(vm)
+            if not identity or self.host.identity(vm,config)!=identity or self.host.config_hash(vm)!=owner.get('config_hash'):
+                raise Conflict('Запущенный адаптер или его конфигурация не подтверждены.')
+            manager=self.host.switch_manager()
+            port=self._vlan_port(manager,record,index)
+            saved=group['members'][index]['segments'][0]
+            old_vlan=next(s['vlan'] for s in group['segments'] if s['id']==saved)
+            if port['access_vlan']!=old_vlan:
+                raise Conflict('Фактическое назначение VLAN отличается от сохранённого.')
+            if saved==target:return row
+            after=dict(candidate,revision=revision+1)
+            journal['vlan_move']=dict(network=network,index=index,target=target,run_id=record['run_id'],
+                                      target_vlan=target_vlan,old_vlan=old_vlan,epoch=port['vlan_epoch'],
+                                      before=fingerprint(row),after=fingerprint(after))
+            self._journal(key,journal)
+            try:
+                for _ in range(3):
+                    if manager.move_access(record,index,port['vlan_epoch'],old_vlan,target_vlan,identity)!='busy':break
+                    time.sleep(.05)
+            except (OSError,ValueError):
+                # The command may have completed before its reply was lost.
+                result,applied=self._finish_vlan_move(row,journal)
+                if applied:return result
+                raise
+            result,applied=self._finish_vlan_move(row,journal)
+            if not applied:raise Conflict('Коммутатор занят передачей. Повтори переключение.')
+            return result
+
     def make_plan(self,key,action='start',include_existing=False,force=False):
         if action not in ('start','stop') or type(include_existing) is not bool or type(force) is not bool:raise ValueError('Некорректное действие стенда.')
         with self.guard,(self.host.planning() if hasattr(self.host,'planning') else nullcontext()):
@@ -256,6 +351,7 @@ class Runtime:
             if self.closed:raise Conflict('Сервис закрывается.')
             if len(self.plans)>=32:raise Conflict('Слишком много планов. Дождись истечения старых планов.')
             row=upgrade(self.store.read(identifier(key)));journal=self._journal(key)
+            if journal.get('vlan_move'):raise Conflict('Сначала обновите состояние VLAN, чтобы сверить незавершённое переключение.')
             configs={n:self.host.config(n) for n in row['members']};hashes={n:self.host.config_hash(n) for n in configs}
             identities={n:self.host.identity(n,data) for n,data in configs.items()}
             pending=journal.get('pending')
@@ -409,6 +505,7 @@ class Runtime:
                     if self.host.config_hash(name)!=value['hashes'][name]:raise Conflict('Параметры VM изменились: '+name)
                     if self.host.identity(name,self.host.config(name))!=value['identities'][name]:raise Conflict('Состояние VM изменилось: '+name)
                 journal=self._journal(key)
+                if journal.get('vlan_move'):raise Unknown('Состояние переключения VLAN требует сверки.')
                 if journal.get('pending'):raise Unknown('В журнале есть неподтверждённый запуск '+str(journal['pending'])+'. Сверь процессы перед повтором.')
                 journal.update(topology=fingerprint(row),ports=value['ports']);journal.setdefault('owned',{})
                 job['_journal']=journal;self._record(job)
@@ -433,7 +530,7 @@ class Runtime:
                             if vlan_ports is None:
                                 record=manager.start(group['id'],socket_ports,persist)
                             else:
-                                record=manager.start(group['id'],socket_ports,persist,vlan_ports=vlan_ports)
+                                record=manager.start(group['id'],socket_ports,persist,vlan_ports=vlan_ports,vlan_segments=[s['vlan'] for s in group['segments']])
                         for index,end in enumerate(group['members']):
                             if end['vm'] in confirmed:manager.authorize(record,index,confirmed[end['vm']])
                 for name in sequence:
@@ -577,6 +674,10 @@ class Runtime:
     def overview(self,key):
         from vm_stand_diagnostics import summarize
         row=self.store.read(identifier(key));states={};configs={}
+        if self._journal(key).get('vlan_move'):
+            with vm_lock(self.root,'stand-execution-'+key):
+                row=self.store.read(key);journal=self._journal(key)
+                if journal.get('vlan_move'):row,_=self._finish_vlan_move(row,journal)
         for name in row['members']:
             try:
                 configs[name]=self.host.config(name)
@@ -611,7 +712,7 @@ class Runtime:
                     networks[group['id']]=dict(state='unknown',category=getattr(error,'category','helper-unavailable'),error=str(error),guest_connectivity='not-tested')
                     if count:state='error'
                     elif state!='error':state='unknown'
-        return dict(state=state,members=states,networks=networks,network_diagnostics=summarize(row,configs,states,networks),operation_id=operation)
+        return dict(state=state,members=states,networks=networks,network_diagnostics=summarize(row,configs,states,networks),operation_id=operation,revision=row['revision'])
     def activity(self):
         with self.guard:
             result={}

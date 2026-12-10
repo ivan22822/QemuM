@@ -14,7 +14,7 @@ static class SwitchService {
     static string ReadCommand(Stream input){
         var bytes=new List<byte>();while(true){int c=input.ReadByte();if(c<0)throw new EndOfStreamException();if(c==10)return Encoding.UTF8.GetString(bytes.ToArray());if(bytes.Count>=4096)throw new IOException("command-too-long");bytes.Add((byte)c);}
     }
-    static object Reply(LocalSwitch network,string run){using(var p=Process.GetCurrentProcess())return new{protocol=1,run_id=run,pid=p.Id,created=p.StartTime.ToUniversalTime().ToFileTimeUtc(),network=network.Status()};}
+    static object Reply(LocalSwitch network,string run,string move=null){using(var p=Process.GetCurrentProcess())return new{protocol=1,run_id=run,pid=p.Id,created=p.StartTime.ToUniversalTime().ToFileTimeUtc(),network=network.Status(),move=move};}
     internal static SwitchPortVlan[] ParseVlans(string value, int portCount) {
         var entries = value.Split(';');
         if (entries.Length != portCount) throw new ArgumentException("vlan-port-count-invalid");
@@ -29,15 +29,16 @@ static class SwitchService {
     public static int Main(string[] args){
         try{
             if(args.Length==1&&args[0]=="--probe"){Console.WriteLine("{\"protocol\":1,\"helper\":\"qemum-local-switch\"}");return 0;}
-            Guid run; if((args.Length!=5&&args.Length!=6)||args[0]!="--serve"||!Guid.TryParseExact(args[1],"N",out run)||args[2]!="qemum-switch-"+args[1])return 2;
+            Guid run; if((args.Length<5||args.Length>7)||args[0]!="--serve"||!Guid.TryParseExact(args[1],"N",out run)||args[2]!="qemum-switch-"+args[1])return 2;
             int[] ports=args[3].Split(',').Select(Int32.Parse).ToArray();string marker=Path.GetFullPath(args[4]);
             foreach(var path in new[]{marker,Path.GetDirectoryName(marker)})if((File.Exists(path)||Directory.Exists(path))&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("marker-reparse");
-            var vlans=args.Length==6?ParseVlans(args[5],ports.Length):null;
+            var vlans=args.Length>=6?ParseVlans(args[5],ports.Length):null;
+            var segments=args.Length==7?args[6].Split(',').Select(Int32.Parse).ToArray():null;
             var security=new PipeSecurity();security.SetAccessRuleProtection(true,false);
             security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.NetworkSid,null),PipeAccessRights.FullControl,AccessControlType.Deny));
             security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
             using(var lease=new FileStream(marker,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.Read))
-            using(var network=new LocalSwitch(ports.Length,true,null,ports,vlans)){
+            using(var network=new LocalSwitch(ports.Length,true,null,ports,vlans,segments)){
                 var json=new JavaScriptSerializer{MaxJsonLength=65536};int quit=0;
                 try{
                     while(Volatile.Read(ref quit)==0){
@@ -57,11 +58,14 @@ static class SwitchService {
                                     try{
                                         var command=json.Deserialize<Dictionary<string,object>>(ReadCommand(pipe));
                                         if(Convert.ToInt32(command["protocol"])!=1||(string)command["run_id"]!=args[1])throw new IOException("identity-mismatch");
-                                        string action=(string)command["action"];
+                                        string action=(string)command["action"],move=null;
                                         if(action=="authorize")network.Authorize(Convert.ToInt32(command["index"]),Convert.ToInt32(command["pid"]),Convert.ToInt64(command["created"]));
                                         else if(action=="quit"){if(!network.CanStop())throw new IOException("guests-still-alive");Interlocked.Exchange(ref quit,1);}
+                                        else if(action=="move-access")move=network.MoveAccess(
+                                            Convert.ToInt32(command["index"]),Convert.ToInt64(command["epoch"]),Convert.ToInt32(command["expected"]),
+                                            Convert.ToInt32(command["target"]),Convert.ToInt32(command["pid"]),Convert.ToInt64(command["created"]));
                                         else if(action!="status")throw new IOException("action-invalid");
-                                        reply=Reply(network,args[1]);
+                                        reply=Reply(network,args[1],move);
                                     }catch(Exception error){reply=new{protocol=1,run_id=args[1],category=error.Message=="guests-still-alive"||error.Message=="owner-invalid"?"identity":"protocol",error=error.Message};}
                                     byte[] data=Encoding.UTF8.GetBytes(json.Serialize(reply)+"\n");pipe.Write(data,0,data.Length);pipe.Flush();
                                 }catch(IOException){}catch(ObjectDisposedException){}

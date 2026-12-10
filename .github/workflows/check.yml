@@ -2,7 +2,7 @@ name: Source checks
 on:
   push:
     branches-ignore:
-      - 'codex/vlan-stage1-acceptance'
+      - 'codex/vlan-stage2-acceptance'
   pull_request:
 permissions:
   contents: read
