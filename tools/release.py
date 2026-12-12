@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from build import ROOT, GUI, compiler, compile_program, copy_runtime, build
+from build import ROOT, GUI, compiler, compile_program, copy_runtime, build_icon
 
 VERSION = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
 OUT = ROOT / 'build' / 'release' / VERSION
@@ -42,7 +42,7 @@ def compile_launcher(output, main, sources, resources=()):
 def release(patch=False):
     if not re.fullmatch(r'\d+\.\d+\.\d+-alpha\.\d+', VERSION):
         raise ValueError('Unsupported version')
-    build()
+    icon = build_icon()
     OUT.mkdir(parents=True, exist_ok=True)
     launcher = OUT / 'QemuM.exe'
     compile_launcher(launcher, 'Launcher', [LAUNCHER / 'Launcher.cs'])
@@ -51,7 +51,7 @@ def release(patch=False):
         stage = Path(temporary)
         copy_runtime(stage)
         shutil.copy2(launcher, stage / 'QemuM.Update.exe')
-        compile_program(stage / 'VMManager.exe', icon=ROOT / 'build' / 'tools' / 'app.ico',
+        compile_program(stage / 'VMManager.exe', icon=icon,
                         manifest=GUI / 'app.manifest')
         shutil.copy2(GUI / 'VMManager.exe.config', stage / 'VMManager.exe.config')
         shutil.copy2(ROOT / 'docs' / 'ALPHA-GUIDE.md', stage / 'ALPHA-GUIDE.md')

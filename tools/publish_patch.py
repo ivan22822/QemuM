@@ -22,11 +22,17 @@ def ci_ready(checks, commit, environment=None):
     def own_publication_job(item):
         run = environment.get('GITHUB_RUN_ID', '')
         return (environment.get('GITHUB_ACTIONS') == 'true' and environment.get('GITHUB_SHA') == commit
-                and environment.get('GITHUB_JOB') == 'publish-alpha7-build1'
-                and run.isdigit() and item.get('name') == 'publish-alpha7-build1'
+                and environment.get('GITHUB_JOB') == 'publish'
+                and run.isdigit() and item.get('name') == 'publish'
                 and item['status'] == 'in_progress'
                 and item.get('details_url', '').startswith('https://github.com/ivan22822/QemuM/actions/runs/'+run+'/job/'))
-    return bool(checks) and any(completed(item) for item in checks) and all(completed(item) or own_publication_job(item) for item in checks)
+    if environment.get('GITHUB_ACTIONS') == 'true':
+        prefix = 'https://github.com/ivan22822/QemuM/actions/runs/'+environment.get('GITHUB_RUN_ID','')+'/job/'
+        passed = {c['name'] for c in checks if completed(c) and c['conclusion']=='success'
+                  and c.get('head_sha')==commit and c.get('details_url','').startswith(prefix)}
+        if not {'windows','candidate'} <= passed or not any(map(own_publication_job,checks)):
+            return False
+    return any(completed(item) and item['conclusion']=='success' for item in checks) and all(completed(item) or own_publication_job(item) for item in checks)
 
 
 def archived_metadata(name):
@@ -77,7 +83,10 @@ def main():
         with urllib.request.urlopen(urllib.request.Request(url, headers=options, data=payload, method=method), timeout=90) as response:
             return None if response.status == 204 else json.load(response)
 
-    checks = api('commits/'+args.commit+'/check-runs')['check_runs']
+    response = api('commits/'+args.commit+'/check-runs?per_page=100')
+    checks = response['check_runs']
+    if response['total_count'] != len(checks):
+        raise RuntimeError('Incomplete check list')
     if not ci_ready(checks, args.commit):
         raise RuntimeError('Successful GitHub CI for the exact commit is required')
     release = api('releases/tags/v'+VERSION)
@@ -171,10 +180,7 @@ def main():
                 'Для существующей установки: **Сервис → Обновления**.\n\n'
                 '[Пакет обновления — сборка '+str(BUILD_NUMBER)+']('+expected_url+') · '
                 '[Контрольные суммы](https://github.com/ivan22822/QemuM/releases/download/v'+VERSION+'/SHA256SUMS.txt)\n\n'
-                'Плавные диалоги и переходы, исправление запуска из панели задач, кнопка запуска после обновления, '
-                'компактный обновлятор и окно сервиса без прокрутки.\n\n'
-                'Установщик содержит ту же сборку, что и канал обновлений. Старые ZIP сохранены для действующих ссылок. '
-                'Длительный тест стендов остаётся приостановлен; полный GUI-прогон не повторялся по запросу пользователя.\n')
+                'Установщик содержит ту же сборку, что и канал обновлений. Старые ZIP сохранены для действующих ссылок.\n')
         api('releases/'+str(release['id']), 'PATCH', {'body': body})
     receipt = dict(plan, channel_commit=commit['sha'], release=release['html_url'])
     (OUT/'publication.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')

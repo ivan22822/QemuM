@@ -61,13 +61,18 @@ def compile_switch(target):
     (target/'switch-manifest.json').write_text(json.dumps(dict(protocol=1,sha256=hashlib.sha256(output.read_bytes()).hexdigest(),sources={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}),indent=2),encoding='utf-8')
 
 
-def build():
+def build_icon():
     work = ROOT / 'build' / 'tools'
     work.mkdir(parents=True, exist_ok=True)
     helper = work / 'IconBuilder.exe'
     compile_program(helper, 'IconBuilder', (GUI / 'IconBuilder.cs',))
     icon = work / 'app.ico'
     subprocess.run([str(helper), str(icon)], check=True, creationflags=HIDDEN)
+    return icon
+
+
+def build():
+    icon = build_icon()
     copy_runtime(APP)
     compile_program(APP / 'VMManager.exe', icon=icon, manifest=GUI / 'app.manifest')
     shutil.copy2(GUI / 'VMManager.exe.config', APP / 'VMManager.exe.config')
