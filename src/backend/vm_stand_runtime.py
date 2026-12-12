@@ -16,8 +16,10 @@ import time
 import uuid
 
 from vm_stands import Store, identifier, replace_file
-from vm_stand_plan import upgrade, plan as topology_plan,switch_port
+from vm_stand_plan import switch_vlan_ports, upgrade, plan as topology_plan,switch_port
+from vm_stand_ipv4 import switch_dhcp_config
 from vm_runtime import vm_lock, watch_qmp_process
+import vm_nic_hotplug as nic_hotplug
 
 
 class Conflict(ValueError): pass
@@ -163,9 +165,9 @@ class Host:
                 if nic.get('type')=='socket' and nic.get('mode')=='listen':add(nic.get('port',1234),name+' listener')
         return occupied
     def validate_ports(self,names):self.ports(set(names))
-    def start(self,name,data,expected):
+    def start(self,name,data,expected,*,prepare_nic=False):
         from vm_runtime import ProcessWatcher
-        result=self.service.start({'name':name},stand_data=data,expected_hash=expected)
+        result=self.service.start({'name':name},stand_data=data,expected_hash=expected,prepare_nic=prepare_nic)
         if 'pid' in result:
             watcher=ProcessWatcher(result['pid'])
             try:result['identity']=dict(pid=watcher.pid,created=watcher.creation_time)
@@ -249,13 +251,261 @@ class Runtime:
         terminal=[key for key,job in self.jobs.items() if job['state'] not in ('queued','running')]
         for key in terminal[:-20]:
             self.jobs.pop(key,None);self.plans.pop(key,None)
-    def make_plan(self,key,action='start',include_existing=False,force=False):
+    @staticmethod
+    def _vlan_port(manager,record,index):
+        port=manager.status(record)['ports'][index]
+        if (port.get('index')!=index or port.get('connected') is not True or port.get('authorized') is not True
+                or type(port.get('access_vlan')) is not int or type(port.get('vlan_epoch')) is not int):
+            raise Conflict('Нужен подключённый Access-порт с подтверждённым владельцем.')
+        return port
+
+    @staticmethod
+    def _vlan_group(row,network):
+        try:return next(group for group in row.get('switches',[]) if group['id']==network and 'segments' in group)
+        except StopIteration:raise Conflict('Управляемый коммутатор не найден.') from None
+
+    def _vlan_target(self,row,network,index,target):
+        candidate=deepcopy(row);group=self._vlan_group(candidate,network)
+        if not 0<=index<len(group['members']) or group['members'][index].get('mode')!='access':
+            raise Conflict('Выбранный порт не работает в режиме Access.')
+        segment=next((s for s in group['segments'] if s['id']==target),None)
+        if segment is None:raise Conflict('Целевой сегмент VLAN не найден.')
+        group['members'][index]['segments']=[target]
+        return candidate,segment['vlan']
+
+    def _finish_vlan_move(self,row,journal):
+        intent=journal['vlan_move'];key=row['id'];current=fingerprint(row)
+        if current not in (intent['before'],intent['after']):
+            raise Conflict('Сохранённая топология изменилась во время переключения VLAN.')
+        record=journal.get('switches',{}).get(intent['network'])
+        if not record or record['run_id']!=intent['run_id']:
+            raise Conflict('Коммутатор изменился. Требуется сверка VLAN.')
+        port=self._vlan_port(self.host.switch_manager(),record,intent['index'])
+        observed=(port['access_vlan'],port['vlan_epoch'])
+        if observed==(intent['target_vlan'],intent['epoch']+1):
+            if current==intent['before']:
+                candidate,_=self._vlan_target(row,intent['network'],intent['index'],intent['target'])
+                row=self.store.save(candidate,row['revision'])
+            if fingerprint(row)!=intent['after']:
+                raise Conflict('Сохранённое переключение VLAN требует сверки.')
+            applied=True
+        elif observed==(intent['old_vlan'],intent['epoch']) and current==intent['before']:
+            applied=False
+        else:
+            raise Conflict('Фактическое назначение VLAN отличается от ожидаемого. Требуется сверка.')
+        journal['topology']=fingerprint(row)
+        journal.pop('vlan_move')
+        self._journal(key,journal)
+        return row,applied
+
+    def _nic_observe(self,journal,record):
+        req=record['request']
+        name=req['vm_id']
+        config=self.host.config(name)
+        switch=journal.get('switches',{}).get(req['network_id'])
+        if not switch or switch['run_id']!=req['run_id']:
+            return 'unknown'
+        manager=self.host.switch_manager()
+        def port():
+            return manager.status(switch)['ports'][req['port_id']]
+        if self.host.identity(name,config)!=record['identity']:
+            return 'unknown'
+        before=port()
+        claim=req['operation_id'] if req['action']=='add' else journal.get('nic_attached',{}).get(name,{}).get('claim')
+        def query(command,args=None):
+            return self.host.service.query(name,config,command,args,timeout=2)
+        outcome=nic_hotplug.inspect_card(req,query,before,claim)
+        after=port()
+        if (self.host.identity(name,config)!=record['identity'] or
+                any(before.get(k)!=after.get(k) for k in ('claim','connected','authorized','port'))):
+            return 'unknown'
+        return outcome
+
+    def _nic_reconcile(self,key,row,journal):
+        # Caller holds the stand and member mutexes. Never reissue a QMP mutation.
+        if not journal.get('nic_operations'):
+            return
+        nic_hotplug.archive(self,key,journal)
+        op=journal.get('nic_pending')
+        if op is None:
+            return
+        item=journal['nic_operations'][op]
+        req=item['request']
+        nic_hotplug.validate(req)
+        owner=journal.get('owned',{}).get(req['vm_id'])
+        if (req['stand_id']!=key or req['operation_id']!=op or req['vm_id'] not in row['members']
+                or not owner or owner['identity']!=item['identity']
+                or owner['config_hash']!=self.host.config_hash(req['vm_id'])
+                or journal.get('topology')!=fingerprint(row)):
+            raise Conflict('Не подтверждён исходный запуск адаптера.')
+        nic_hotplug.execute(journal,req,None,item['identity'],lambda s:self._journal(key,s),
+                            None,lambda old:self._nic_observe(journal,old))
+        nic_hotplug.guard(journal)
+
+    def _nic_operation(self,request,*,prepare,drive,observe=None,repair=None):
+        """Internal 5B boundary. Callbacks are trusted backend code, never RPC input."""
+        request=deepcopy(request)
+        nic_hotplug.validate(request)
+        key=request['stand_id']
+        name=request['vm_id']
+        with vm_lock(self.root,'stand-execution-'+key):
+            row=upgrade(self.store.read(key))
+            if self.closed or name not in row['members'] or row['revision']!=request['plan_revision']:
+                raise Conflict('Обнови план стенда.')
+            with self.host.lock(name):
+                journal=self._journal(key)
+                if (journal.get('pending') or journal.get('vlan_move') or
+                        (journal.get('hot') or {}).get('intent') or
+                        (journal.get('current') or {}).get('state') in ('queued','running','interrupted')):
+                    raise Conflict('Сначала заверши операцию стенда.')
+                switch=journal.get('switches',{}).get(request['network_id'])
+                group=next((g for g in row.get('switches',[]) if g['id']==request['network_id']),None)
+                relay_slots={}
+                if journal.get('hot'):
+                    from vm_stand_hot import slots
+                    relay_slots=slots(row,journal['hot']['endpoint'])
+                if (not group or 'segments' in group or request['port_id']<len(group['members'])
+                        or relay_slots.get(request['network_id'])==request['port_id']):
+                    raise Conflict('Требуется отдельный подготовленный порт обычного коммутатора.')
+                if (journal.get('topology')!=fingerprint(row) or not switch or
+                        switch['run_id']!=request['run_id'] or request['port_id']>=len(switch['ports'])):
+                    raise Conflict('Запуск или сеть стенда изменились.')
+                owner=journal.get('owned',{}).get(name)
+                identity=self.host.identity(name,self.host.config(name))
+                if (not owner or not identity or identity!=owner['identity'] or
+                        self.host.config_hash(name)!=owner['config_hash']):
+                    raise Conflict('Принадлежность запущенной ВМ не подтверждена.')
+                plan=None
+                if repair is not None:
+                    if journal.get('nic_pending')!=request['operation_id']:
+                        raise Conflict('Нет такой ожидающей операции.')
+                    observe=lambda old:repair(journal,old)
+                if request['operation_id'] not in journal.get('nic_operations',{}):
+                    if repair is not None:raise Conflict('Запись операции не найдена.')
+                    nic_hotplug.guard(journal)
+                    nic_hotplug.vm_guard(self.root/'machines',name)
+                    plan=prepare(deepcopy(row),deepcopy(journal))
+                    nic_hotplug.register(self,key,name)
+                if observe is None:
+                    observe=lambda old:self._nic_observe(journal,old)
+                def checked_drive(checkpoint):
+                    def commit(state,reason='',*,relay=None):
+                        if state in ('reserved','backend_ready','attached','removal_pending','detached'):
+                            expected=request['operation_id']
+                            if request['action']=='remove':
+                                expected=journal['nic_attached'][name]['claim']
+                            port=self.host.switch_manager().status(switch)['ports'][request['port_id']]
+                            if port.get('port')!=switch['ports'][request['port_id']]:
+                                raise Conflict('Порт сети изменился.')
+                            if state=='detached':
+                                if port.get('connected') is not False or port.get('authorized') is not False or port.get('claim'):
+                                    raise Conflict('Порт ещё занят.')
+                            elif port.get('claim')!=expected or port.get('authorized') is not True:
+                                raise Conflict('Резерв принадлежит другой операции.')
+                            elif state=='attached' and port.get('connected') is not True:
+                                raise Conflict('Нет подключения к порту.')
+                        checkpoint(state,reason,relay=relay)
+                    drive(commit)
+                previous=journal.get('nic_operations',{}).get(request['operation_id'],{}).get('state')
+                result=nic_hotplug.execute(journal,request,plan,identity,
+                    lambda snapshot:self._journal(key,snapshot),checked_drive,observe)
+                if previous!=result['state'] and isinstance(self.host,Host):
+                    label={'attached':'подключена до выключения','detached':'удалена','refused':'удаление отклонено',
+                           'rejected':'подключение отклонено'}.get(result['state'],'требуется сверка')
+                    self.host.service.event(name,'Временная карта '+request['mac']+' · '+label)
+                return result
+
+    def move_vlan(self,key,revision,network,vm,nic,target):
+        key=identifier(key);network=identifier(network);target=identifier(target)
+        if type(revision) is not int or not isinstance(vm,str) or not isinstance(nic,str):
+            raise ValueError('Некорректное переключение VLAN.')
+        with vm_lock(self.root,'stand-execution-'+key):
+            row=self.store.read(key);journal=self._journal(key)
+            nic_hotplug.guard(journal)
+            if journal.get('vlan_move'):
+                row,_=self._finish_vlan_move(row,journal)
+            if row['revision']!=revision:
+                raise Conflict('Стенд изменился. Обнови рабочее окно сети.')
+            if journal.get('pending') or (journal.get('current') or {}).get('state') in ('queued','running','interrupted'):
+                raise Conflict('Сначала завершите операцию со стендом и обновите его состояние.')
+            group=self._vlan_group(row,network)
+            index=next((i for i,end in enumerate(group['members']) if (end['vm'],end['nic'])==(vm,nic)),None)
+            if index is None:raise Conflict('Адаптер отсутствует в коммутаторе.')
+            candidate,target_vlan=self._vlan_target(row,network,index,target)
+            record=journal.get('switches',{}).get(network)
+            if not record or journal.get('topology')!=fingerprint(row):
+                raise Conflict('Активная топология стенда не подтверждена.')
+            owner=journal.get('owned',{}).get(vm,{});identity=owner.get('identity')
+            config=self.host.config(vm)
+            if not identity or self.host.identity(vm,config)!=identity or self.host.config_hash(vm)!=owner.get('config_hash'):
+                raise Conflict('Запущенный адаптер или его конфигурация не подтверждены.')
+            manager=self.host.switch_manager()
+            port=self._vlan_port(manager,record,index)
+            saved=group['members'][index]['segments'][0]
+            old_vlan=next(s['vlan'] for s in group['segments'] if s['id']==saved)
+            if port['access_vlan']!=old_vlan:
+                raise Conflict('Фактическое назначение VLAN отличается от сохранённого.')
+            if saved==target:return row
+            after=dict(candidate,revision=revision+1)
+            journal['vlan_move']=dict(network=network,index=index,target=target,run_id=record['run_id'],
+                                      target_vlan=target_vlan,old_vlan=old_vlan,epoch=port['vlan_epoch'],
+                                      before=fingerprint(row),after=fingerprint(after))
+            self._journal(key,journal)
+            try:
+                for _ in range(3):
+                    if manager.move_access(record,index,port['vlan_epoch'],old_vlan,target_vlan,identity)!='busy':break
+                    time.sleep(.05)
+            except (OSError,ValueError):
+                # The command may have completed before its reply was lost.
+                result,applied=self._finish_vlan_move(row,journal)
+                if applied:return result
+                raise
+            result,applied=self._finish_vlan_move(row,journal)
+            if not applied:raise Conflict('Коммутатор занят передачей. Повтори переключение.')
+            return result
+
+    def hot_network(self,args):
+        from vm_stand_hot import HotSession,selection
+        key=identifier(args.get('id'))
+        with vm_lock(self.root,'stand-execution-'+key):
+            row=upgrade(self.store.read(key))
+            if row['revision']!=args.get('revision'):raise Conflict('Обнови стенд.')
+            journal=self._journal(key)
+            nic_hotplug.guard(journal)
+            if journal.get('pending') or (journal.get('current') or {}).get('state') in ('queued','running'):
+                raise Conflict('Сначала заверши операцию стенда.')
+            hot=journal.get('hot')
+            configs={n:self.host.config(n) for n in row['members']}
+            identities={n:self.host.identity(n,data) for n,data in configs.items()}
+            if not any(identities.values()):
+                if args.get('target'):raise Conflict('Стенд остановлен.')
+                return dict(candidates=selection(row,configs))
+            if not hot or journal.get('topology')!=fingerprint(row):
+                raise Conflict('Для подготовки адаптера останови стенд и выбери горячую сеть.')
+            vm=hot['endpoint']['vm']
+            owner=journal.get('owned',{}).get(vm,{})
+            if (not identities.get(vm) or identities[vm]!=owner.get('identity') or
+                    hot.get('guest')!=identities[vm] or self.host.config_hash(vm)!=owner.get('config_hash')):
+                raise Conflict('Запущенный адаптер не подтверждён.')
+            session=HotSession(self,row,journal)
+            state=session.reconcile()
+            target=args.get('target')
+            if target is not None:
+                if (args.get('run')!=session.record['run_id'] or args.get('epoch')!=state['epoch']
+                        or args.get('operation')!=state['operation']):
+                    raise Conflict('Подключение изменилось. Открой выбор сети заново.')
+                if target!='nat' and target not in session.ports:raise Conflict('Сеть недоступна.')
+                state=session.move(target,state)
+            return session.describe(state)
+
+    def make_plan(self,key,action='start',include_existing=False,force=False,hot=None,nic=None):
         if action not in ('start','stop') or type(include_existing) is not bool or type(force) is not bool:raise ValueError('Некорректное действие стенда.')
         with self.guard,(self.host.planning() if hasattr(self.host,'planning') else nullcontext()):
             self._cleanup()
             if self.closed:raise Conflict('Сервис закрывается.')
             if len(self.plans)>=32:raise Conflict('Слишком много планов. Дождись истечения старых планов.')
             row=upgrade(self.store.read(identifier(key)));journal=self._journal(key)
+            if journal.get('vlan_move'):raise Conflict('Сначала обновите состояние VLAN, чтобы сверить незавершённое переключение.')
             configs={n:self.host.config(n) for n in row['members']};hashes={n:self.host.config_hash(n) for n in configs}
             identities={n:self.host.identity(n,data) for n,data in configs.items()}
             pending=journal.get('pending')
@@ -267,6 +517,27 @@ class Runtime:
                     elif not self.host.alive(identity):journal.pop('pending');self._journal(key,journal)
                     else:raise Unknown('Предыдущий запуск не подтверждён через QMP: '+n)
                 else:raise Unknown('Предыдущий запуск не подтверждён. Проверь журнал и процессы, повтор заблокирован.')
+            from vm_stand_hot import slots,selection
+            running=any(identities.values())
+            if nic is not None:
+                if running or action!='start' or hot is not None:
+                    raise Conflict('Подготовка NIC требует отдельного холодного запуска стенда.')
+                from vm_nic_add import preparation
+                nic=preparation(nic,row,configs)
+            elif running and action=='start' and journal.get('nic_slot'):
+                nic=deepcopy(journal['nic_slot'])
+                if hot or not identities.get(nic['vm']):
+                    raise Conflict('Останови стенд перед повторной подготовкой NIC.')
+            if hot is not None and (running or action!='start'):raise Conflict('Подготовка требует остановленного стенда.')
+            if running and journal.get('hot') and action=='start':
+                hot=journal['hot']['endpoint']
+                if not identities.get(hot['vm']):raise Conflict('Сначала останови стенд для повторной подготовки.')
+            extra={}
+            if nic:extra[nic['network_id']]=nic['port_id']
+            if hot is not None:
+                extra=slots(row,hot)
+                if not any((c['vm'],c['nic'])==(hot['vm'],hot['nic']) for c in selection(row,configs)):
+                    raise Conflict('Поддерживается только VirtIO с явным MAC.')
             ports={};leases={};owned=journal.get('owned',{})
             try:
                 used=self.host.ports()
@@ -306,7 +577,10 @@ class Runtime:
                         live=self.host.switch_manager().check(record)
                         if live and journal.get('topology')!=fingerprint(row):raise Conflict('Сначала останови прежнюю сеть стенда.')
                     else:live=False
-                    for index in range(len(group['members'])):
+                    count=len(group['members'])
+                    if extra.get(group['id'])==count:count+=1
+                    if action=='start' and live and len(record['ports'])!=count:raise Conflict('Останови прежнюю сеть перед подготовкой.')
+                    for index in range(count):
                         port_key=switch_port(group,index)
                         if live or (record and action=='stop'):port=record['ports'][index]
                         else:
@@ -314,7 +588,15 @@ class Runtime:
                             while handle.getsockname()[1] in used:handle.close();handle=reserve()
                             port=handle.getsockname()[1];leases[port_key]=handle
                         ports[port_key]=port;used.add(port)
-                topology=topology_plan(row,configs,ports)
+                effective_ports=ports
+                if hot is not None:
+                    if running:relay_port=journal['hot']['relay']['port']
+                    else:
+                        leases['relay']=reserve()
+                        relay_port=leases['relay'].getsockname()[1]
+                    home=next(iter(extra))
+                    effective_ports=dict(ports,**{home+'-'+str(extra[home]):relay_port})
+                topology=topology_plan(row,configs,effective_ports)
                 if action=='start':
                     if hasattr(self.host,'multicast_preflight'):self.host.multicast_preflight(topology['configs'])
                     for name,data in configs.items():self.host.preflight(name,data,identities[name] is not None)
@@ -338,6 +620,13 @@ class Runtime:
                     requested_ram_mb=sum(d.get('ram_mb',0) for n,d in configs.items() if not identities[n]),
                     requested_cores=sum(d.get('cores',0) for n,d in configs.items() if not identities[n]),
                     warning=topology['warning']+' Ресурсы — оценка, а не гарантия производительности. Отмена оставит запущенные VM работать.')
+                if hot is not None:
+                    value['hot']=hot
+                    public['warning']='Экспериментальная горячая сеть: '+hot['vm']+' / '+hot['nic']+'. Для нового IP обнови DHCP. '+public['warning']
+                if nic:
+                    value['nic_slot']=nic
+                    public['nic_slot']=deepcopy(nic)
+                    public['warning']='Только на этот запуск: '+nic['vm']+' — один свободный PCIe-порт rp1 и порт сети '+nic['network_name']+'. Карта добавляется отдельно. '+public['warning']
                 value['public']=public;self.plans[value['id']]=value
                 if public['resources'].get('available_ram_mb') is not None and public['requested_ram_mb']>public['resources']['available_ram_mb']:
                     public['warning']+=' Запрошенная RAM превышает доступную физическую память; возможны ошибки запуска и замедление.'
@@ -409,28 +698,53 @@ class Runtime:
                     if self.host.config_hash(name)!=value['hashes'][name]:raise Conflict('Параметры VM изменились: '+name)
                     if self.host.identity(name,self.host.config(name))!=value['identities'][name]:raise Conflict('Состояние VM изменилось: '+name)
                 journal=self._journal(key)
+                nic_hotplug.archive(self,key,journal)
+                nic_hotplug.guard(journal)
+                if journal.get('vlan_move'):raise Unknown('Состояние переключения VLAN требует сверки.')
                 if journal.get('pending'):raise Unknown('В журнале есть неподтверждённый запуск '+str(journal['pending'])+'. Сверь процессы перед повтором.')
                 journal.update(topology=fingerprint(row),ports=value['ports']);journal.setdefault('owned',{})
                 job['_journal']=journal;self._record(job)
                 sequence=row['order'] if value['action']=='start' else value['selected']
                 confirmed={n:i for n,i in value['identities'].items() if i}
+                hot=value.get('hot')
                 if value['action']=='start':
+                    from vm_stand_hot import HotSession,slots
+                    extra=slots(row,hot) if hot else {}
+                    slot=value.get('nic_slot')
+                    if slot:
+                        extra[slot['network_id']]=slot['port_id']
+                        journal['nic_slot']=deepcopy(slot)
+                    elif not confirmed:
+                        journal.pop('nic_slot',None)
+                    if not confirmed:journal.pop('hot',None)
                     for group in row.get('switches',[]):
                         self._check_cancel(job);manager=self.host.switch_manager();record=journal.setdefault('switches',{}).get(group['id'])
-                        if record and manager.check(record):manager.status(record)
+                        dhcp=switch_dhcp_config(key,group)
+                        if record and manager.check(record):
+                            status=manager.status(record)
+                            expected=sorted(scope['vlan'] for scope in dhcp['scopes']) if dhcp else []
+                            if status.get('dhcp_vlans',[])!=expected:
+                                raise Conflict('Сначала останови стенд, чтобы применить настройки DHCPv4.')
                         else:
                             if any(confirmed.get(end['vm']) for end in group['members']):raise Unknown('Коммутатор потерян при работающих гостях. Выключи их перед восстановлением.')
                             self._event(job,'Запуск общей сети '+group['name'])
-                            for index in range(len(group['members'])):
+                            count=len(group['members'])
+                            if extra.get(group['id'])==count:count+=1
+                            for index in range(count):
                                 handle=value['leases'].pop(switch_port(group,index),None)
                                 if handle:handle.close()
                             def persist(record):
                                 if record is None:journal['switches'].pop(group['id'],None)
                                 else:journal['switches'][group['id']]=record
                                 self._journal(key,journal)
-                            record=manager.start(group['id'],[value['ports'][switch_port(group,i)] for i in range(len(group['members']))],persist)
+                            socket_ports=[value['ports'][switch_port(group,i)] for i in range(count)]
+                            vlan_ports=switch_vlan_ports(group)
+                            options={'dhcp':dhcp} if dhcp else {}
+                            if vlan_ports is not None:
+                                options.update(vlan_ports=vlan_ports,vlan_segments=[s['vlan'] for s in group['segments']])
+                            record=manager.start(group['id'],socket_ports,persist,**options)
                         for index,end in enumerate(group['members']):
-                            if end['vm'] in confirmed:manager.authorize(record,index,confirmed[end['vm']])
+                            if end!=hot and end['vm'] in confirmed:manager.authorize(record,index,confirmed[end['vm']])
                 for name in sequence:
                     self._check_cancel(job);data=value['configs'][name];step=row['startup'][name]
                     for previous,identity in confirmed.items():
@@ -458,9 +772,18 @@ class Runtime:
                         if link['listen']['vm']==name:
                             handle=value['leases'].pop(link['id'],None)
                             if handle:handle.close()
+                    if hot and hot['vm']==name:
+                        lease=value['leases'].pop('relay')
+                        port=lease.getsockname()[1];lease.close()
+                        nic=next(n for n in data['network_adapters'] if n['id']==hot['nic'])
+                        journal['hot']=dict(endpoint=hot,mac=nic['mac'])
+                        session=HotSession(self,row,journal)
+                        session.start(port)
                     self._event(job,'Создание процесса',name);job['steps'][name]='starting'
                     journal['pending']=dict(name=name,hash=value['hashes'][name]);self._journal(key,journal)
-                    try:result=self.host.start(name,data,value['hashes'][name])
+                    try:
+                        options={'prepare_nic':True} if slot and slot['vm']==name else {}
+                        result=self.host.start(name,data,value['hashes'][name],**options)
                     except Exception:
                         # Clear intent only after proving that no guest was created.
                         try:self.host.assert_stopped(name)
@@ -472,7 +795,8 @@ class Runtime:
                     if result.get('identity'):
                         for group in row.get('switches',[]):
                             for index,end in enumerate(group['members']):
-                                if end['vm']==name:self.host.switch_manager().authorize(journal['switches'][group['id']],index,result['identity'])
+                                if end==hot and end['vm']==name:session.attach(result['identity'])
+                                elif end['vm']==name:self.host.switch_manager().authorize(journal['switches'][group['id']],index,result['identity'])
                     self._event(job,'Процесс создан; проверка QMP',name);job['steps'][name]='process-created'
                     observed={}
                     def ready():
@@ -500,10 +824,27 @@ class Runtime:
                             except OSError:return False
                         self._wait(job,tcp,step['timeout'],'TCP-сервис не ответил: '+name);job['steps'][name]='tcp-ready'
                 if value['action']=='stop':
+                    if journal.get('nic_slot',{}).get('vm') not in confirmed:
+                        for item in journal.get('nic_operations',{}).values():
+                            relay=item.get('relay')
+                            if relay and not relay.get('pending') and item['state']=='attached':
+                                from vm_hot_network import RelayControl
+                                control=RelayControl(self.root,self.host.switch_manager().helper)
+                                self._wait(job,lambda:not control.check(relay),8,'Помощник временной карты ещё работает.')
+                        journal.pop('nic_slot',None)
+                    if journal.get('hot') and journal['hot']['endpoint']['vm'] not in confirmed:
+                        from vm_stand_hot import HotSession
+                        session=HotSession(self,row,journal)
+                        if session.record and not session.record.get('pending'):
+                            self._wait(job,lambda:not session.control.check(session.record),8,'Помощник ещё завершает работу.')
+                        journal.pop('hot',None)
+                        self._journal(key,journal)
                     for group in row.get('switches',[]):
                         if all(not self.host.identity(end['vm'],self.host.config(end['vm'])) for end in group['members']):
                             record=journal.get('switches',{}).get(group['id'])
                             if record:self.host.switch_manager().stop(record);journal['switches'].pop(group['id']);self._journal(key,journal)
+                if value['action']=='stop' and not confirmed:
+                    nic_hotplug.archive(self,key,journal)
                 self._event(job,'Операция завершена; готовность ОС не измеряется')
                 with self.guard:job['state']='completed'
         except Cancelled:
@@ -534,6 +875,12 @@ class Runtime:
         for group in row.get('switches',[]):
             for index,end in enumerate(group['members']):
                 if end['vm']==name:
+                    if journal.get('hot',{}).get('endpoint')==end:
+                        from vm_stand_hot import HotSession
+                        observed=HotSession(self,row,journal).reconcile()
+                        if not observed.get('guest_connected') or not observed.get('connected'):
+                            raise Conflict('Горячее подключение потеряно.')
+                        continue
                     self._event(job,'Ожидание подключения к общей сети',name)
                     self._wait(job,lambda:self.host.switch_manager().status(journal['switches'][group['id']])['ports'][index]['connected'],timeout,'Участник не подключился к общей сети: '+name)
     def _connections(self,value,job,name,confirmed,timeout):
@@ -572,6 +919,10 @@ class Runtime:
     def overview(self,key):
         from vm_stand_diagnostics import summarize
         row=self.store.read(identifier(key));states={};configs={}
+        if self._journal(key).get('vlan_move'):
+            with vm_lock(self.root,'stand-execution-'+key):
+                row=self.store.read(key);journal=self._journal(key)
+                if journal.get('vlan_move'):row,_=self._finish_vlan_move(row,journal)
         for name in row['members']:
             try:
                 configs[name]=self.host.config(name)
@@ -601,12 +952,32 @@ class Runtime:
             else:
                 try:
                     status=self.host.switch_manager().status(record)
-                    networks[group['id']]=dict(state='connected' if all(p['connected'] for p in status['ports']) else 'helper-ready',status=status,guest_connectivity='not-tested')
+                    ports=status['ports']
+                    spare=journal.get('nic_slot',{})
+                    if spare.get('network_id')==group['id'] and not journal.get('nic_attached'):
+                        ports=ports[:len(group['members'])]
+                    networks[group['id']]=dict(state='connected' if all(p['connected'] for p in ports) else 'helper-ready',status=status,guest_connectivity='not-tested')
                 except (ValueError,OSError) as error:
                     networks[group['id']]=dict(state='unknown',category=getattr(error,'category','helper-unavailable'),error=str(error),guest_connectivity='not-tested')
                     if count:state='error'
                     elif state!='error':state='unknown'
-        return dict(state=state,members=states,networks=networks,network_diagnostics=summarize(row,configs,states,networks),operation_id=operation)
+        result=dict(state=state,members=states,networks=networks,network_diagnostics=summarize(row,configs,states,networks),operation_id=operation,revision=row['revision'])
+        if journal.get('nic_slot'):
+            from vm_nic_add import view
+            nic=view(row,journal)
+            if nic:
+                from vm_nic_remove import preview
+                nic['remove']=preview(row,journal)
+                if nic['operation_id']:
+                    pending=journal['nic_operations'][nic['operation_id']]
+                    nic['phase']=pending['state']
+                    nic['recovery']='reconcile'
+                    if pending['state']=='device_absent':
+                        nic.update(adapters=[],state='cleanup_pending')
+                result['nic_hotplug']=nic
+                networks[nic['plan']['network_id']]['temporary_adapters']=nic['adapters']
+                result['network_diagnostics']=summarize(row,configs,states,networks)
+        return result
     def activity(self):
         with self.guard:
             result={}

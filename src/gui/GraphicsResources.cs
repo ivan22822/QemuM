@@ -32,7 +32,8 @@ static class BoundedBackdropBlur {
   if(Bytes>GraphicsResources.WorkingLimit)throw new InvalidOperationException("Превышен рабочий бюджет размытия.");GraphicsResources.Set(owner,"working",Bytes);
  }
  static long Required(int width,int height,int radius,int tile,int band){int length=radius*2+1;return (long)Math.Min(height,band+radius*2)*tile*12+(long)band*tile*4+(long)(tile+band)*length*4+(long)Math.Min(width,tile+radius*2)*16;}
- internal static Bitmap Render(Bitmap source,float sigma){return Render(source,sigma,false,Color.Empty);}
+ internal static Bitmap Render(Bitmap source,float sigma){return Render(source,sigma,Theme.Overlay);}
+ internal static Bitmap Render(Bitmap source,float sigma,Color overlay){return Render(source,sigma,false,overlay);}
  internal static Bitmap Mask(Bitmap source,float sigma,Color tint){return Render(source,sigma,true,tint);}
  static Bitmap Render(Bitmap source,float sigma,bool alpha,Color tint){
   if(!(sigma>0)||Single.IsInfinity(sigma))throw new ArgumentOutOfRangeException("sigma");
@@ -74,7 +75,7 @@ static class BoundedBackdropBlur {
     }
     complete=true;
    }finally{try{if(sourceData!=null)source.UnlockBits(sourceData);}finally{if(targetData!=null)result.UnlockBits(targetData);if(!complete)result.Dispose();}}
-   if(!alpha)using(var graphics=Graphics.FromImage(result))using(var shade=new SolidBrush(Color.FromArgb(0x49,0x1c,0x18,0x13)))graphics.FillRectangle(shade,rect);
+   if(!alpha)using(var graphics=Graphics.FromImage(result))using(var shade=new SolidBrush(tint))graphics.FillRectangle(shade,rect);
    return result;
   }
  }

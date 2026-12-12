@@ -41,7 +41,7 @@ static class LaunchProfiles {
     }
     public static Control Field(ThemedSelector selector,Backend backend,Form owner){
         var panel=new TableLayoutPanel{Dock=DockStyle.Top,Height=40,ColumnCount=2,Margin=new Padding(0)};
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,94));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,102));
         selector.Dock=DockStyle.Fill;selector.Margin=Padding.Empty;panel.Controls.Add(selector,0,0);
         var manage=Theme.Button("Настроить…",()=>{
             try{using(var dialog=new LaunchProfileDialog(backend,Value(selector))){
@@ -70,7 +70,7 @@ static class LaunchProfiles {
 sealed class LazyHelpPanel : BufferedPanel {
     Func<Control> build;
     internal LazyHelpPanel(Func<Control> build){this.build=build;Dock=DockStyle.Fill;}
-    void Prepare(){if(build==null||!Visible||!IsHandleCreated)return;var create=build;build=null;var view=create();Theme.StyleAuxiliary(view);view.Dock=DockStyle.Fill;Controls.Add(view);}
+    void Prepare(){if(build==null||!Visible||!IsHandleCreated)return;var create=build;build=null;var view=create();Theme.StyleAuxiliary(view);view.Padding=Padding.Empty;view.Dock=DockStyle.Fill;Controls.Add(view);}
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);Prepare();}
     protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);Prepare();}
 }
@@ -82,7 +82,8 @@ sealed class LaunchProfileDialog : MotionDialog {
     readonly ThemedEditor description=new ThemedEditor();
     readonly Label hint=Theme.Label("",10,Theme.Muted);object catalog;object[] rows;string editing;
     public object Selected {get;private set;}
-    public LaunchProfileDialog(Backend backend,string selected){
+    public LaunchProfileDialog(Backend backend,string selected):this(backend,selected,null){}
+    internal LaunchProfileDialog(Backend backend,string selected,object initialCatalog){
         this.backend=backend;Text="Профили запуска";Theme.Form(this,780,760);
         acceleratorChoices.Bind(accelerator);acceleratorChoices.Width=330;
         var fields=Theme.Fields();Theme.Row(fields,"Сохранённый профиль",presets,true);Theme.Row(fields,"Название",title,true);
@@ -105,11 +106,13 @@ sealed class LaunchProfileDialog : MotionDialog {
         var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Выбрать",()=>{if(editing==null){MessageBox.Show(this,"Сначала сохрани новый профиль.");return;}Selected=rows[presets.SelectedIndex];DialogResult=DialogResult.OK;Close();},true));buttons.Controls.Add(Theme.Button("Закрыть",Close));
         fields.AutoScroll=false;
         Theme.AuxiliaryDialog(this,new ScrollSurface(fields),buttons,"Профили запуска","Сохранение меняет каталог. Для VM выбери профиль и сохрани её параметры.");
-        presets.SelectedIndexChanged+=(sender,args)=>ShowSelected();Reload(selected);
+        presets.SelectedIndexChanged+=(sender,args)=>ShowSelected();
+        if(initialCatalog==null)Reload(selected);else ShowCatalog(initialCatalog,selected);
     }
     void Safe(Action action){try{action();}catch(Exception error){MessageBox.Show(this,error.Message,"Профили запуска",MessageBoxButtons.OK,MessageBoxIcon.Warning);}}
     void EnableFields(bool enabled){title.Enabled=cpu.Enabled=options.Enabled=accelerator.Enabled=acceleratorChoices.Enabled=enabled;description.ReadOnly=!enabled;}
-    void Reload(string id){catalog=backend.Call("profile_list",J.O());rows=J.A(J.V(catalog,"profiles")).ToArray();presets.Items.Clear();foreach(var row in rows)presets.Items.Add(J.S(row,"label"));presets.SelectedIndex=Math.Max(0,Array.FindIndex(rows,row=>J.S(row,"id")==id));ShowSelected();}
+    void Reload(string id){ShowCatalog(backend.Call("profile_list",J.O()),id);}
+    void ShowCatalog(object value,string id){catalog=value;rows=J.A(J.V(catalog,"profiles")).ToArray();presets.Items.Clear();foreach(var row in rows)presets.Items.Add(J.S(row,"label"));presets.SelectedIndex=Math.Max(0,Array.FindIndex(rows,row=>J.S(row,"id")==id));ShowSelected();}
     void ShowSelected(){if(rows==null||presets.SelectedIndex<0||presets.SelectedIndex>=rows.Length)return;var row=rows[presets.SelectedIndex];editing=J.S(row,"id");title.Text=J.S(row,"label");description.Text=J.S(row,"description");var settings=J.V(row,"settings");cpu.Text=J.S(settings,"cpu");options.Text=J.S(settings,"options");accelerator.SelectedIndex=J.S(settings,"accelerator")=="tcg"?1:0;EnableFields(editing!="auto");hint.Text=editing=="auto"?"«Авто» проверяет обычный WHPX, затем TCG; алгоритм не редактируется.":"Изменения каталога не переписывают параметры существующих VM.";}
 }
 
@@ -153,9 +156,18 @@ sealed class LaunchSettingsUi {
         var netTop=Theme.Flow(true);netTop.Dock=DockStyle.None;hint.MaximumSize=new Size(720,0);hint.Margin=new Padding(0,0,0,24);netTop.Controls.Add(hint);
         networkButtons.Dock=DockStyle.None;networkButtons.Padding=new Padding(0,22,0,0);
         networkButtons.Controls.Add(Theme.Button("Добавить адаптер",()=>Safe(Add),true));networkButtons.Controls.Add(Theme.Button("Изменить",()=>Safe(Edit)));networkButtons.Controls.Add(Theme.Button("Удалить",()=>Safe(Remove),false,true));
-        var preview=Theme.Button("Проверить сеть",()=>Safe(Preview));preview.BackColor=Theme.Text;preview.ForeColor=Color.White;networkButtons.Controls.Add(preview);
-        var selectionHint=Theme.Label("Выбери строку таблицы для изменения или удаления адаптера.",9,Theme.Muted);selectionHint.Dock=DockStyle.None;selectionHint.Height=32;selectionHint.AutoSize=false;selectionHint.Margin=new Padding(0,16,0,0);
-        List.Dock=DockStyle.None;List.Size=new Size(700,88);netPanel.Controls.Add(netTop);netPanel.Controls.Add(List);netPanel.Controls.Add(networkButtons);netPanel.Controls.Add(selectionHint);netPanel.SizeChanged+=(s,e)=>{int width=Math.Max(1,netPanel.ClientSize.Width);List.Width=selectionHint.Width=width;networkButtons.MaximumSize=new Size(width,0);hint.MaximumSize=new Size(width,0);};NetworkPage.Controls.Add(new ScrollSurface(netPanel));
+        networkButtons.Controls.Add(Theme.Button("Проверить сеть",()=>Safe(Preview)));
+        var selectionHint=Theme.Label("Выбери строку таблицы для изменения или удаления адаптера.",9,Theme.Muted);
+        selectionHint.Dock=DockStyle.None;selectionHint.Margin=new Padding(0,16,0,0);
+        List.Dock=DockStyle.None;List.Margin=Padding.Empty;List.Size=new Size(700,List.RowsHeight);
+        netPanel.Controls.Add(netTop);netPanel.Controls.Add(List);netPanel.Controls.Add(networkButtons);netPanel.Controls.Add(selectionHint);
+        netPanel.Layout+=(s,e)=>{if(List.Height!=List.RowsHeight)List.Height=List.RowsHeight;};
+        netPanel.SizeChanged+=(s,e)=>{
+            int width=Math.Max(1,netPanel.ClientSize.Width);
+            List.Width=width;
+            selectionHint.MaximumSize=networkButtons.MaximumSize=hint.MaximumSize=new Size(width,0);
+        };
+        NetworkPage.Controls.Add(new ScrollSurface(netPanel));
         List.ConfigureRequested+=(sender,args)=>Safe(Edit);
         Extra.Font=UiTypography.Make(12);Extra.AcceptsTab=true;
         var extraButtons=Theme.Flow();
@@ -195,11 +207,13 @@ sealed class LaunchSettingsUi {
         result["extra_args"]=ArgText.Parse(Extra.Text);result["network_adapters"]=Adapters.ToArray();return result;
     }
     void Render(){
-        hint.Text="Добавляй и изменяй адаптеры здесь — сеть из Extra args подхватывается автоматически.\r\nПустой список отключает автоматическую сеть. Применится при следующем запуске.";
+        hint.Text="Изменения применятся при следующем запуске. Пустой список отключает автоматическую сеть.\r\nДля работающей ВМ открой «Стенды → Временная карта». Вне стенда горячее добавление недоступно.";
         if(warnings.Length>0)hint.Text+=Environment.NewLine+String.Join(Environment.NewLine,warnings);
-        List.Items.Clear();var displayed=Adapters.ToArray();
+        int previous=List.SelectedIndex;List.BeginUpdate();
+        try{List.Items.Clear();var displayed=Adapters.ToArray();
         foreach(object item in displayed){string type=J.S(item,"type","user");string mode=type=="user"?"NAT":type=="socket"?(J.S(item,"mode")=="mcast"?"MCAST ":"TCP ")+J.S(item,"mode","ручной"):type.ToUpperInvariant();var row=new AdapterRow(new[]{J.S(item,"id"),mode,J.S(item,"model"),J.S(item,"mac","Авто"),type=="user"?J.S(item,"net","10.0.2.0/24"):type=="tap"?J.S(item,"ifname"):J.S(item,"address")+":"+J.N(item,"port")});List.Items.Add(row);}
-        List.Height=40+Math.Max(1,List.Items.Count)*List.ItemHeight;if(List.Items.Count>0)List.SelectedIndex=0;
+        List.Height=List.RowsHeight;if(List.Items.Count>0)List.SelectedIndex=Math.Max(0,Math.Min(previous,List.Items.Count-1));
+        }finally{List.EndUpdate();}
     }
     void Add(){
         if(ensureVisual!=null)ensureVisual();context();
@@ -225,6 +239,7 @@ sealed class NetworkAdapterDialog : MotionDialog {
         identifier=Theme.Input(J.S(data,"id"));model=Theme.Combo("e1000e","virtio-net-pci","e1000","rtl8139");model.DropDownStyle=ComboBoxStyle.DropDown;model.Text=J.S(data,"model","virtio-net-pci");mac=Theme.Input(J.S(data,"mac"));network=Theme.Input(J.S(data,"net"));dhcp=Theme.Input(J.S(data,"dhcpstart"));
         address=Theme.Input(J.S(data,"address","127.0.0.1"));port=Theme.Number(J.N(data,"port",1234),1,65535);ifname=Theme.Input(J.S(data,"ifname"));backend=Theme.Input(J.S(data,"type","user"));
         backendOptions=Theme.Input(J.S(data,"backend_options"));deviceOptions=Theme.Input(J.S(data,"device_options"));forwards=Theme.Editor(String.Join(Environment.NewLine,J.A(J.V(data,"hostfwd")).Select(Convert.ToString)));forwards.Height=90;forwards.Font=UiTypography.Points(10F);restrict.Checked=J.B(data,"restrict");
+        model.AccessibleName="Модель NIC";mac.Placeholder="Автоматически";
         var connectionChoices=new ChoiceStrip(3,"NAT","TCP · слушать","TCP · подключиться","TAP","Другой backend","MCAST");connectionChoices.Bind(mode);
         var fields=Theme.Fields();Theme.Row(fields,"ID сети",identifier);Theme.Row(fields,"Подключение",connectionChoices,true);Theme.Row(fields,"Модель NIC",model);Theme.Row(fields,"MAC (пусто — авто)",mac);
         var natFields=new[]{Theme.Row(fields,"Подсеть NAT / CIDR",network),Theme.Row(fields,"DHCP начинается с",dhcp),Theme.Row(fields,"",restrict),Theme.Row(fields,"Проброс портов NAT",forwards,true)};
@@ -233,7 +248,7 @@ sealed class NetworkAdapterDialog : MotionDialog {
         Theme.Row(fields,"",Theme.Label("Модели: virtio-net-pci, e1000, e1000e, rtl8139.\r\nVirtio требует драйвер гостевой ОС.\r\nПроброс: tcp:127.0.0.1:2222-:22 — по одному правилу в строке.\r\nTAP требует уже установленного драйвера и адаптера.",9,Theme.Muted));
         string type=J.S(data,"type","user");mode.SelectedIndex=type=="user"?0:type=="socket"&&J.S(data,"mode")=="listen"?1:type=="socket"&&J.S(data,"mode")=="connect"?2:type=="tap"?3:type=="socket"&&J.S(data,"mode")=="mcast"?5:4;
         Action selectFields=()=>{bool user=mode.SelectedIndex==0,tcp=mode.SelectedIndex==1||mode.SelectedIndex==2||mode.SelectedIndex==5;fields.SuspendLayout();foreach(var field in natFields)field.Visible=user;foreach(var field in tcpFields)field.Visible=tcp;localField.Visible=mode.SelectedIndex==5;tapField.Visible=mode.SelectedIndex==3;customField.Visible=mode.SelectedIndex==4;fields.ResumeLayout();};mode.SelectedIndexChanged+=(sender,args)=>selectFields();selectFields();
-        var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Применить",Save,true));buttons.Controls.Add(Theme.Button("Отмена",()=>{DialogResult=DialogResult.Cancel;Close();}));Theme.Dialog(this,fields,buttons,"Сетевой адаптер",J.S(data,"id")+" · подключение, адресация и проброс портов","СЕТЕВОЙ АДАПТЕР");foreach(var header in Controls.OfType<ReferenceHeader>())header.Compact("NETWORK",37);
+        var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Применить",Save,true));buttons.Controls.Add(Theme.Button("Отмена",()=>{DialogResult=DialogResult.Cancel;Close();}));Theme.StyleAuxiliary(fields);Theme.StyleAuxiliary(buttons);Theme.Dialog(this,fields,buttons,"Сетевой адаптер",J.S(data,"id")+" · подключение, адресация и проброс портов","СЕТЕВОЙ АДАПТЕР");foreach(var header in Controls.OfType<ReferenceHeader>())header.Compact("NETWORK",37);
     }
     void Save(){
         if(!Regex.IsMatch(identifier.Text.Trim(),@"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")||!Regex.IsMatch(model.Text.Trim(),@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$")){MessageBox.Show(this,"Проверь ID и модель адаптера.");return;}
@@ -253,9 +268,9 @@ sealed class ExtraHelpView : UserControl {
     readonly Label articleTitle=Theme.Label("",19,null,true),exampleCaption=Theme.Label("Пример для вставки",9,Theme.Muted);
     readonly Button insertButton,copyButton;
     public ExtraHelpView(Action<ExtraExample> insert){
-        this.insert=insert;Dock=DockStyle.Fill;BackColor=Theme.Bg;Padding=new Padding(24);topics.ItemHeight=44;topics.Font=UiTypography.Make(9.5F,500);topics.SelectionForeColor=Theme.Text;
+        this.insert=insert;Dock=DockStyle.Fill;BackColor=Theme.Bg;Padding=new Padding(24);topics.ItemHeight=44;topics.Font=UiTypography.Make(9.5F,500);
         body.BackColor=Theme.Bg;body.BorderVisible=false;body.ReadOnly=true;body.Font=UiTypography.Points(10F);body.Padding=new Padding(0,12,10,8);
-        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=Padding.Empty};layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,235));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=Padding.Empty};layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,254));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         var left=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,0,25,0),Margin=Padding.Empty};
         var find=new TableLayoutPanel{Dock=DockStyle.Top,ColumnCount=1,RowCount=2,Height=86,Padding=Padding.Empty};find.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         var hint=Theme.Label("Поиск по справке",9,Theme.Muted);hint.Margin=new Padding(0,0,0,8);find.Controls.Add(hint,0,0);
@@ -263,21 +278,30 @@ sealed class ExtraHelpView : UserControl {
         var right=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=Padding.Empty,Margin=Padding.Empty};right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));right.RowStyles.Add(new RowStyle(SizeType.Percent,100));right.RowStyles.Add(new RowStyle(SizeType.Absolute,180));
         articleTitle.Dock=DockStyle.Fill;articleTitle.Margin=new Padding(0,0,0,4);right.Controls.Add(articleTitle,0,0);body.Margin=Padding.Empty;right.Controls.Add(body,0,1);
-        var sample=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,AutoSize=false,Padding=new Padding(16),BackColor=Theme.Panel,Margin=new Padding(0,18,0,0)};sample.Paint+=(s,e)=>{using(var path=Drawing.Rounded(new Rectangle(0,0,sample.Width-1,sample.Height-1),8))using(var pen=new Pen(Theme.Line))e.Graphics.DrawPath(pen,path);};sample.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));sample.RowStyles.Add(new RowStyle(SizeType.AutoSize));sample.RowStyles.Add(new RowStyle(SizeType.Absolute,56));sample.RowStyles.Add(new RowStyle(SizeType.Absolute,55));
+        var sample=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,AutoSize=false,
+            Padding=new Padding(0,16,0,0),BackColor=Theme.Bg,Margin=new Padding(0,18,0,0)};
+        sample.Paint+=(s,e)=>{using(var pen=new Pen(Theme.Line))e.Graphics.DrawLine(pen,0,0,sample.Width,0);};
+        sample.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        sample.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        sample.RowStyles.Add(new RowStyle(SizeType.Absolute,56));sample.RowStyles.Add(new RowStyle(SizeType.Absolute,55));
         exampleCaption.Margin=new Padding(0,0,0,8);sample.Controls.Add(exampleCaption,0,0);
         examples.Dock=DockStyle.Top;examples.Margin=new Padding(0,0,0,16);sample.Controls.Add(examples,0,1);
         var buttons=Theme.Flow();buttons.AutoSizeMode=AutoSizeMode.GrowAndShrink;buttons.Dock=DockStyle.Top;buttons.Margin=Padding.Empty;
         insertButton=Theme.Button("Вставить пример",()=>{var example=examples.SelectedItem as ExtraExample;if(example!=null)this.insert(example);},true);buttons.Controls.Add(insertButton);
         copyButton=Theme.Button("Копировать",()=>{var example=examples.SelectedItem as ExtraExample;if(example!=null)Clipboard.SetText(ArgText.Format(example.Args));});buttons.Controls.Add(copyButton);
+        insertButton.Margin=copyButton.Margin=new Padding(0,0,8,8);
         buttons.Controls.Add(Theme.Button("Документация QEMU",()=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://www.qemu.org/docs/master/system/invocation.html"){UseShellExecute=true})));sample.Controls.Add(buttons,0,2);right.Controls.Add(sample,0,2);
         layout.Controls.Add(left,0,0);layout.Controls.Add(right,1,0);Controls.Add(layout);
         right.Resize+=(sender,args)=>{
-            int width=Math.Max(1,right.ClientSize.Width),inner=Math.Max(1,width-32);
+            int width=Math.Max(1,right.ClientSize.Width),inner=Math.Max(1,width-sample.Padding.Horizontal);
             articleTitle.MaximumSize=new Size(width,0);
             buttons.MaximumSize=new Size(inner,0);exampleCaption.MaximumSize=new Size(inner,0);
             int actionHeight=buttons.GetPreferredSize(new Size(inner,0)).Height;
+            int rowHeight=examples.Height+examples.Margin.Vertical;
+            sample.RowStyles[1].Height=rowHeight;
             sample.RowStyles[2].Height=actionHeight;
-            right.RowStyles[2].Height=18+32+exampleCaption.GetPreferredSize(new Size(inner,0)).Height+8+56+actionHeight;
+            right.RowStyles[2].Height=sample.Margin.Vertical+sample.Padding.Vertical+
+                exampleCaption.GetPreferredSize(new Size(inner,0)).Height+exampleCaption.Margin.Vertical+rowHeight+actionHeight;
         };
         search.TextChanged+=(sender,args)=>Filter();topics.SelectedIndexChanged+=(sender,args)=>ShowTopic();Filter();
     }

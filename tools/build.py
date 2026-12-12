@@ -10,8 +10,8 @@ import hashlib
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'build' / 'app'
 GUI = ROOT / 'src' / 'gui'
-SOURCES = [GUI / name for name in ('VMManager.cs', 'BackendRequests.cs', 'GraphicsResources.cs', 'AnimationClock.cs', 'DialogMotion.cs', 'GuiLaunchSettings.cs', 'PolarTheme.cs',
-    'WorkspaceView.cs', 'VirtualLibrary.cs', 'MotionControls.cs', 'UiTypography.cs', 'ReferenceIcons.cs', 'EditorControls.cs', 'DistroAppearance.cs', 'SupportWindow.cs', 'SnapshotsUi.cs', 'StandsUi.cs', 'StandNetworkEditor.cs', 'StandDiagramLayout.cs', 'AssemblyInfo.cs')]
+SOURCES = [GUI / name for name in ('VMManager.cs', 'BackendRequests.cs', 'GraphicsResources.cs', 'AnimationClock.cs', 'DialogMotion.cs', 'GuiLaunchSettings.cs', 'PolarTheme.cs', 'ThemePalette.cs', 'ThemeRuntime.cs', 'AppearanceDialog.cs',
+    'WorkspaceView.cs', 'VirtualLibrary.cs', 'MotionControls.cs', 'UiTypography.cs', 'ReferenceIcons.cs', 'EditorControls.cs', 'DistroAppearance.cs', 'SupportWindow.cs', 'SnapshotsUi.cs', 'StandsUi.cs', 'StandNetworkEditor.cs', 'StandIpv4Dialog.cs', 'StandDiagramLayout.cs', 'AssemblyInfo.cs')]
 REFERENCES = ['/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
               '/reference:System.Web.Extensions.dll']
 HIDDEN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -56,7 +56,7 @@ def copy_runtime(target):
 
 def compile_switch(target):
     target=Path(target);target.mkdir(parents=True,exist_ok=True);output=target/'QemuM.Switch.exe'
-    sources=[ROOT/'src/switch'/name for name in ('LocalSwitch.cs','WindowsPeer.cs','SwitchService.cs')]
+    sources=sorted((ROOT/'src/switch').glob('*.cs'))
     subprocess.run([compiler(),'/nologo','/platform:x64','/target:exe','/optimize+','/main:SwitchService','/reference:System.Web.Extensions.dll','/out:'+str(output)]+list(map(str,sources)),check=True)
     (target/'switch-manifest.json').write_text(json.dumps(dict(protocol=1,sha256=hashlib.sha256(output.read_bytes()).hexdigest(),sources={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}),indent=2),encoding='utf-8')
 

@@ -85,7 +85,7 @@ def prepare_qmp_port(name, data, original, stopped):
         return dict(data, qmp_port=port), path.read_bytes(), port, backup
     raise ValueError('Не найден доступный локальный QMP-порт. VM не запущена; параметры не изменены.')
 
-def qmp_command(name, port, command, arguments=None, timeout=3.0):
+def qmp_command(name, port, command, arguments=None, timeout=3.0, *, unplug_event=False):
     """Negotiate QMP and verify the VM identity before sending a command."""
     deadline = time.monotonic() + timeout
     pending = bytearray()
@@ -117,6 +117,9 @@ def qmp_command(name, port, command, arguments=None, timeout=3.0):
                 pending.extend(chunk)
 
         def execute(command, arguments=None):
+            wait_unplug = unplug_event and command == 'device_del'
+            event = None
+            answered = False
             remaining()
             request = {'execute': command, 'id': command}
             if arguments is not None:
@@ -125,6 +128,11 @@ def qmp_command(name, port, command, arguments=None, timeout=3.0):
             while True:
                 reply = receive()
                 if 'event' in reply:
+                    if (wait_unplug and reply.get('event') in ('DEVICE_DELETED','DEVICE_UNPLUG_GUEST_ERROR')
+                            and (reply.get('data') or {}).get('device') == arguments['id']):
+                        event = reply['event']
+                        if answered:
+                            return event
                     continue
                 if 'error' in reply and 'id' not in reply:
                     raise ValueError('QMP protocol error: ' + str(reply['error']))
@@ -134,6 +142,11 @@ def qmp_command(name, port, command, arguments=None, timeout=3.0):
                     raise ValueError('QMP {} failed: {}'.format(command, reply['error']))
                 if 'return' not in reply:
                     raise ValueError('Missing QMP command result.')
+                if wait_unplug:
+                    answered = True
+                    if event is None:
+                        continue
+                    return event
                 return reply['return']
 
         greeting = receive()

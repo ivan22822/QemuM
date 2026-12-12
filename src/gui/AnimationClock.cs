@@ -49,9 +49,10 @@ sealed class SelectionMotion {
 
     internal static void AccentOnShow(Control panel, System.Drawing.Color accent) {
         var transition = new SelectionMotion();
+        bool warning = accent == Theme.Red;
         panel.VisibleChanged += (s,e) => transition.Start(panel, panel, panel.Visible);
         panel.Paint += (s,e) => {
-            using (var pen = new System.Drawing.Pen(MotionPaint.Mix(panel.BackColor, accent, transition.Amount(panel))))
+            using (var pen = new System.Drawing.Pen(MotionPaint.Mix(panel.BackColor, warning ? Theme.Red : Theme.Line, transition.Amount(panel))))
                 e.Graphics.DrawLine(pen, 0, 0, panel.Width, 0);
         };
     }

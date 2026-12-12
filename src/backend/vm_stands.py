@@ -9,6 +9,7 @@ import uuid
 from vm_runtime import vm_lock
 
 MAX_BYTES = 1024 * 1024
+SCHEMA_VERSION = 6
 
 
 def replace_file(source,target,safe):
@@ -32,7 +33,7 @@ def identifier(value):
 
 def validate(row):
     required = {'schema_version', 'id', 'revision', 'name', 'description', 'members', 'links', 'order'}
-    if not isinstance(row, dict) or type(row.get('schema_version')) is not int or row['schema_version'] not in (1, 2, 3, 4) or set(row) != (required | ({'startup'} if row['schema_version']>=2 else set()) | ({'multicast'} if row['schema_version']>=3 else set()) | ({'switches'} if row['schema_version']==4 else set())):
+    if not isinstance(row, dict) or type(row.get('schema_version')) is not int or not 1 <= row['schema_version'] <= SCHEMA_VERSION or set(row) != (required | ({'startup'} if row['schema_version']>=2 else set()) | ({'multicast'} if row['schema_version']>=3 else set()) | ({'switches'} if row['schema_version']>=4 else set())):
         raise ValueError('Неизвестная схема стенда.')
     identifier(row['id'])
     if type(row['revision']) is not int or row['revision'] < 0:
@@ -91,7 +92,7 @@ class Store:
                     rows.append(self.read(path.stem))
                 except (ValueError, OSError) as error:
                     errors.append(dict(file=path.name, error=str(error)))
-        return dict(rows=rows, errors=errors, schema_version=4)
+        return dict(rows=rows, errors=errors, schema_version=SCHEMA_VERSION)
 
     def save(self, incoming, expected):
         row = validate(dict(incoming))

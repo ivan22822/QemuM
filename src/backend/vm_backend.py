@@ -126,7 +126,28 @@ class Service:
         return save_report(self.stand_runtime,args.get('id'),args.get('path'),args.get('sha256'))
 
     def stand_plan(self,args):
-        return self.stand_runtime.make_plan(args.get('id'),args.get('action','start'),args.get('include_existing',False),args.get('force',False))
+        return self.stand_runtime.make_plan(args.get('id'),args.get('action','start'),args.get('include_existing',False),args.get('force',False),args.get('hot'),args.get('prepare_nic'))
+
+    def stand_hot_network(self,args):
+        return self.stand_runtime.hot_network(args)
+
+    def stand_nic_options(self,args):
+        from vm_nic_add import options
+        return options(self.stand_runtime,args)
+
+    def stand_nic_add(self,args):
+        from vm_nic_add import Addition
+        operation=Addition(self.stand_runtime,args)
+        return self.stand_runtime._nic_operation(operation.request,prepare=operation.prepare,drive=operation.drive)
+
+    def stand_nic_remove(self,args):
+        from vm_nic_remove import Removal
+        operation=Removal(self.stand_runtime,args)
+        return self.stand_runtime._nic_operation(operation.request,prepare=operation.prepare,drive=operation.drive)
+
+    def stand_nic_recover(self,args):
+        from vm_nic_remove import recover
+        return recover(self.stand_runtime,args)
 
     def stand_execute(self,args):
         return self.stand_runtime.execute(args.get('plan_id'),args.get('confirm'))
@@ -136,6 +157,10 @@ class Service:
 
     def stand_cancel(self,args):
         return self.stand_runtime.cancel(args.get('operation_id'))
+
+    def stand_move_vlan(self,args):
+        return self.stand_runtime.move_vlan(args.get('id'),args.get('revision'),args.get('network'),
+                                            args.get('vm'),args.get('nic'),args.get('target'))
 
     def stand_overview(self,args):
         return self.stand_runtime.overview(args.get('id'))
@@ -162,6 +187,9 @@ class Service:
     def _stand_save(self,args,row):
         from vm_stands import Store
         journal=self.stand_runtime._journal(row['id'])
+        from vm_nic_hotplug import guard
+        guard(journal)
+        if journal.get('vlan_move'):raise ValueError('Сначала обнови состояние VLAN и выполни сверку.')
         for record in journal.get('switches',{}).values():
             if record.get('pending'):raise ValueError('Сначала выполни сверку неподтверждённой общей сети.')
             if self.stand_runtime.host.switch_manager().check(record):raise ValueError('Сначала останови общую сеть стенда перед изменением определения.')
@@ -336,6 +364,8 @@ class Service:
         name = self.name(args)
         with vm_lock(vm.ROOT, name):
             path = vm.config_path(name)
+            from vm_nic_hotplug import vm_guard
+            vm_guard(vm.ROOT,name)
             raw = path.read_bytes()
             if hashlib.sha256(raw).hexdigest() != args.get('hash'):
                 raise ValueError('Параметры изменились после открытия окна. Открой редактор заново.')
@@ -509,10 +539,12 @@ class Service:
             self.event(name, 'VM создана')
             return dict(name=name)
 
-    def start(self, args, *, stand_data=None, expected_hash=None):
+    def start(self, args, *, stand_data=None, expected_hash=None, prepare_nic=False):
         name = self.name(args)
         with vm_lock(vm.ROOT, name):
             from vm_snapshot_store import assert_can_start
+            from vm_nic_hotplug import vm_guard
+            vm_guard(vm.ROOT,name)
             assert_can_start(vm.ROOT, name)
             data = vm.load(name)
             before = vm.config_path(name).read_bytes()
@@ -555,6 +587,9 @@ class Service:
                 from copy import deepcopy
                 candidate=deepcopy(data)
                 if 'network_adapters' in stand_data:candidate['network_adapters']=stand_data['network_adapters']
+                if prepare_nic:
+                    if accelerator!='tcg':raise ValueError('Горячая карта требует TCG.')
+                    candidate['extra_args']=list(candidate.get('extra_args',[]))+['-device','pcie-root-port,id=rp1,chassis=1,slot=1']
                 validate_network(candidate);data=candidate
             if backup:
                 self.event(name, 'QMP-порт {} недоступен; выбран {}. Копия: {}'.format(old_port, port, backup.name))
@@ -619,6 +654,8 @@ class Service:
             self.event(name, 'Снимок создан: ' + result['result'])
             return result
         with vm_lock(vm.ROOT, name):
+            from vm_nic_hotplug import vm_guard
+            vm_guard(vm.ROOT,name)
             data = vm.load(name)
             current = self.query(name, data)
             request = lambda command, arguments=None: self.query(name, data, command, arguments, timeout=8)
@@ -764,6 +801,8 @@ class Service:
         from vm_snapshot_parameters import capture
         if capture(vm.load(name))['launch']!=selected['fingerprint']['launch']:raise ValueError('Текущие настройки отличаются от полного состояния. VM не запускалась.')
         with vm_lock(vm.ROOT,name):
+            from vm_nic_hotplug import vm_guard
+            vm_guard(vm.ROOT,name)
             try:self.query(name,vm.load(name))
             except (ConnectionRefusedError,TimeoutError):
                 self.start(dict(name=name,boot='disk',paused=True))
@@ -817,6 +856,8 @@ class Service:
         if not saved or time.monotonic() - saved[0] > 600 or saved[1]['name'] != name:
             raise ValueError('План удаления устарел. Открой просмотр файлов заново.')
         with vm_lock(vm.ROOT, name):
+            from vm_nic_hotplug import vm_guard
+            vm_guard(vm.ROOT,name)
             data = vm.load(name)
             path = delete_with_template(saved[1], args.get('backup_name', ''), lambda: self.query(name, data), save_backup=save_backup)
             self.plans.clear()
@@ -904,7 +945,7 @@ COMMANDS = {'snapshot_export_plan','snapshot_job_start','snapshot_job_status','s
             'snapshots', 'snapshot_plan', 'snapshot_offline_plan', 'snapshot_operation_plan', 'snapshot_execute', 'snapshot_recover', 'snapshot_adopt', 'snapshot_metadata', 'snapshot_schedule', 'snapshot_chain_plan', 'snapshot_ram_restore', 'delete_plan', 'delete', 'mode', 'doctor', 'report_save', 'logs', 'support_export'}
 
 
-COMMANDS |= {'stand_list', 'stand_save','stand_plan','stand_execute','stand_status','stand_cancel','stand_overview','stand_discard','stand_activity'}
+COMMANDS |= {'stand_list', 'stand_save','stand_plan','stand_execute','stand_status','stand_cancel','stand_overview','stand_move_vlan','stand_discard','stand_activity','stand_hot_network','stand_nic_options','stand_nic_add','stand_nic_remove','stand_nic_recover'}
 COMMANDS |= {'stand_remove','stand_duplicate','stand_reconcile','stand_report_preview','stand_report_save'}
 
 

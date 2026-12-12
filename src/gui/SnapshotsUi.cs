@@ -131,7 +131,7 @@ sealed class SnapshotDetailsCard : BufferedPanel {
     const TextFormatFlags wrap=TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
     public SnapshotDetailsCard(){Dock=DockStyle.Fill;BackColor=Theme.Bg;SetStyle(ControlStyles.ResizeRedraw,true);}
     int Px(float value){return (int)Math.Ceiling(value*DeviceDpi/96F);}
-    int Measure(string text,int width,float pixels,int weight){if(String.IsNullOrWhiteSpace(text))return 0;using(var font=UiTypography.Make(pixels*DeviceDpi/96F,weight))return TextRenderer.MeasureText(text,font,new Size(Math.Max(1,width),Int32.MaxValue),wrap).Height;}
+    int Measure(string text,int width,float pixels,int weight){if(String.IsNullOrWhiteSpace(text))return 0;using(var font=UiTypography.Gdi(pixels*DeviceDpi/96F,weight))return TextRenderer.MeasureText(text,font,new Size(Math.Max(1,width),Int32.MaxValue),wrap).Height;}
     int TitleHeight(int width){return entry==null?0:Math.Min(Px(96),Measure(entry.Name,width,15,600));}
     public override Size GetPreferredSize(Size proposedSize){
         int width=Math.Max(1,proposedSize.Width-2*Px(18));int description=entry==null?0:Measure(entry.Description,width,11,400);
@@ -141,41 +141,57 @@ sealed class SnapshotDetailsCard : BufferedPanel {
         for(Control parent=Parent;parent!=null;parent=parent.Parent){var scroll=parent as ScrollSurface;if(scroll!=null){scroll.PerformLayout();if(selectionChanged)scroll.ScrollOffset=0;break;}}Invalidate();}
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);if(Width<2||Height<2)return;var g=e.Graphics;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),Px(10)))using(var fill=new SolidBrush(MotionPaint.Hex("#faf6ee")))using(var pen=new Pen(MotionPaint.Hex("#c7bcac"))){g.FillPath(fill,path);g.DrawPath(pen,path);}if(entry==null)return;
+        if(entry==null)return;
         float dpi=DeviceDpi/96F;int pad=Px(18),width=Math.Max(1,Width-2*pad),top=pad;
-        using(var font=UiTypography.Make(9*dpi,400))TextRenderer.DrawText(g,"СНИМОК",font,new Rectangle(pad,top,width,Px(18)),Theme.Muted,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.VerticalCenter);
+        using(var font=UiTypography.Gdi(10*dpi,500))TextRenderer.DrawText(g,"СНИМОК",font,new Rectangle(pad,top,width,Px(18)),Theme.Muted,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.VerticalCenter);
         top+=Px(18+8);int titleHeight=TitleHeight(width);
-        using(var font=UiTypography.Make(15*dpi,600))TextRenderer.DrawText(g,entry.Name,font,new Rectangle(pad,top,width,titleHeight),Theme.Text,wrap|TextFormatFlags.EndEllipsis);
+        using(var font=UiTypography.Gdi(15*dpi,600))TextRenderer.DrawText(g,entry.Name,font,new Rectangle(pad,top,width,titleHeight),Theme.Text,wrap|TextFormatFlags.EndEllipsis);
         top+=titleHeight+Px(12);
         string[] labels={"Тип","Создан","Размер","Защита"};string[] values={entry.Kind=="ram"?"Полное состояние":entry.Kind=="external"?"Внешний снимок":"Снимок дисков",entry.Date.HasValue?entry.Date.Value.ToString("dd.MM.yyyy · HH:mm"):"Нет данных",J.S(entry.Raw,"size","Нет данных"),entry.Protected?"Включена":"Выключена"};
-        using(var font=UiTypography.Make(11*dpi,400))using(var pen=new Pen(MotionPaint.Hex("#ddd4c7"))){for(int i=0;i<labels.Length;i++){
+        using(var font=UiTypography.Gdi(11*dpi,400))using(var pen=new Pen(Theme.Line)){for(int i=0;i<labels.Length;i++){
             int rowHeight=Px(32),labelWidth=Px(64);var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.EndEllipsis;
             TextRenderer.DrawText(g,labels[i],font,new Rectangle(pad,top,labelWidth,rowHeight),Theme.Muted,flags);
             TextRenderer.DrawText(g,values[i],font,new Rectangle(pad+labelWidth+Px(8),top,Math.Max(1,width-labelWidth-Px(8)),rowHeight),Theme.Text,flags|TextFormatFlags.Right);
             if(i<labels.Length-1)g.DrawLine(pen,pad,top+rowHeight,Width-pad,top+rowHeight);top+=rowHeight;
         }}
-        if(!String.IsNullOrWhiteSpace(entry.Description))using(var font=UiTypography.Make(11*dpi,400))TextRenderer.DrawText(g,entry.Description,font,new Rectangle(pad,top+Px(12),width,Math.Max(1,Height-top-Px(12)-pad)),Theme.Muted,wrap|TextFormatFlags.EndEllipsis);
+        if(!String.IsNullOrWhiteSpace(entry.Description))using(var font=UiTypography.Gdi(11*dpi,400))TextRenderer.DrawText(g,entry.Description,font,new Rectangle(pad,top+Px(12),width,Math.Max(1,Height-top-Px(12)-pad)),Theme.Muted,wrap|TextFormatFlags.EndEllipsis);
     }
 }
 
 sealed class SnapshotUiList : ThemedList {
-    public SnapshotUiList(){ItemHeight=79;}
+    public SnapshotUiList(){ItemHeight=68;AccessibleName="Список снимков";}
+    protected override string RowHint(int index){
+        var item=(SnapshotUiEntry)Items[index];
+        return item.Name+"\r\n"+item.TypeText+" · "+item.StateText+(item.Protected?" · Защищён":"")+"\r\n"+item.DateText;
+    }
     protected override void DrawItem(Graphics graphics,int index,Rectangle bounds,bool active){
-        var item=(SnapshotUiEntry)Items[index];float scale=DeviceDpi/96F;int pad=(int)(16*scale),top=bounds.Top;
+        var item=(SnapshotUiEntry)Items[index];float scale=RowScale;
+        int pad=(int)(14*scale),mid=bounds.Top+bounds.Height/2;
+        bool compact=bounds.Width<300*scale;
+        Color ink=!Enabled?Theme.Disabled:active?Theme.OnSelected:Theme.Text;
+        Color secondary=!Enabled?Theme.Disabled:active&&SystemInformation.HighContrast?Theme.OnSelected:Theme.Muted;
+        DrawSelection(graphics,index,bounds,active);
         graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        var card=new Rectangle(bounds.X,top,bounds.Width-1,bounds.Height-(int)(9*scale));
-        using(var path=Drawing.Rounded(card,(int)(8*scale)))using(var fill=new SolidBrush(MotionPaint.Hex(active?"#eee0cb":"#ede7dd")))using(var pen=new Pen(MotionPaint.Hex(active?"#c8a67b":"#c5baaa"))){graphics.FillPath(fill,path);graphics.DrawPath(pen,path);}
-        if(active)using(var fill=new SolidBrush(Theme.Accent))graphics.FillRectangle(fill,card.X+1,card.Y+6,2*scale,Math.Max(1,card.Height-12));
-        ReferenceIcons.Draw(graphics,item.Kind=="ram"?"dialog:monitor":"dialog:layers",new RectangleF(bounds.X+pad,top+27*scale,16*scale,16*scale),MotionPaint.Hex("#987347"));
-        int left=bounds.X+(int)(47*scale),right=(int)(77*scale);
-        using(var font=MotionPaint.Font("Segoe UI",12*scale))TextRenderer.DrawText(graphics,item.Name,font,new Rectangle(left,top+(int)(17*scale),Math.Max(1,bounds.Width-left-right),(int)(22*scale)),Theme.Text,TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
+        if(!compact)ReferenceIcons.Draw(graphics,item.Kind=="ram"?"dialog:monitor":"dialog:layers",new RectangleF(bounds.Left+pad,mid-9*scale,18*scale,18*scale),active?ink:secondary);
+        int left=bounds.Left+(compact?pad:(int)(44*scale)),right=bounds.Right-pad;
+        const TextFormatFlags flags=TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.PreserveGraphicsClipping;
+        if(!compact||item.Protected){
+            string tag=item.Protected?"ЗАЩИТА":item.Kind=="ram"?"RAM":item.Kind=="external"?"СЛОЙ":"ДИСК";
+            using(var font=UiTypography.Gdi(10*scale,500)){
+                int width=(int)Math.Ceiling(70*scale);
+                if(right-left-width>80*scale){
+                    TextRenderer.DrawText(graphics,tag,font,new Rectangle(right-width,mid-(int)(20*scale),width,(int)(22*scale)),secondary,(flags&~TextFormatFlags.EndEllipsis)|TextFormatFlags.Right);
+                    right-=width+pad;
+                }
+            }
+        }
+        using(var font=UiTypography.Gdi(13*scale,500))TextRenderer.DrawText(graphics,item.Name,font,new Rectangle(left,mid-(int)(20*scale),Math.Max(1,right-left),(int)(22*scale)),ink,flags);
         string detail=item.Date.HasValue?item.Date.Value.ToString("dd MMM yyyy · HH:mm",System.Globalization.CultureInfo.GetCultureInfo("ru-RU")):"Нет данных";
-        if(item.State!="ready")detail+=" · "+item.StateText;
-        using(var font=MotionPaint.Font("Courier New",9*scale))TextRenderer.DrawText(graphics,detail,font,new Rectangle(left,top+(int)(39*scale),Math.Max(1,bounds.Width-left-right),(int)(20*scale)),item.State=="ready"?Theme.Muted:Theme.Yellow,TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
-        string tag=item.Protected?"ЗАЩИТА":item.Kind=="ram"?"RAM":item.Kind=="external"?"СЛОЙ":"ДИСК";
-        var tagBox=new Rectangle(bounds.Right-(int)(62*scale),top+(int)(25*scale),(int)(45*scale),(int)(21*scale));
-        using(var path=Drawing.Rounded(tagBox,(int)(3*scale)))using(var pen=new Pen(MotionPaint.Hex("#c7b49b")))graphics.DrawPath(pen,path);
-        using(var font=MotionPaint.Font("Courier New",8*scale))TextRenderer.DrawText(graphics,tag,font,tagBox,MotionPaint.Hex("#736045"),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding);
+        if(item.State!="ready"){
+            detail=item.StateText+" · "+detail;
+            if(Enabled&&!SystemInformation.HighContrast)secondary=item.State=="missing"?Theme.Red:Theme.Yellow;
+        }
+        using(var font=UiTypography.Gdi(11*scale))TextRenderer.DrawText(graphics,detail,font,new Rectangle(left,mid+(int)(2*scale),Math.Max(1,bounds.Right-pad-left),(int)(20*scale)),secondary,flags);
     }
 }
 
@@ -188,7 +204,7 @@ sealed class SnapshotOperationDialog : MotionDialog {
     public SnapshotOperationDialog(ISnapshotUiService service,string action,SnapshotUiEntry entry,object catalog){
         this.service=service;this.action=action;this.entry=entry;this.catalog=catalog;
         string title=Title(action);Text=title;Theme.Form(this,700,760);
-        Build();Theme.Row(form,"",reason,true);apply=Theme.Button(ApplyText(action),Accept,true);apply.Enabled=false;
+        Build();Theme.Row(form,"",reason,true);apply=Theme.Button(ApplyText(action),Accept,action!="delete",action=="delete");apply.Enabled=false;
         var dismiss=Theme.Button("Отмена",Close);buttons.Controls.Add(dismiss);buttons.Controls.Add(apply);AcceptButton=apply;CancelButton=dismiss;
         if(action!="create")Theme.AuxiliaryDialog(this,form,buttons,title,entry==null?"Настройки операции":entry.Name,"ОПЕРАЦИЯ СО СНИМКАМИ");else Theme.Dialog(this,form,buttons,title,action=="create"?J.S(J.V(catalog,"context"),"label",J.S(catalog,"name","")):entry==null?"Настройки операции · изменения выполняются только после подтверждения":entry.Name,action=="create"?"СОЗДАНИЕ СНИМКА":"");
         foreach(Control control in fields.Values){control.TextChanged+=(sender,args)=>ValidateRequest();var check=control as CheckBox;if(check!=null)check.CheckedChanged+=(sender,args)=>ValidateRequest();var selector=control as ThemedSelector;if(selector!=null)selector.SelectedIndexChanged+=(sender,args)=>ValidateRequest();}
@@ -206,7 +222,7 @@ sealed class SnapshotOperationDialog : MotionDialog {
         string feature=action=="edit"?"metadata":action;
         if(action!="create"&&action!="restore"&&!service.Supports(feature))Note("Эта возможность появится после обновления службы снимков. Пока можно посмотреть настройки; сохранение отключено.");
         if(action=="create"||action=="edit"){
-            var title=Input("label","Название снимка",action=="edit"&&entry!=null?entry.Name:"",action!="create");title.Placeholder="Автоматическое имя, если оставить пустым";
+            var title=Input("label","Название снимка",action=="edit"&&entry!=null?entry.Name:"",action!="create");title.Placeholder="Имя по умолчанию";
             if(action=="create"){var kind=Theme.Combo("Снимок дисков","Полное состояние / RAM","Внешний слой диска");kind.SelectedIndex=J.S(catalog,"default_snapshot_kind")=="external"?2:0;fields["kind"]=kind;Theme.Row(form,"Тип снимка",kind);}
             var description=Theme.Editor(action=="edit"&&entry!=null?entry.Description:"");description.Height=72;fields["description"]=description;Theme.Row(form,"Описание",description,true);
             if(action=="create"){
@@ -362,14 +378,14 @@ sealed class SnapshotCatalogView : UserControl,IToolVisibility,IToolNavigationGu
     readonly SnapshotUiList list=new SnapshotUiList();readonly FieldInput search=new FieldInput{SearchIcon=true,Placeholder="Поиск снимков…"};
     readonly ThemedSelector filter=Theme.Combo("Все типы","Только диски","Полное состояние / RAM","Внешние"),sort=Theme.Combo("Сначала новые","Сначала старые","По названию");
     readonly ChoiceStrip filterChoices=new ChoiceStrip(4,"Все","Диски","RAM","Внешние"),sortChoices=new ChoiceStrip(3,"Новые","Старые","По имени");
-    readonly Label note=Theme.Label("",10,Theme.Muted),summary=Theme.Label("",9,Theme.Muted),state=Theme.Label("",10,Theme.Accent);
+    readonly Label note=Theme.Label("",10,Theme.Muted),summary=Theme.Label("",9,Theme.Muted),state=Theme.Label("",10,Theme.Link);
     readonly SnapshotDetailsCard detail=new SnapshotDetailsCard();readonly ScrollSurface detailScroll;readonly Button create,restore,remove,refresh,more,cancel;ReferenceOperationWindow operationWindow;
     readonly Label empty=Theme.Label("",11,Theme.Muted);
-    readonly ToolTip tips=new ToolTip();readonly ContextMenuStrip menu=NightMenuRenderer.Create();readonly List<SnapshotUiEntry> rows=new List<SnapshotUiEntry>();
+    readonly ToolTip tips=Theme.ToolTip();readonly ContextMenuStrip menu=NightMenuRenderer.Create();readonly List<SnapshotUiEntry> rows=new List<SnapshotUiEntry>();
     bool busy,closing,loading,failed;string operationId;SnapshotUiEntry selected;readonly FlowLayoutPanel buttons=Theme.Flow();
     internal SnapshotCatalogView(ISnapshotUiService service,string name,object initial=null,bool boot=false,bool embedded=false){
         this.service=service;this.name=name;this.boot=boot;catalog=initial;refreshOnFirstActivation=embedded;Dock=DockStyle.Fill;BackColor=Theme.Bg;
-        sortChoices.Bind(sort);
+        sortChoices.Bind(sort);search.AccessibleName="Поиск снимков";filter.AccessibleName="Тип снимка";
         var content=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(24,8,24,0)};
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.AutoSize));content.RowStyles.Add(new RowStyle(SizeType.Absolute,64));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         state.Visible=summary.Visible=false;
@@ -419,12 +435,15 @@ sealed class SnapshotCatalogView : UserControl,IToolVisibility,IToolNavigationGu
 
         empty.Visible=unavailable||list.Items.Count==0;list.Visible=!empty.Visible;empty.Text=unavailable?"Список снимков недоступен.\r\nНажми «Обновить», чтобы повторить чтение.":rows.Count==0?"Снимков пока нет.\r\nСоздай первую точку восстановления.":"Нет совпадений.\r\nИзмени поиск или фильтр.";
         detail.Text=selected==null?(failed?"Список недоступен. Нажми «Обновить», чтобы повторить чтение.":rows.Count==0?"Снимков пока нет.\r\n\r\nСоздание доступно только для поддерживаемой конфигурации. Снимки дисков не сохраняют RAM и не заменяют резервную копию.":"Нет совпадений. Измени поиск или фильтр."):SnapshotUiText.Details(selected,catalog);
-        detail.ShowEntry(selected);tips.SetToolTip(list,selected==null?"":selected.Name);UpdateActions();
+        detail.ShowEntry(selected);tips.SetToolTip(detail,selected==null?"":selected.Name);UpdateActions();
     }
     void UpdateActions(){
         bool usable=!busy&&!loading&&!failed;create.Enabled=usable;refresh.Enabled=!busy;more.Enabled=usable;remove.Enabled=usable&&selected!=null&&!selected.Protected;
         restore.Enabled=usable&&selected!=null&&selected.State=="ready"&&(SnapshotUiText.IsStopped(catalog)||(selected.Kind=="ram"&&new[]{"paused","prelaunch"}.Contains(J.S(catalog,"vm_state"))))&&!J.B(catalog,"recovery_required");search.Enabled=filter.Enabled=sort.Enabled=list.Enabled=!busy||loading;
-        if(!busy&&!failed)note.Text=J.B(catalog,"recovery_required")?"Нужна проверка незавершённой операции. Восстановление заблокировано.":J.B(catalog,"online")?"Снимки дисков доступны онлайн. RAM требует паузы и совместимой TCG-конфигурации.":"VM выключена. Для офлайн-операций требуется место под полные рабочие копии. Внешние слои и полное состояние имеют отдельные ограничения.";
+        if(!busy&&!failed){
+            bool recovery=J.B(catalog,"recovery_required");note.ForeColor=recovery?Theme.Yellow:Theme.Muted;
+            note.Text=recovery?"Нужна проверка незавершённой операции. Восстановление заблокировано.":J.B(catalog,"online")?"Снимки дисков доступны онлайн. RAM требует паузы и совместимой TCG-конфигурации.":"VM выключена. Для офлайн-операций требуется место под полные рабочие копии. Внешние слои и полное состояние имеют отдельные ограничения.";
+        }
         tips.SetToolTip(restore,restore.Enabled?"Открыть подтверждение восстановления выбранной точки.":J.B(catalog,"recovery_required")?"Сначала проверь незавершённую операцию.":selected==null?"Выбери снимок.":"Восстановление недоступно для этого снимка или состояния VM.");
         foreach(ToolStripItem item in menu.Items)if(new[]{"Подробности","Название и описание…","Защита снимка…","Параметры VM · сравнить"}.Contains(item.Text))item.Enabled=selected!=null;
         foreach(ToolStripItem item in menu.Items)if(item.Text=="Независимая копия…")item.Enabled=usable&&service.Supports("export")&&SnapshotUiText.IsStopped(catalog)&&!J.B(catalog,"recovery_required");

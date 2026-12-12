@@ -44,7 +44,7 @@ def gui_tests(include_qemu=False,only=None):
     subprocess.run([str(bootstrap), str(output), str(output)], timeout=60, creationflags=HIDDEN, check=True)
     print('BootstrapTests: passed')
     names = ['EditorTests', 'MenuTests', 'SelectorTests', 'InputStyleTests', 'AppearanceTests', 'SupportTests', 'ProfileTests', 'SnapshotUiTests', 'StandsTests','StandsScaleTests','StandsHierarchyTests','HtmlWorkspaceTests','SplitGeometryTests',
-             'RequestQueueTests','Stage1InteractionTests','Stage2InteractionTests','VirtualLibraryTests','Stage3LifecycleTests','AnimationClockTests','WindowEntranceTests','MotionLifecycleTests','BackdropContinuityTests','DialogResponseTests','InputGlyphTests','EditLayoutTests','StateWordTransitionTests','ReadUiLifecycleTests','TaskbarLaunchTests']
+             'StandIpv4Tests','RequestQueueTests','Stage1InteractionTests','Stage2InteractionTests','VirtualLibraryTests','Stage3LifecycleTests','AnimationClockTests','WindowEntranceTests','MotionLifecycleTests','BackdropContinuityTests','DialogResponseTests','InputGlyphTests','EditLayoutTests','StateWordTransitionTests','ReadUiLifecycleTests','TaskbarLaunchTests']
     if include_qemu:
         names.append('GuiTests')
         names.append('SnapshotRpcTests')
@@ -75,6 +75,8 @@ def gui_tests(include_qemu=False,only=None):
                         '    value=original(*args,**kwargs); value.processes=lambda:[]; return value\n'
                         'snapshots.manager_service=private_service\n'
                         'import argparse\nparser=argparse.ArgumentParser(); parser.add_argument("--root"); serve(parser.parse_args().root)\n',encoding='utf-8')
+            elif name == 'StandIpv4Tests':
+                args = [str(root)]
             elif name == 'EditorTests':
                 args = [str(output / 'editor-controls.json')]
             elif name == 'MenuTests':

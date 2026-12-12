@@ -298,6 +298,11 @@ static class DialogLaunch {
         internal bool Executing,Disposed;
         public Pending(Form owner){Owner=owner;owner.FormClosed+=Cancel;owner.ClientSizeChanged+=Cancel;Application.AddMessageFilter(this);}
         void Cancel(object sender,EventArgs args){Dispose();}
+        void PaletteChanged(object sender,EventArgs args){
+            if(Disposed||Surface==null)return;
+            try{if(!Surface.Recolor(Owner))ClearSurface();}
+            catch(Exception){ClearSurface();}
+        }
         public bool PreFilterMessage(ref Message message){
             bool input=message.Msg>=0x100&&message.Msg<=0x109||message.Msg>=0x200&&message.Msg<=0x20e;
             if(!input||Surface==null)return false;
@@ -308,10 +313,10 @@ static class DialogLaunch {
         internal async Task Prepare(){
             if(Program.TestMode)return;
             Surface=ReferenceBackdropSurface.ShowShade(Owner,true);
-            if(Surface!=null)await Task.Yield();
+            if(Surface!=null){Theme.Changed+=PaletteChanged;await Task.Yield();}
         }
-        internal ReferenceBackdropSurface Take(){var surface=Surface;Surface=null;if(surface!=null)surface.BlockInput=false;return surface;}
-        internal void ClearSurface(){if(Surface!=null){AnimationClock.Cancel(Surface);Surface.Dispose();Surface=null;if(!Owner.IsDisposed&&Owner.Visible)WindowFrame.PaintLive(Owner);}}
+        internal ReferenceBackdropSurface Take(){Theme.Changed-=PaletteChanged;var surface=Surface;Surface=null;if(surface!=null)surface.BlockInput=false;return surface;}
+        internal void ClearSurface(){Theme.Changed-=PaletteChanged;if(Surface!=null){AnimationClock.Cancel(Surface);Surface.Dispose();Surface=null;if(!Owner.IsDisposed&&Owner.Visible)WindowFrame.PaintLive(Owner);}}
         public void Dispose(){
             if(Disposed)return;Disposed=true;Owner.FormClosed-=Cancel;Owner.ClientSizeChanged-=Cancel;Application.RemoveMessageFilter(this);
             Pending current;if(pending.TryGetValue(Owner,out current)&&Object.ReferenceEquals(current,this))pending.Remove(Owner);

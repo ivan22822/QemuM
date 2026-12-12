@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Drawing;
+using System.Windows.Forms;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
@@ -13,5 +14,22 @@ static class UiTypography {
     public static FontFamily Family(int weight){return families[weight];}
     public static FontStyle Style(int weight){return families[weight].IsStyleAvailable(FontStyle.Regular)?FontStyle.Regular:FontStyle.Bold;}
     public static Font Make(float pixels,int weight=400){return new Font(Family(weight),pixels,Style(weight),GraphicsUnit.Pixel);}
+    // TextRenderer converts a pixel Font through points into a GDI font at
+    // desktop DPI. Inputs to Gdi() are already scaled device pixels.
+    static float desktopScale;
+    public static void InitializeDpi(int dpi){
+        if(desktopScale<=0 && dpi>0)desktopScale=dpi/96F;
+    }
+    public static float LogicalPixels(float scaled){return scaled/Math.Max(1F,desktopScale);}
+    public static Font Gdi(float scaled,int weight=400){return Make(LogicalPixels(scaled),weight);}
+    // WinForms retains the previous Font object when the new value compares
+    // equal. Never dispose it until the control has taken a different face.
+    public static void SetGdi(Control target,ref Font owned,float pixels,int weight){
+        float size=LogicalPixels(pixels);
+        if(owned!=null && Math.Abs(owned.Size-size)<.001F)return;
+        var previous=owned;
+        target.Font=owned=Make(size,weight);
+        if(previous!=null)previous.Dispose();
+    }
     public static Font Points(float points,FontStyle style=FontStyle.Regular){return Make(points*96/72,(style&FontStyle.Bold)!=0?700:400);}
 }

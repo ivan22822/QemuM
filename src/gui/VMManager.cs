@@ -156,7 +156,7 @@ sealed partial class MainWindow : SmoothForm {
     readonly WorkspaceTabs workspace=new WorkspaceTabs();
     readonly Label libraryCount=Theme.Label("0",9,Theme.Muted),breadcrumb=Theme.Label("Виртуальные машины",9,Theme.Muted);
     readonly ThemedEditor networkPreview=Theme.Editor();
-    readonly ProgressBar progress=new ProgressBar { Style=ProgressBarStyle.Marquee,Dock=DockStyle.Bottom,Height=3,Visible=false };
+    readonly ProgressBar progress=new ThemeProgressBar { Style=ProgressBarStyle.Marquee,Dock=DockStyle.Bottom,Height=3,Visible=false };
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer { Interval=2500 };
     readonly System.Windows.Forms.Timer searchDebounce;
     readonly Dictionary<string,LogsWindow> logs=new Dictionary<string,LogsWindow>();
@@ -187,18 +187,18 @@ sealed partial class MainWindow : SmoothForm {
         var libraryHeader=new Panel { Dock=DockStyle.Top,Height=175,BackColor=Theme.Panel };libraryHeaderPanel=libraryHeader;
         var category=Theme.Label("",8,Theme.Muted);category.Location=new Point(9,0);category.Visible=false;
         var library=Theme.Label("Мои машины",20,null,true);library.Location=new Point(9,22);
-        libraryCount.Location=new Point(9,56);libraryCount.ForeColor=Theme.Muted;
+        libraryCount.Location=new Point(9,58);libraryCount.ForeColor=Theme.Muted;
         search.Dock=DockStyle.None;search.SetBounds(9,80,208,40);search.AccessibleName="Поиск машин";
         search.TextChanged+=(sender,args)=>{searchDebounce.Stop();if(rows.Count<100&&stands.Count<100)RenderCards();else searchDebounce.Start();};
         search.Visible=true;searchOpen=true;searchButton=Theme.Button("Поиск",()=>SetSearchVisible(!searchOpen));searchButton.AccessibleName="Открыть или закрыть поиск";searchButton.AutoSize=false;searchButton.MinimumSize=Size.Empty;searchButton.SetBounds(132,0,90,32);searchButton.Padding=Padding.Empty;searchButton.BackColor=Theme.Panel;
         searchButton.Visible=false;KeyPreview=true;KeyDown+=(sender,args)=>{if(args.Control&&args.KeyCode==Keys.F){SetSearchVisible(true);args.Handled=true;args.SuppressKeyPress=true;}};
-        var libraryTips=new ToolTip(uiComponents);libraryTips.SetToolTip(searchButton,"Поиск · Ctrl+F; закрытие очищает фильтр");
+        var libraryTips=Theme.ToolTip(uiComponents);libraryTips.SetToolTip(searchButton,"Поиск · Ctrl+F; закрытие очищает фильтр");
         libraryHeader.Controls.Add(category);libraryHeader.Controls.Add(library);libraryHeader.Controls.Add(libraryCount);libraryHeader.Controls.Add(search);
         cards.WrapContents=false;cards.BackColor=Theme.Panel;
         libraryScroll=new ScrollSurface(cards) { BackColor=Theme.Panel };
         cards.SizeChanged+=(sender,args)=>{foreach(Control card in cards.Controls){int width=Math.Max(1,cards.Width-card.Margin.Horizontal);if(standMode&&card is Button&&card.MaximumSize.Width!=width)card.MaximumSize=new Size(width,0);if(card.Width!=width)card.Width=width;}};
         var tools=Theme.Flow(true);tools.Dock=DockStyle.Bottom;tools.BackColor=Theme.Panel;tools.Padding=new Padding(9,20,0,0);
-        var add=Theme.Button("Новая машина",()=>{if(!standMode)CreateVm();});add.AutoSize=false;add.Width=208;tools.Controls.Add(add);
+        var add=Theme.Button("Новая машина",()=>{if(!standMode)CreateVm();});add.AutoSize=false;add.Size=new Size(208,42);add.Padding=new Padding(8,5,8,5);add.Margin=Padding.Empty;tools.Controls.Add(add);
         left.Controls.Add(libraryScroll);left.Controls.Add(libraryHeader);left.Controls.Add(tools);
         detail.Dock=DockStyle.Fill;detail.Padding=new Padding(24,0,24,28);detail.BackColor=Theme.Bg;
 
@@ -214,10 +214,10 @@ sealed partial class MainWindow : SmoothForm {
         actions.FlowDirection=FlowDirection.TopDown;actions.WrapContents=false;actions.Width=680;
         var primary=Theme.Flow();
         startButton=Theme.Button("▶ Запустить",()=>StartVm(selected),true);startButton.MinimumSize=new Size(0,33);primary.Controls.Add(startButton);
-        actionTips=new ToolTip(uiComponents);
+        actionTips=Theme.ToolTip(uiComponents);
         consoleButton=Theme.Button("Открыть консоль",()=>{},true);consoleButton.Enabled=false;((PolarButton)consoleButton).IconName="monitor";consoleButton.AccessibleDescription="Открытие гостевой консоли пока не поддерживается приложением.";actionTips.SetToolTip(consoleButton,consoleButton.AccessibleDescription);primary.Controls.Add(consoleButton);
         pauseButton=Theme.Button("Пауза / продолжить",()=>ControlVm(selected,"toggle"));primary.Controls.Add(pauseButton);
-        shutdownButton=Theme.Button("Выключить",()=>{var menu=BuildMenu("Выключить",(Action)(()=>ControlVm(selected,"shutdown")),"Перезагрузить",(Action)(()=>ControlVm(selected,"reset")),"Принудительно выключить",(Action)(()=>ControlVm(selected,"quit")));menu.Closed+=(s,e)=>menu.Dispose();menu.Show(shutdownButton,new Point(0,shutdownButton.Height));});primary.Controls.Add(shutdownButton);((PolarButton)shutdownButton).IconName="power";((PolarButton)shutdownButton).TrailingIcon="chevron-down";
+        shutdownButton=Theme.Button("Выключить",()=>{var menu=BuildMenu("Выключить",(Action)(()=>ControlVm(selected,"shutdown")),"Перезагрузить",(Action)(()=>ControlVm(selected,"reset")),"Принудительно выключить",(Action)(()=>ControlVm(selected,"quit")));menu.Closed+=(s,e)=>{if(IsHandleCreated&&!Disposing)BeginInvoke((Action)menu.Dispose);};menu.Show(shutdownButton,new Point(0,shutdownButton.Height));});primary.Controls.Add(shutdownButton);((PolarButton)shutdownButton).IconName="power";((PolarButton)shutdownButton).TrailingIcon="chevron-down";
 
 
         logsButton=Theme.Button("Журналы",()=>{workspace.SelectedIndex=2;});
@@ -256,6 +256,19 @@ sealed partial class MainWindow : SmoothForm {
         top.Controls.Clear();top.Visible=false;top.Height=0;serviceButton.Parent=null;section.Dispose();support.Dispose();
         detail.Controls.Add(machineLayout);content.Panel1.Controls.Add(left);var right=new BufferedPanel{Dock=DockStyle.Fill,BackColor=Theme.Bg,Padding=Padding.Empty};top.Parent=null;right.Controls.Add(detail);right.Controls.Add(top);content.Panel2.Controls.Add(right);
         InitStands(content,libraryHeader,library,add);
+        Font libraryFace=library.Font;
+        library.Disposed+=(s,e)=>libraryFace.Dispose();
+        Action fitLibrary=()=>{
+            int width=Math.Max(1,libraryHeader.ClientSize.Width-library.Left*2);
+            if(width<100)return;
+            int max=(int)Math.Round(20*layoutScale);
+            int size=Math.Max(11,(int)Math.Min(max,Math.Floor(width/8.9)));
+            UiTypography.SetGdi(library,ref libraryFace,size,700);
+            libraryCount.Top=library.Bottom+(int)Math.Round(5*layoutScale);
+            search.Top=Math.Max(libraryCount.Bottom+(int)(14*layoutScale),(int)(92*layoutScale));
+            libraryHeader.Height=search.Bottom+(int)(22*layoutScale);
+        };
+        libraryHeader.SizeChanged+=(s,e)=>fitLibrary();library.TextChanged+=(s,e)=>fitLibrary();Shown+=(s,e)=>fitLibrary();
         var chrome=new BufferedPanel{Dock=DockStyle.Top,Height=91,Padding=new Padding(27,20,27,20),BackColor=Theme.Bg};
         var brand=new ReferenceBrand();brand.Dock=DockStyle.Left;brand.AutoSize=false;brand.Width=173;
         var serviceHost=new BufferedPanel{Dock=DockStyle.Left,Width=142,BackColor=Theme.Bg};serviceHost.Controls.Add(serviceButton);Action placeService=()=>serviceButton.Location=new Point((int)(12*layoutScale),Math.Max(0,(int)Math.Round(brand.VisualCenterY-serviceButton.Height/2F)));serviceHost.Resize+=(s,e)=>placeService();brand.SizeChanged+=(s,e)=>placeService();chrome.Layout+=(s,e)=>placeService();placeService();chrome.Controls.Add(serviceHost);chrome.Controls.Add(brand);
@@ -285,9 +298,10 @@ sealed partial class MainWindow : SmoothForm {
             body.RowStyles.Add(new RowStyle(SizeType.Absolute,133));body.RowStyles.Add(new RowStyle(SizeType.Absolute,133));body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Action<Action> choose=action=>{selectedAction=action;service.Close();};
             string vmName=standMode&&selectedStand!=null?null:selected;
-            var settings=new ReferenceServiceTile("dialog:settings","Настройки приложения","Тема, плотность и анимация",()=>{});
-            settings.Enabled=false;settings.AccessibleDescription="Настройки темы, плотности и анимации пока отсутствуют в приложении.";
-            var tips=new ToolTip();tips.SetToolTip(settings,settings.AccessibleDescription);service.Disposed+=(s,e)=>tips.Dispose();
+            var settings=new ReferenceServiceTile("dialog:settings","Настройки приложения","Оформление и тема",()=>{
+                using(var dialog=new AppearanceDialog())dialog.ShowDialog(service);
+            });
+            settings.AccessibleDescription="Светлая, тёмная или системная тема Windows.";
             body.Controls.Add(settings,0,0);
             body.Controls.Add(new ReferenceServiceTile("dialog:shield","Диагностика","QEMU, среда и возможности",()=>choose(()=>RunDoctor(null))),1,0);
             body.Controls.Add(new ReferenceServiceTile("dialog:folder","Копии параметров","Копии, импорт и экспорт JSON",()=>choose(()=>CreateVm(true))),0,1);
@@ -312,7 +326,9 @@ sealed partial class MainWindow : SmoothForm {
     }
     ContextMenuStrip BuildMenu(params object[] entries) {
         var menu=NightMenuRenderer.Create(uiComponents);
-        for(int index=0;index<entries.Length;index+=2){var action=(Action)entries[index+1];NightMenuRenderer.Add(menu,(string)entries[index],(sender,args)=>action());}
+        for(int index=0;index<entries.Length;index+=2){var action=(Action)entries[index+1];string label=(string)entries[index];
+            var item=NightMenuRenderer.Add(menu,label,(sender,args)=>action());
+            item.Danger=label=="Удалить VM"||label=="Остановить QEMU"||label=="Принудительно выключить"||label=="Удалить папку стенда";}
         return menu;
     }
     void ShowMachineMenu(Control anchor) {
@@ -429,7 +445,7 @@ sealed partial class MainWindow : SmoothForm {
         bool selectionChanged=selected!=name;selected=name;var virtualCards=(VirtualLibraryPanel)cards;if(virtualCards.VirtualMode&&!standMode){virtualCards.SelectedKey="vm/"+name;if(selectionChanged)virtualCards.EnsureKeyVisible("vm/"+name,false);}var row=Row(name);object data=J.V(row,"data");
         if(Backend!=null){liveLogPage.SelectMachine(name);snapshotPage.SelectMachine(name);}
         RefreshEmblem(name,data);
-        heading.Text=row==null?"Выбери виртуальную машину":J.S(data,"label",name);heading.ForeColor=Theme.Text;
+        heading.Text=row==null?(rows.Count==0?"Библиотека пуста":"Выбери виртуальную машину"):J.S(data,"label",name);heading.ForeColor=Theme.Text;
         description.Text=row==null?"Добавь машину или выбери её в списке.":"Твоя лаборатория. Всё под контролем.";resources.ShowData(data,row!=null);
         breadcrumb.Text=row==null?"Машины":"Machines / "+J.S(data,"label",name);
         var standOwner=standMode&&standSelectedVm==name?stands.FirstOrDefault(item=>J.S(item,"id")==standSelectedParent):null;
@@ -454,7 +470,7 @@ sealed partial class MainWindow : SmoothForm {
         status.AccessibleName=status.Text;
         machineStage.Context(name??"",row==null?"—":J.N(data,"ram_mb")+" МБ",row==null?"—":J.N(data,"cores").ToString());
         machineStateText.Text=row==null?"Выбери машину в библиотеке":!fresh?"Проверка состояния QEMU…":vmState=="running"?"Машина работает":vmState=="paused"?"Выполнение приостановлено":vmState=="stopped"?"Машина выключена":status.Text;
-        machineStage.Present(fresh?vmState:"checking");machineStage.Acceleration(J.S(J.V(data,"launch_profile_settings"),"accelerator",J.S(data,"launch_profile","auto")).ToUpperInvariant());
+        machineStage.Present(row==null?(rows.Count==0?"empty":"select"):fresh?vmState:"checking");machineStage.Acceleration(J.S(J.V(data,"launch_profile_settings"),"accelerator",J.S(data,"launch_profile","auto")).ToUpperInvariant());
         consoleButton.Visible=fresh&&vmState=="running";
         startButton.Visible=!fresh||!new[]{"running","paused"}.Contains(vmState);
         pauseButton.Visible=fresh&&new[]{"running","paused"}.Contains(vmState);
@@ -467,7 +483,7 @@ sealed partial class MainWindow : SmoothForm {
         pauseButton.Enabled=shutdownButton.Enabled=row!=null&&!Busy&&fresh&&running;
         string unavailable=row==null?"Выбери виртуальную машину.":Busy?"Дождись завершения операции.":!fresh?"Дождись подтверждения текущего состояния.":vmState=="recovery-required"?"Сначала проверь незавершённые операции снимков.":running?"Машина уже запущена.":"Запуск недоступен в текущем состоянии.";
         startButton.AccessibleDescription=startButton.Enabled?(vmState=="error"?"Повторный запуск после предупреждения и проверки.":"Запустить виртуальную машину."):unavailable;actionTips.SetToolTip(startButton,startButton.AccessibleDescription);
-        ((PolarButton)pauseButton).Primary=vmState=="paused";pauseButton.ForeColor=vmState=="paused"?Color.White:Theme.Text;pauseButton.Text=vmState=="paused"?"Продолжить":"Приостановить";((PolarButton)pauseButton).IconName=vmState=="paused"?"play":"pause";
+        ((PolarButton)pauseButton).Primary=vmState=="paused";pauseButton.ForeColor=vmState=="paused"?Theme.OnAccent:Theme.Text;pauseButton.Text=vmState=="paused"?"Продолжить":"Приостановить";((PolarButton)pauseButton).IconName=vmState=="paused"?"play":"pause";
         if(!standMode)foreach(Control card in cards.Controls) {
             Color color=Object.Equals(card.Tag,name)?Theme.Card:Theme.Panel;
             if(card.BackColor!=color)card.BackColor=color;
@@ -492,7 +508,12 @@ sealed partial class MainWindow : SmoothForm {
             if(value==State(name))continue;
             var libraryCard=card as LibraryCard;if(libraryCard!=null)libraryCard.SetStatus(value);
         }
+        bool refreshNic=standMode&&selectedStand!=null&&standMemberStatusLabels.Keys.Any(name=>{
+            string value;
+            return (State(name)=="running")!=(next.TryGetValue(name,out value)&&value=="running");
+        });
         states=next;SelectVm(selected);UpdateStandStatus();
+        if(refreshNic)RefreshNicCard(J.S(selectedStand,"id"));
     }
     public void OpenPanel(string name) {
         if(name==null)return;
@@ -1009,6 +1030,7 @@ static class Program {
         }
         for(int i=0;i<args.Length;i++){if(args[i]=="--root"&&i+1<args.Length)root=Path.GetFullPath(args[++i]);else if(args[i]=="--python"&&i+1<args.Length)python=args[++i];else if(args[i]=="--preview"&&i+1<args.Length)preview=args[++i];}
         Directory.CreateDirectory(root);
+        Theme.Initialize(root);
         Application.ThreadException+=(sender,eventArgs)=>MessageBox.Show(eventArgs.Exception.Message,"VM Manager",MessageBoxButtons.OK,MessageBoxIcon.Warning);
         System.Threading.Mutex mutex=null;bool acquired=false;
         try {
@@ -1029,6 +1051,6 @@ static class Program {
                 Application.Run(window);
             }
         } catch(Exception error) {MessageBox.Show(error.Message,"VM Manager",MessageBoxButtons.OK,MessageBoxIcon.Error);}
-        finally{if(mutex!=null){if(acquired)mutex.ReleaseMutex();mutex.Dispose();}}
+        finally{Theme.Shutdown();if(mutex!=null){if(acquired)mutex.ReleaseMutex();mutex.Dispose();}}
     }
 }

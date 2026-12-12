@@ -167,11 +167,17 @@ sealed class AppearanceView : UserControl {
         var flow=Theme.Flow(true);flow.Dock=DockStyle.Fill;
         flow.Controls.Add(Theme.Label("Значок системы",20,null,true));
         var note=Theme.Label("Только оформление. Выбор системы не меняет параметры запуска VM.\r\nАвтоматически: имя ISO, его метка тома, затем название машины.",10,Theme.Muted);note.MaximumSize=new Size(650,0);flow.Controls.Add(note);
-        selector.Dock=DockStyle.None;selector.Width=480;selector.Margin=new Padding(0,12,0,20);flow.Controls.Add(selector);
+        selector.Dock=DockStyle.None;selector.AccessibleName="Операционная система";selector.Width=480;selector.Margin=new Padding(0,12,0,20);flow.Controls.Add(selector);
         flow.Controls.Add(preview);summary.MaximumSize=new Size(650,0);summary.Margin=new Padding(0,14,0,18);flow.Controls.Add(summary);
         var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Добавить свой дистрибутив…",Add));
         delete=Theme.Button("Удалить из каталога",Remove,false,true);buttons.Controls.Add(delete);flow.Controls.Add(buttons);
         var source=Theme.Label("PNG: Dashboard Icons; Tails — Wikimedia Commons.\r\nЛоготипы доступны без интернета. Свои значки сохраняются в общем каталоге.",9,Theme.Muted);source.MaximumSize=new Size(650,0);source.Margin=new Padding(0,22,0,0);flow.Controls.Add(source);
+        flow.SizeChanged+=(sender,args)=>{
+            int width=Math.Max(1,flow.ClientSize.Width-flow.Padding.Horizontal);
+            float scale=DeviceDpi/96F;
+            note.MaximumSize=source.MaximumSize=buttons.MaximumSize=new Size(Math.Min(width,(int)(650*scale)),0);
+            selector.Width=Math.Min(width,(int)(520*scale));
+        };
         Controls.Add(new ScrollSurface(flow));Reload(current);selector.SelectedIndexChanged+=(sender,args)=>{UpdateDelete();RefreshPreview();};
         store.Changed+=CatalogChanged;UpdateDelete();
         HandleCreated+=(sender,args)=>RefreshPreview();VisibleChanged+=(sender,args)=>{if(Visible)RefreshPreview();};
@@ -180,17 +186,28 @@ sealed class AppearanceView : UserControl {
         var flow=(FlowLayoutPanel)preview.Parent;flow.SuspendLayout();
         selector.Width=520;selector.Margin=new Padding(0,0,0,20);
         var caption=Theme.Label("Операционная система",9,Theme.Muted,true);caption.Font=UiTypography.Make(9.5F,500);caption.Margin=new Padding(0,12,0,8);flow.Controls.Add(caption);flow.Controls.SetChildIndex(caption,flow.Controls.GetChildIndex(selector));
-        int position=flow.Controls.GetChildIndex(preview);var identity=new Panel{Size=new Size(650,86),Margin=new Padding(0,0,0,16)};
-        preview.Parent=identity;preview.Location=Point.Empty;preview.Size=new Size(86,86);
-        summary.Parent=identity;summary.Font=UiTypography.Make(15,700);summary.ForeColor=Theme.Text;summary.AutoSize=false;summary.Bounds=new Rectangle(106,31,544,48);summary.Margin=Padding.Empty;
-        var tag=Theme.Label("ЗНАЧОК СИСТЕМЫ",8,Theme.Accent);tag.Location=new Point(106,9);identity.Controls.Add(tag);flow.Controls.Add(identity);flow.Controls.SetChildIndex(identity,position);flow.ResumeLayout(true);
+        int position=flow.Controls.GetChildIndex(preview);
+        var identity=new TableLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=2,RowCount=1,Margin=new Padding(0,0,0,16)};
+        identity.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));identity.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        preview.Size=new Size(86,86);preview.Margin=new Padding(0,0,20,0);preview.Anchor=AnchorStyles.Left;
+        summary.Font=UiTypography.Make(15,700);summary.ForeColor=Theme.Text;summary.UseMnemonic=false;summary.Anchor=AnchorStyles.Left;summary.Margin=Padding.Empty;
+        identity.Controls.Add(preview,0,0);identity.Controls.Add(summary,1,0);flow.Controls.Add(identity);flow.Controls.SetChildIndex(identity,position);
+        Action fit=()=>summary.MaximumSize=new Size(Math.Max(1,Math.Min(flow.ClientSize.Width,(int)(650*DeviceDpi/96F))-preview.Width-preview.Margin.Horizontal),0);
+        flow.SizeChanged+=(s,e)=>fit();preview.SizeChanged+=(s,e)=>fit();fit();flow.ResumeLayout(true);
     }
     void Reload(string id){selector.Items.Clear();selector.Items.Add(new Distro{Id="auto",Name="Определять автоматически"});selector.Items.Add(new Distro{Id="generic",Name="Обычный значок компьютера"});foreach(var item in store.Choices().OrderBy(row=>row.Name))selector.Items.Add(item);selector.SelectedIndex=Enumerable.Range(0,selector.Items.Count).FirstOrDefault(index=>((Distro)selector.Items[index]).Id==id);}
     public void RefreshPreview(){
         if(!IsHandleCreated||IsDisposed)return;int request=++version;object data=context();string name=vmName(),choice=Choice;
         Task.Run(()=>{Distro distro=null;string error=null;try{distro=store.Resolve(choice,data,name);}catch(Exception exception){error=exception.Message;}
             if(IsDisposed||!IsHandleCreated)return;
-            try{BeginInvoke((Action)(()=>{if(IsDisposed||request!=version)return;preview.Logo=store.AcquireLogo(distro,Math.Max(32,preview.Width));summary.Text=error??(choice=="generic"?"Обычный значок компьютера.":distro==null?"Система не определена. Выбери её из списка или добавь свою.":"Значок: "+distro.Name);if(store.Error!=null)summary.Text+=Environment.NewLine+store.Error;}));}catch(InvalidOperationException){}
+            try{BeginInvoke((Action)(()=>{
+                if(IsDisposed||request!=version)return;
+                preview.Logo=store.AcquireLogo(distro,Math.Max(32,preview.Width));
+                summary.ForeColor=error!=null?Theme.Red:store.Error!=null?Theme.Yellow:Theme.Text;
+                summary.Text=error??(choice=="generic"?"Обычный значок компьютера.":distro==null?"Система не определена. Выбери её из списка или добавь свою.":"Значок: "+distro.Name);
+                if(store.Error!=null)summary.Text+=Environment.NewLine+store.Error;
+                preview.AccessibleName=summary.Text;
+            }));}catch(InvalidOperationException){}
         });
     }
     void Add(){using(var dialog=new CustomDistroDialog(store)){if(dialog.ShowDialog(FindForm())==DialogResult.OK){Reload(dialog.Value.Id);RefreshPreview();}}}
@@ -211,7 +228,7 @@ sealed class CustomDistroDialog : MotionDialog {
     public CustomDistroDialog(AppearanceStore store){
         this.store=store;Text="Свой дистрибутив";Theme.Form(this,680,560);
         var fields=Theme.Fields();Theme.Row(fields,"Название в каталоге",name,true);Theme.Row(fields,"Логотип PNG",Theme.Browse(png,false,"PNG|*.png"),true);
-        Theme.Row(fields,"",Theme.Label("До 4 МБ и 2048 × 2048 пикселей.\r\nPNG копируется в каталог менеджера и будет доступен для следующих VM.",10,Theme.Muted));
+        Theme.Row(fields,"",Theme.Label("До 4 МБ и 2048 × 2048 пикселей.\r\nPNG копируется в каталог менеджера и будет доступен для следующих VM.",10,Theme.Muted),true);
         var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Добавить",Save,true));buttons.Controls.Add(Theme.Button("Отмена",()=>{DialogResult=DialogResult.Cancel;Close();}));
         Theme.AuxiliaryDialog(this,fields,buttons,"Свой дистрибутив","Название и PNG используются только для оформления.");
     }

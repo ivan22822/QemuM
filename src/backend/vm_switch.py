@@ -1,5 +1,6 @@
 """Versioned switch controller. Native identities and private named pipes, no VM files."""
 import ctypes
+from contextlib import suppress
 from ctypes import wintypes as W
 import hashlib
 import json
@@ -78,14 +79,19 @@ def pipe_call(record,command):
             if not part or len(response)+len(part)>=65536:raise SwitchError('Повреждён ответ коммутатора.')
             response+=part
         reply=json.loads(response.split(b'\n',1)[0])
-        if reply.get('protocol')!=1 or reply.get('run_id')!=record['run_id']:raise SwitchError('Версия или идентичность коммутатора не совпадает.')
+        if not isinstance(reply,dict) or reply.get('protocol')!=1 or reply.get('run_id')!=record['run_id']:raise SwitchError('Версия или идентичность коммутатора не совпадает.')
         if 'error' in reply:raise SwitchError('Коммутатор: '+str(reply['error']),reply.get('category','protocol'))
         if (reply.get('pid'),reply.get('created'))!=(record['pid'],record['created']):raise SwitchError('Идентичность коммутатора изменилась.')
+        if command.get('action')=='move-access':
+            if reply.get('move') not in ('applied','already-applied','busy'):
+                raise SwitchError('Некорректный ответ переключения VLAN.','protocol')
+            return reply['move']
         return reply['network']
-    except (OSError,KeyError,TypeError,json.JSONDecodeError) as error:raise SwitchError('Ошибка протокола коммутатора: '+str(error)) from error
+    except (OSError,KeyError,TypeError,json.JSONDecodeError,UnicodeError) as error:raise SwitchError('Ошибка протокола коммутатора: '+str(error)) from error
     finally:api.CloseHandle(handle)
 
 class Manager:
+    pipe_prefix='qemum-switch-'
     def __init__(self,root,helper=None):
         self.root=Path(root);self.safe=Store(root).safe
         self.helper=Path(helper) if helper else Path(__file__).with_name('QemuM.Switch.exe')
@@ -105,7 +111,7 @@ class Manager:
         return digest
     def check(self,record):
         if not isinstance(record,dict) or record.get('pending') or type(record.get('pid')) is not int or type(record.get('created')) is not int:raise SwitchError('Неподтверждённый запуск коммутатора; нужна сверка процессов.')
-        if record.get('protocol')!=1 or record.get('pipe')!='qemum-switch-'+identifier(record.get('run_id')):raise SwitchError('Повреждён журнал коммутатора.')
+        if record.get('protocol')!=1 or record.get('pipe')!=self.pipe_prefix+identifier(record.get('run_id')):raise SwitchError('Повреждён журнал коммутатора.')
         if not alive(record):return False
         self.safe(self.helper)
         if str(self.helper.resolve()).casefold()!=str(record.get('executable','')).casefold() or hashlib.sha256(self.helper.read_bytes()).hexdigest()!=record.get('sha256'):raise SwitchError('Исполняемый файл коммутатора изменился.')
@@ -120,24 +126,46 @@ class Manager:
         if not self.check(record):raise SwitchError('Коммутатор остановлен. Сначала выключи участников сети.')
         state=pipe_call(record,dict(action='status'))
         if not isinstance(state,dict) or not isinstance(state.get('ports'),list) or any(not isinstance(p,dict) for p in state['ports']) or [p.get('port') for p in state['ports']]!=record['ports']:raise SwitchError('Порты коммутатора не совпадают с журналом.','protocol')
+        if record.get('dhcp_vlans') and state.get('dhcp_vlans') != record['dhcp_vlans']:
+            raise SwitchError('Области DHCPv4 не совпадают с настройками запуска.','protocol')
         return state
-    def start(self,network,ports,persist=None):
+    def start(self,network,ports,persist=None,*,vlan_ports=None,vlan_segments=None,dhcp=None):
         digest=self.verify();identifier(network);run=uuid.uuid4().hex
         folder=self.root/'stand-runtime'/'active';self.safe(folder);folder.mkdir(parents=True,exist_ok=True)
         marker=folder/(run+'.lock');self.safe(marker)
+        config=marker.with_suffix('.lock.dhcp.json')
+        dhcp_vlans=sorted(scope['vlan'] for scope in dhcp['scopes']) if dhcp else []
         intent=dict(protocol=1,network_id=network,run_id=run,pipe='qemum-switch-'+run,pid=None,created=None,executable=str(self.helper.resolve()),sha256=digest,ports=ports,pending=True,state='intent')
         if persist:persist(intent)
         logs=self.root/'stand-runtime'/'switch-logs';self.safe(logs);logs.mkdir(parents=True,exist_ok=True);logpath=logs/(run+'.log');self.safe(logpath)
+        config_created=False
         try:
+            if dhcp:
+                self.safe(config)
+                with config.open('x',encoding='utf-8') as file:
+                    config_created=True
+                    json.dump(dhcp,file,separators=(',',':'))
             with logpath.open('xb') as log:
-                child=subprocess.Popen([str(self.helper),'--serve',run,'qemum-switch-'+run,','.join(map(str,ports)),str(marker)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                command=[str(self.helper),'--serve',run,'qemum-switch-'+run,','.join(map(str,ports)),str(marker)]
+                if vlan_ports is not None:
+                    command.append(vlan_ports)
+                    if vlan_segments is not None:
+                        command.append(','.join(map(str,vlan_segments)))
+                if dhcp:
+                    command.append('--dhcp')
+                child=subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         except OSError as error:
             if persist:persist(None)  # CreateProcess failed; there is no child to recover.
+            if config_created:
+                with suppress(OSError):
+                    config.unlink(missing_ok=True)
             raise SwitchError('Не удалось создать процесс коммутатора: '+str(error),'permission' if getattr(error,'winerror',None)==5 else 'helper-start') from error
         try:
             watcher=ProcessWatcher(child.pid)
             try:record=dict(protocol=1,network_id=network,run_id=run,pipe='qemum-switch-'+run,pid=child.pid,created=watcher.creation_time,executable=str(self.helper.resolve()),sha256=digest,ports=ports,state='starting')
             finally:watcher.close()
+            if dhcp_vlans:
+                record['dhcp_vlans']=dhcp_vlans
             if persist:persist(record)
             deadline=time.monotonic()+8
             while True:
@@ -159,9 +187,40 @@ class Manager:
                 except (ValueError,IndexError,AttributeError):pass
                 raise SwitchError('Не удалось запустить коммутатор: '+str(error)+' '+detail[-1200:],category) from error
             raise
+        finally:
+            if config_created:
+                with suppress(OSError):
+                    config.unlink(missing_ok=True)
     def authorize(self,record,index,identity):
         self.status(record)
         return pipe_call(record,dict(action='authorize',index=index,pid=identity['pid'],created=identity['created']))
+    def claim(self,record,index,identity,operation,release=False):
+        if not self.check(record):raise SwitchError('Коммутатор остановлен.','connection')
+        command=dict(action='release' if release else 'reserve',index=index,
+                     pid=identity['pid'],created=identity['created'],operation=identifier(operation))
+        try:
+            state=pipe_call(record,command)
+        except SwitchError as error:
+            if not release or 'port-connected' not in str(error):raise
+            # The relay has closed the failed candidate, but the switch reader may still be draining EOF.
+            deadline=time.monotonic()+1
+            while True:
+                port=self.status(record)['ports'][index]
+                if port.get('claim')!=operation:return
+                if not port['connected']:
+                    pipe_call(record,command)
+                    return
+                if time.monotonic()>=deadline:raise
+                time.sleep(.025)
+        if not release and state['ports'][index].get('claim')!=operation:
+            raise SwitchError('Резерв порта не подтверждён.','protocol')
+
+    def move_access(self,record,index,epoch,expected,target,identity):
+        if not self.check(record):
+            raise SwitchError('Коммутатор остановлен.','connection')
+        return pipe_call(record,dict(action='move-access',index=index,epoch=epoch,expected=expected,
+                                     target=target,pid=identity['pid'],created=identity['created']))
+
     def stop(self,record):
         if not self.check(record):return
         try:pipe_call(record,dict(action='quit'))

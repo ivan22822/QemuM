@@ -115,9 +115,9 @@ sealed class ReferenceBackdropSurface : Control {
         if (Snapshot != null && effectOpacity > 0)
             e.Graphics.DrawImage(Snapshot, ClientRectangle, 0, 0,
                 Snapshot.Width, Snapshot.Height, GraphicsUnit.Pixel, blend);
-        if (opacity > 0) {
+        if (opacity > 0 && Theme.Overlay.A > 0) {
             int alpha = (int)Math.Round(18 * Math.Min(1, opacity / InitialShade) * (1 - effectOpacity));
-            using (var shade = new SolidBrush(Color.FromArgb(alpha, Color.Black)))
+            using (var shade = new SolidBrush(Color.FromArgb(alpha, Theme.Overlay)))
                 e.Graphics.FillRectangle(shade, ClientRectangle);
         }
     }
@@ -136,6 +136,23 @@ sealed class ReferenceBackdropSurface : Control {
         GraphicsResources.Set(resourceOwner, "frame", GraphicsResources.ImageBytes(source) + GraphicsResources.ImageBytes(Snapshot));
         Generation++;
         Invalidate();
+    }
+    // A palette change invalidates both frames, even if a worker is still
+    // blurring the previous generation. Capture only the owner's client.
+    internal bool Recolor(Form owner) {
+        if (IsDisposed || owner.IsDisposed) return false;
+        AnimationClock.Cancel(this);
+        bool show = Visible;
+        Hide();
+        ClearFrames();
+        if (!show || !owner.IsHandleCreated || owner.WindowState == FormWindowState.Minimized) return false;
+        var original = WindowFrame.Capture(owner);
+        if (original == null) return false;
+        SetFrames(original, null);
+        Blend = InitialShade;
+        Show();
+        BringToFront();
+        return true;
     }
     void ClearFrames() {
         if (source != null) { source.Dispose(); source = null; }
@@ -184,7 +201,7 @@ sealed class ReferenceDialogBackdrop : IDisposable {
 
     public ReferenceDialogBackdrop(Form dialog, Func<Bitmap,float,Bitmap> blur = null) {
         this.dialog = dialog;
-        this.blur = blur ?? MotionPaint.BlurBackdrop;
+        this.blur = blur;
         attached[dialog] = this;
         dialog.Shown += Shown;
         dialog.Activated += DialogActivated;
@@ -214,6 +231,7 @@ sealed class ReferenceDialogBackdrop : IDisposable {
             try { surface = ReferenceBackdropSurface.ShowShade(owner); }
             catch (Exception error) { LastError = error.Message; }
         }
+        Theme.Changed += PaletteChanged;
         owner.ClientSizeChanged += Resize;
         owner.DpiChanged += DpiChanged;
         owner.Activated += OwnerActivated;
@@ -237,6 +255,20 @@ sealed class ReferenceDialogBackdrop : IDisposable {
         resize.Stop();
         AnimationClock.Cancel(surface);
         surface.Hide();
+    }
+    void PaletteChanged(object sender, EventArgs args) {
+        if (disposed || surface == null || owner == null) return;
+        version++;
+        resize.Stop();
+        dirty = false;
+        try {
+            if (surface.Recolor(owner) && !exiting && !ownerInteractive) {
+                dirty = true;
+                // Coalesce quick previews. Keep the newly shaded owner
+                // visible until its blur is ready, without restoring stale pixels.
+                resize.Start();
+            }
+        } catch (Exception error) { LastError = error.Message; }
     }
     void DpiChanged(object sender, EventArgs args) {
         Resize(sender, args);
@@ -277,8 +309,11 @@ sealed class ReferenceDialogBackdrop : IDisposable {
             if (client == null) return;
             GraphicsResources.Set(captureOwner, "frame", GraphicsResources.ImageBytes(client));
             var source = client;
+            Color overlay = Theme.Overlay;
             image = await System.Threading.Tasks.Task.Run(() => GraphicsResources.WithCancellation(
-                () => blur(source, 10 * dpi / 96F), cancellation));
+                () => blur != null ? blur(source, 10 * dpi / 96F) :
+                      overlay.A == 0 ? (Bitmap)source.Clone() :
+                      BoundedBackdropBlur.Render(source, 10 * dpi / 96F, overlay), cancellation));
             if (cancellation.IsCancellationRequested || exiting || request != version || target.IsDisposed ||
                 sourceOwner.ClientSize != size || sourceOwner.DeviceDpi != dpi) return;
             bool first = !target.Visible;
@@ -322,6 +357,7 @@ sealed class ReferenceDialogBackdrop : IDisposable {
         if (lifetime != null) { lifetime.Cancel(); lifetime.Dispose(); lifetime = null; }
         if (owner != null) {
             owners.Remove(owner);
+            Theme.Changed -= PaletteChanged;
             owner.ClientSizeChanged -= Resize;
             owner.DpiChanged -= DpiChanged;
             owner.Activated -= OwnerActivated;
@@ -348,20 +384,40 @@ sealed class ReferenceDialogBackdrop : IDisposable {
 sealed class SettingsSeparator : Control {
     float scale=1;public SettingsSeparator(){Height=34;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);}
     protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);}
-    protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);using(var font=UiTypography.Make(8*scale))using(var pen=new Pen(Theme.Line)){var rect=new Rectangle(0,0,(int)(150*scale),Height);TextRenderer.DrawText(e.Graphics,"ДИСКИ И ОБРАЗЫ",font,rect,Theme.Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.Left);e.Graphics.DrawLine(pen,150*scale,Height/2,Width,Height/2);}}
+    protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);using(var font=UiTypography.Gdi(8*scale))using(var pen=new Pen(Theme.Line)){var rect=new Rectangle(0,0,(int)(150*scale),Height);TextRenderer.DrawText(e.Graphics,"ДИСКИ И ОБРАЗЫ",font,rect,Theme.Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.Left);e.Graphics.DrawLine(pen,150*scale,Height/2,Width,Height/2);}}
 }
 
 sealed class SettingsHeading : Control {
     float scale=1;protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);}
     readonly string title,tag;public SettingsHeading(string title,string tag){this.title=title;this.tag=tag;Dock=DockStyle.Top;Height=56;BackColor=Theme.Bg;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);}
-    protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);float width;using(var path=MotionPaint.TextPath(title,17.5F*scale,-17.5F*.062F*scale,out width,700))using(var ink=new SolidBrush(Theme.Text)){var bounds=path.GetBounds();using(var matrix=new Matrix()){matrix.Translate(0,4*scale-bounds.Top);path.Transform(matrix);}e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;e.Graphics.FillPath(ink,path);}using(var pen=new Pen(MotionPaint.Hex("#c9c0b3")))e.Graphics.DrawLine(pen,0,35*scale,Width,35*scale);using(var font=UiTypography.Make(8*scale))TextRenderer.DrawText(e.Graphics,tag,font,new Rectangle(Math.Max(0,Width-(int)(110*scale)),0,(int)(110*scale),(int)(28*scale)),MotionPaint.Hex("#a2734b"),TextFormatFlags.Right|TextFormatFlags.VerticalCenter);}
+    protected override void OnPaint(PaintEventArgs e){
+        base.OnPaint(e);float measured;
+        using(var path=MotionPaint.TextPath(title,17.5F*scale,-17.5F*.062F*scale,out measured,700))
+        using(var ink=new SolidBrush(Theme.Text))
+        using(var font=UiTypography.Gdi(9*scale)){
+            var bounds=path.GetBounds();
+            using(var matrix=new Matrix()){
+                float fit=Math.Min(1,Math.Max(1,Width)/Math.Max(1,bounds.Width));
+                matrix.Translate(-bounds.Left*fit,4*scale-bounds.Top*fit);
+                matrix.Scale(fit,fit);
+                path.Transform(matrix);
+            }
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            e.Graphics.FillPath(ink,path);
+            var flags=TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine;
+            int width=TextRenderer.MeasureText(e.Graphics,tag,font,Size.Empty,flags).Width;
+            if(Width-width>Math.Max(bounds.Width,measured)+16*scale)
+                TextRenderer.DrawText(e.Graphics,tag,font,new Rectangle(0,0,Width,(int)(28*scale)),Theme.Muted,flags|TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
+        }
+        using(var pen=new Pen(Theme.Line))e.Graphics.DrawLine(pen,0,35*scale,Width,35*scale);
+    }
 }
 
 sealed class ReferenceDialogChrome : NativeWindow,IDisposable {
     readonly Form form;
     [DllImport("user32.dll")]static extern bool ReleaseCapture();
     [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wParam,IntPtr lParam);
-    public ReferenceDialogChrome(Form form,Control header){this.form=form;form.FormBorderStyle=FormBorderStyle.None;form.Padding=new Padding(1);form.HandleCreated+=(s,e)=>{AssignHandle(form.Handle);Shape();};form.HandleDestroyed+=(s,e)=>ReleaseHandle();form.SizeChanged+=(s,e)=>Shape();form.Disposed+=(s,e)=>Dispose();header.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){ReleaseCapture();SendMessage(form.Handle,0xA1,new IntPtr(2),IntPtr.Zero);}};form.Paint+=(s,e)=>{using(var path=Drawing.Rounded(new Rectangle(0,0,form.Width-1,form.Height-1),(int)(16*form.DeviceDpi/96F)))using(var pen=new Pen(MotionPaint.Hex("#c1b6a5")))e.Graphics.DrawPath(pen,path);};if(form.IsHandleCreated)AssignHandle(form.Handle);Shape();}
+    public ReferenceDialogChrome(Form form,Control header){this.form=form;form.FormBorderStyle=FormBorderStyle.None;form.Padding=new Padding(1);form.HandleCreated+=(s,e)=>{AssignHandle(form.Handle);Shape();};form.HandleDestroyed+=(s,e)=>ReleaseHandle();form.SizeChanged+=(s,e)=>Shape();form.Disposed+=(s,e)=>Dispose();header.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){ReleaseCapture();SendMessage(form.Handle,0xA1,new IntPtr(2),IntPtr.Zero);}};form.Paint+=(s,e)=>{using(var path=Drawing.Rounded(new Rectangle(0,0,form.Width-1,form.Height-1),(int)(16*form.DeviceDpi/96F)))using(var pen=new Pen(Theme.Border))e.Graphics.DrawPath(pen,path);};if(form.IsHandleCreated)AssignHandle(form.Handle);Shape();}
     [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
     internal static bool SmoothCorners(Control window){try{int preference=2;return DwmSetWindowAttribute(window.Handle,33,ref preference,4)>=0;}catch(DllNotFoundException){return false;}catch(EntryPointNotFoundException){return false;}}
     void Shape(){if(form.Width<1||form.Height<1)return;
@@ -374,7 +430,7 @@ using(var path=Drawing.Rounded(new Rectangle(0,0,form.Width,form.Height),(int)(1
     public void Dispose(){if(Handle!=IntPtr.Zero)ReleaseHandle();}
 }
 
-sealed class ReferenceHeader : BufferedPanel {
+sealed class ReferenceHeader : BufferedPanel, IThemeAware {
     string title,subtitle,eyebrow;readonly Button close;float scale=1;bool compact;string ghostText;float compactSize=38;bool network;
     internal static string EnglishGhost(string value){
         if(String.IsNullOrEmpty(value))return "QEMU";
@@ -394,7 +450,20 @@ sealed class ReferenceHeader : BufferedPanel {
     public void Compact(string ghost,float size=38){compact=true;ghostText=network?"NETWORK":EnglishGhost(ghost);compactSize=network?31:size;Height=(int)((network?160:155)*scale);PrepareGhost();Invalidate();}
     public void NetworkPresentation(){network=true;Compact("СЕТЬ",31);Height=(int)(160*scale);}
     public void Present(string title,string subtitle,string eyebrow){this.title=title;this.subtitle=subtitle;this.eyebrow=eyebrow;PrepareGhost();AccessibleName=title+" / "+subtitle;Invalidate();}
-    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);}
+    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
+        scale*=factor.Width;
+        base.ScaleControl(factor,specified);
+        if(factor.Width!=1)RefreshTheme();
+    }
+    public void RefreshTheme(){
+        if(ghostDisposed)return;
+        if(ghostCancellation!=null)ghostCancellation.Cancel();
+        ghostKey=wantedGhost=null;
+        if(ghost!=null){ghost.Dispose();ghost=null;}
+        GraphicsResources.Set(ghostOwner,"decor",0);
+        PrepareGhost();
+        Invalidate();
+    }
     Bitmap ghost;bool preparingGhost,ghostDisposed;string ghostKey,wantedGhost;readonly string ghostOwner=GraphicsResources.Owner("header-ghost");System.Threading.CancellationTokenSource ghostCancellation;
     System.Threading.Tasks.TaskCompletionSource<bool> ghostReady;
     internal bool GhostReady{get{return ghost!=null&&ghostKey==wantedGhost;}}
@@ -408,10 +477,12 @@ sealed class ReferenceHeader : BufferedPanel {
         VisibleChanged+=(s,e)=>PrepareGhost();HandleCreated+=(s,e)=>PrepareGhost();
     }
     async void PrepareGhost(){
-        if(ghostDisposed||!IsHandleCreated||!Visible)return;
+        if(ghostDisposed||!IsHandleCreated||!Visible||scale<=0)return;
         string text=ghostText??EnglishGhost(title);
         float pixels=network?118:compact?91:110,spacing=network?-11.21F:compact?-8.645F:-8;
-        string key=text+"|"+pixels+"|"+spacing;
+        string key=text+"|"+pixels+"|"+spacing+"|"+scale+"|"+Theme.Version;
+        Color tint=Color.FromArgb(Theme.HighContrast?0:Theme.IsDark?11:16,Theme.Accent);
+        float dpi=scale;
         if(preparingGhost&&wantedGhost!=key&&ghostCancellation!=null)ghostCancellation.Cancel();
         wantedGhost=key;
         if(preparingGhost||ghostKey==key)return;
@@ -424,8 +495,8 @@ sealed class ReferenceHeader : BufferedPanel {
         var token=source.Token;
         try{
             image=await System.Threading.Tasks.Task.Run(()=>GraphicsResources.WithCancellation(
-                ()=>MotionPaint.Ghost(text,pixels,spacing,Color.FromArgb(16,255,59,0),3),token),token);
-            if(!ghostDisposed&&wantedGhost==key){
+                ()=>MotionPaint.Ghost(text,pixels*dpi,spacing*dpi,tint,3*dpi),token),token);
+            if(!ghostDisposed&&!token.IsCancellationRequested&&wantedGhost==key){
                 if(GraphicsResources.TryDecor(ghostOwner,GraphicsResources.ImageBytes(image))){
                     var old=ghost;ghost=image;image=null;
                     if(old!=null)old.Dispose();
@@ -446,26 +517,62 @@ sealed class ReferenceHeader : BufferedPanel {
     }
     protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);if(close!=null)close.Location=new Point(Math.Max(0,Width-(int)(56*scale)),(int)(21*scale));}
     protected override void OnPaintBackground(PaintEventArgs e){
-        if(Width<1||Height<1)return;using(var fill=new LinearGradientBrush(ClientRectangle,MotionPaint.Hex("#f8f5ef"),MotionPaint.Hex("#eee5d8"),120))e.Graphics.FillRectangle(fill,ClientRectangle);
+        e.Graphics.Clear(Theme.Panel);
     }
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);var g=e.Graphics;var paintState=g.Save();g.ScaleTransform(scale,scale);float logicalWidth=Width/scale,logicalHeight=Height/scale;g.SmoothingMode=SmoothingMode.AntiAlias;
-        if(ghost!=null){const float drift=0;var saved=g.Save();float x=logicalWidth-(network?65:80)-ghost.Width,y=network?34:29;g.TranslateTransform(x+ghost.Width/2-(network?20:15)*drift,y+ghost.Height/2+(network?9:4)*drift);g.RotateTransform(-5+3*drift);g.DrawImageUnscaled(ghost,-ghost.Width/2,-ghost.Height/2);g.Restore(saved);}
+        if(GhostReady&&!Theme.HighContrast){
+            var saved=g.Save();float w=ghost.Width/scale,h=ghost.Height/scale;
+            g.TranslateTransform(logicalWidth-(network?65:80)-w/2,(network?34:29)+h/2);
+            g.RotateTransform(-5);
+            g.DrawImage(ghost,-w/2,-h/2,w,h);
+            g.Restore(saved);
+        }
         using(var mono=MotionPaint.Font("Courier New",9))using(var ink=new SolidBrush(Theme.Muted))g.DrawString(eyebrow,mono,ink,network?32:30,network?24:27);
 
-        var owner=FindForm();int viewport=owner!=null&&owner.Owner!=null?owner.Owner.ClientSize.Width:Screen.FromControl(this).WorkingArea.Width;float size=compact?compactSize:viewport<=740?37:56,width;using(var path=MotionPaint.TextPath(title,size,compact?-size*(network?.06F:.078F):viewport<=740?-1.7F:-2.6F,out width,compact?800:900))using(var ink=new SolidBrush(Theme.Text)){var bounds=path.GetBounds();var transform=new Matrix();transform.Translate(network?32:compact?27:30,(network?58:compact?55:64)-bounds.Top);path.Transform(transform);transform.Dispose();g.FillPath(ink,path);}
-        float subtitleWidth;using(var path=MotionPaint.TextPath(subtitle,compact?10:12,0,out subtitleWidth,400))using(var ink=new SolidBrush(Theme.Text)){var bounds=path.GetBounds();using(var transform=new Matrix()){transform.Translate(network?48:compact?43:45,(network?113:compact?115:136)-bounds.Top-bounds.Height/2);path.Transform(transform);}g.FillPath(ink,path);}
-        if(!String.IsNullOrWhiteSpace(subtitle))using(var ink=new SolidBrush(MotionPaint.Hex("#6b7b54")))g.FillEllipse(ink,network?32:compact?27:30,network?110:compact?112:133,6,6);using(var pen=new Pen(MotionPaint.Hex("#c9c0b3")))g.DrawLine(pen,0,logicalHeight-1,logicalWidth,logicalHeight-1);g.Restore(paintState);
+        float size=compact?compactSize:logicalWidth<=740?37:56, width;
+        float left=network?32:compact?27:30;
+        float available=Math.Max(1,logicalWidth-left-65);
+        using(var path=MotionPaint.TextPath(title,size,-size*.032F,out width,compact?800:900))
+        using(var ink=new SolidBrush(Theme.Text))
+        using(var transform=new Matrix()){
+            var bounds=path.GetBounds();
+            float fit=Math.Min(1,available/Math.Max(1,bounds.Width));
+            transform.Translate(left-bounds.Left*fit,(network?58:compact?55:64)-bounds.Top*fit);
+            transform.Scale(fit,fit);path.Transform(transform);g.FillPath(ink,path);
+        }
+        float center=network?113:compact?115:136;
+        if(!String.IsNullOrWhiteSpace(subtitle)){
+            using(var ink=new SolidBrush(Theme.Green))g.FillEllipse(ink,left,center-3,6,6);
+            using(var ink=new SolidBrush(Theme.Muted))
+            using(var font=UiTypography.Make(compact?11:12))
+            using(var format=(StringFormat)StringFormat.GenericTypographic.Clone()){
+                format.Trimming=StringTrimming.EllipsisCharacter;
+                format.LineAlignment=StringAlignment.Center;
+                format.FormatFlags|=StringFormatFlags.LineLimit;
+                g.DrawString(subtitle,font,ink,new RectangleF(left+15,center-18,Math.Max(1,logicalWidth-2*left-15),36),format);
+            }
+        }
+        using(var pen=new Pen(Theme.Line))g.DrawLine(pen,0,logicalHeight-1,logicalWidth,logicalHeight-1);
+        g.Restore(paintState);
     }
     protected override void Dispose(bool disposing){if(disposing){ghostDisposed=true;if(ghostReady!=null)ghostReady.TrySetCanceled();if(ghostCancellation!=null)ghostCancellation.Cancel();if(ghost!=null){ghost.Dispose();ghost=null;}GraphicsResources.Set(ghostOwner,"decor",0);}base.Dispose(disposing);}
 }
 
-sealed class TrackedWord : Control {
+sealed class TrackedWord : Control, IThemeAware {
+    public void RefreshTheme(){
+        if(settled!=null){settled.Dispose();settled=null;}
+        GraphicsResources.Set(wordOwner,"decor",0);
+        Invalidate();
+    }
     float scale=1;
-    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);}
+    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
+        scale*=factor.Width;base.ScaleControl(factor,specified);
+        if(factor.Width!=1)RefreshTheme();
+    }
     Bitmap settled;string settledKey;internal int PaintCacheBuilds;readonly string wordOwner=GraphicsResources.Owner("word-cache");
     string word="";readonly Stopwatch changed=Stopwatch.StartNew();public PointF Offset;public string Suffix="";public bool StageColors;public bool Running;
-    public string Word{get{return word;}set{if(word==value)return;word=value??"";AccessibleName=word;changed.Restart();if(settled!=null){settled.Dispose();settled=null;}GraphicsResources.Set(wordOwner,"decor",0);Invalidate();}}
+    public string Word{get{return word;}set{if(word==value)return;word=value??"";AccessibleName=word;changed.Restart();RefreshTheme();}}
     internal int AnimationGeneration {get;private set;}
     public void Replay(){changed.Restart();AnimationGeneration++;Invalidate();}
     internal bool Animating{get{return !MotionPaint.Reduced&&!Program.TestMode&&changed.Elapsed.TotalMilliseconds<220;}}
@@ -474,17 +581,19 @@ sealed class TrackedWord : Control {
         base.OnPaint(e);if(word.Length==0||Width<1||Height<1)return;
         bool complete=MotionPaint.Reduced||Program.TestMode||changed.Elapsed.TotalMilliseconds>=220;
         if(complete){
-            string key=word+"/"+Size+"/"+StageColors+"/"+Running+"/"+Suffix+"/"+scale;
+            string key=word+"/"+Size+"/"+StageColors+"/"+Running+"/"+Suffix+"/"+scale+"/"+Theme.Version;
             if(settled==null||settledKey!=key){if(settled!=null){settled.Dispose();settled=null;}if(!GraphicsResources.TryDecor(wordOwner,(long)Width*Height*4)){var state=e.Graphics.Save();e.Graphics.TranslateTransform(Offset.X,Offset.Y);RenderWord(e.Graphics);e.Graphics.Restore(state);return;}settled=new Bitmap(Width,Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);using(var graphics=Graphics.FromImage(settled))RenderWord(graphics);settledKey=key;PaintCacheBuilds++;}
             e.Graphics.DrawImageUnscaled(settled,(int)Offset.X,(int)Offset.Y);
         }else{var state=e.Graphics.Save();e.Graphics.TranslateTransform(Offset.X,Offset.Y);RenderWord(e.Graphics);e.Graphics.Restore(state);}
     }
     protected override void Dispose(bool disposing){if(disposing){if(settled!=null){settled.Dispose();settled=null;}GraphicsResources.Set(wordOwner,"decor",0);}base.Dispose(disposing);}
-    void RenderWord(Graphics g){g.SmoothingMode=SmoothingMode.AntiAlias;float size=StageColors?Math.Min(112*scale,Math.Max(38*scale,Width*.135F)):66*scale;float spacing=StageColors?-size*.075F:-3*scale;float measured;using(var measure=MotionPaint.TextPath(word,size,spacing,out measured)){if(measured>Width){float ratio=Width/Math.Max(1,measured);size*=ratio;spacing*=ratio;}}float total;using(var whole=MotionPaint.TextPath(word,size,spacing,out total)){
+    void RenderWord(Graphics g){g.SmoothingMode=SmoothingMode.AntiAlias;float size=StageColors?Math.Min(112*scale,Math.Max(38*scale,Width*.135F)):66*scale;float spacing=StageColors?-size*.04F:-2*scale;float measured;using(var measure=MotionPaint.TextPath(word,size,spacing,out measured)){var extent=measure.GetBounds();
+            float ratio=Math.Min(Math.Max(1,Width-(StageColors?6*scale:0))/Math.Max(1,Math.Max(measured,extent.Width)),Math.Max(1,Height-(StageColors?4*scale:0))/Math.Max(1,extent.Height));
+            if(ratio<1){size*=Math.Max(.01F,ratio);spacing*=Math.Max(.01F,ratio);}}float total;using(var whole=MotionPaint.TextPath(word,size,spacing,out total)){
         var bounds=whole.GetBounds();float x=(StageColors?(Width-bounds.Width)/2-bounds.Left:0) ,y=(Height-bounds.Height)/2-bounds.Top;
         if(!StageColors){using(var brush=new SolidBrush(Theme.Text)){var saved=g.Save();g.TranslateTransform(x,y);g.FillPath(brush,whole);g.Restore(saved);}}
         float offset=0;for(int i=0;i<word.Length;i++){float advance;using(var glyph=MotionPaint.TextPath(word[i].ToString(),size,0,out advance)){
-            Color color=StageColors?(Running&&i==1?Theme.Accent:(i+1)%3==0?MotionPaint.Hex("#3f2c19"):Theme.Text):i>=word.Length-Suffix.Length?Theme.Accent:Theme.Text;
+            Color color=StageColors?(Running&&i==1?Theme.Accent:(i+1)%3==0?MotionPaint.Mix(Theme.Text,Theme.Muted,.35F):Theme.Text):i>=word.Length-Suffix.Length?Theme.Accent:Theme.Text;
             if(glyph.PointCount>0&&(StageColors||color==Theme.Accent)){float progress=MotionPaint.Reduced||Program.TestMode?1:MotionPaint.Ease((float)(changed.Elapsed.TotalMilliseconds-(word.Length<=1?0:i*60.0/(word.Length-1)))/160,.17F,.85F,.28F,1);var matrix=new Matrix();matrix.Translate(x+offset,y+(1-progress)*35*scale);if(StageColors&&progress<1){var boundsGlyph=glyph.GetBounds();glyph.Flatten(null,.2F);var points=glyph.PathPoints;var types=glyph.PathTypes;float angle=(float)((-15*(1-progress))*Math.PI/180),originX=boundsGlyph.Left+boundsGlyph.Width/2,originY=boundsGlyph.Top+boundsGlyph.Height/2;for(int n=0;n<points.Length;n++){float dy=points[n].Y-originY,z=dy*(float)Math.Sin(angle),factor=1000*scale/(1000*scale-z);points[n]=new PointF(originX+(points[n].X-originX)*factor,originY+dy*(float)Math.Cos(angle)*factor);}using(var projected=new GraphicsPath(points,types,FillMode.Winding)){glyph.Reset();glyph.FillMode=FillMode.Winding;glyph.AddPath(projected,false);}}glyph.Transform(matrix);matrix.Dispose();using(var brush=new SolidBrush(Color.FromArgb((int)(progress*255),color)))g.FillPath(brush,glyph);}offset+=advance+spacing;
         }}
     }}
@@ -496,19 +605,20 @@ sealed class OperationSurface : BufferedPanel {
     readonly Stopwatch transition=new Stopwatch();readonly Stopwatch painted=Stopwatch.StartNew();double from,current,target;bool determinate,finished;readonly Stopwatch unknown=Stopwatch.StartNew();
     public double DisplayProgress{get{return current;}}public bool Determinate{get{return determinate;}}
     Form motionOwner;
-    public OperationSurface(){BackColor=Theme.Bg;Height=220;Controls.Add(word);Controls.Add(kind);Controls.Add(phase);Controls.Add(bar);kind.Font=phase.Font=MotionPaint.Font("Courier New",9);bar.Paint+=PaintProgress;VisibleChanged+=OwnerMotionChanged;}
+    public OperationSurface(){BackColor=Theme.Bg;Height=220;Controls.Add(word);Controls.Add(kind);Controls.Add(phase);Controls.Add(bar);kind.Font=phase.Font=MotionPaint.Font("Courier New",11);
+        kind.AutoSize=phase.AutoSize=false;phase.AutoEllipsis=true;
+        bar.Paint+=PaintProgress;VisibleChanged+=OwnerMotionChanged;}
     void OwnerMotionChanged(object sender,EventArgs args){Clock();}
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);motionOwner=FindForm();if(motionOwner!=null){motionOwner.Resize+=OwnerMotionChanged;motionOwner.VisibleChanged+=OwnerMotionChanged;}Clock();}
     protected override void OnHandleDestroyed(EventArgs e){if(motionOwner!=null){motionOwner.Resize-=OwnerMotionChanged;motionOwner.VisibleChanged-=OwnerMotionChanged;motionOwner=null;}AnimationClock.Cancel(this);base.OnHandleDestroyed(e);}
-    protected override void OnPaintBackground(PaintEventArgs e){if(Width>0&&Height>0)using(var fill=new LinearGradientBrush(ClientRectangle,MotionPaint.Hex("#e9e1d5"),MotionPaint.Hex("#faf6ee"),130))e.Graphics.FillRectangle(fill,ClientRectangle);}
-    protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);using(var pen=new Pen(MotionPaint.Hex("#c3b5a2")))e.Graphics.DrawRectangle(pen,0,0,Width-1,Height-1);}
+    protected override void OnPaintBackground(PaintEventArgs e){e.Graphics.Clear(Theme.Bg);}
     public void Begin(string action){kind.Text=action=="create"?"СОЗДАНИЕ СНИМКА":"ОПЕРАЦИЯ СО СНИМКОМ";word.Word=action=="create"?"SAVING":"WORKING";word.Suffix="ING";phase.Text="Ожидание подтверждения операции";finished=false;determinate=false;from=current=target=0;Clock();}
     public void Report(string text,long? done,long? total){phase.Text=text??"";determinate=done.HasValue&&total.HasValue&&total>0;from=current;target=determinate?Math.Max(0,Math.Min(1,(double)done.Value/total.Value)):0;transition.Restart();if(MotionPaint.Reduced)current=target;Clock();bar.Invalidate();}
     public void Finish(string state){finished=true;if(state=="completed"){determinate=true;from=current;target=1;transition.Restart();word.Word="SAVED";word.Suffix="ED";}else{word.Word=state=="cancelled"?"CANCELLED":"ERROR";word.Suffix="";}Clock();bar.Invalidate();}
     public void Message(string text){phase.Text=text;}
     void Clock(){AnimationClock.Run(this,motion=>{if(!motion){current=target;bar.Invalidate();word.Invalidate();return false;}Advance();return word.Animating||determinate&&Math.Abs(current-target)>.00001||!determinate&&!finished;});}
     void Advance(){current=from+(target-from)*MotionPaint.Ease((float)transition.Elapsed.TotalMilliseconds/180);if(determinate&&transition.ElapsedMilliseconds>=180)current=target;if(painted.ElapsedMilliseconds>=33||determinate&&current==target){painted.Restart();bar.Invalidate();word.Invalidate();}}
-    void PaintProgress(object sender,PaintEventArgs e){e.Graphics.Clear(MotionPaint.Hex("#d7cdbf"));using(var ink=new SolidBrush(Theme.Accent)){if(determinate)e.Graphics.FillRectangle(ink,0,0,(float)(bar.Width*current),bar.Height);else if(!finished){float offset=MotionPaint.Reduced?0:(float)(unknown.Elapsed.TotalSeconds%1.5/1.5);e.Graphics.FillRectangle(ink,(bar.Width+bar.Width*.25F)*offset-bar.Width*.25F,0,bar.Width*.25F,bar.Height);}}}
+    void PaintProgress(object sender,PaintEventArgs e){e.Graphics.Clear(Theme.Line);using(var ink=new SolidBrush(Theme.Accent)){if(determinate)e.Graphics.FillRectangle(ink,0,0,(float)(bar.Width*current),bar.Height);else if(!finished){float offset=MotionPaint.Reduced?0:(float)(unknown.Elapsed.TotalSeconds%1.5/1.5);e.Graphics.FillRectangle(ink,(bar.Width+bar.Width*.25F)*offset-bar.Width*.25F,0,bar.Width*.25F,bar.Height);}}}
     protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);if(word==null)return;int pad=(int)(24*scale),width=Math.Max(1,Width-2*pad);kind.SetBounds(pad,(int)(32*scale),width,(int)(18*scale));word.SetBounds(pad,(int)(56*scale),width,(int)(86*scale));bar.SetBounds(pad,(int)(155*scale),width,Math.Max(1,(int)(4*scale)));phase.SetBounds(pad,(int)(178*scale),width,(int)(24*scale));}
     protected override void Dispose(bool disposing){if(disposing)AnimationClock.Cancel(this);base.Dispose(disposing);}
 }
@@ -530,29 +640,99 @@ sealed class ReferenceOperationWindow : MotionDialog {
     }
     void DrawPhases(){
         foreach(Control control in phases.Controls.Cast<Control>().ToArray())control.Dispose();phases.Controls.Clear();
-        for(int i=0;i<observed.Count;i++){var row=new BufferedPanel{Width=Math.Max(200,ClientSize.Width-60),Height=30};var icon=new PictureBox{Width=18,Height=18,Location=new Point(0,2),Visible=i<observed.Count-1||!active};if(i<observed.Count-1||!active)icon.Image=ReferenceIcons.Image("dialog:check",14,Theme.Accent);else{var index=Theme.Label((i+1).ToString("00"),10,Theme.Accent);index.Font=MotionPaint.Font("Courier New",11);index.Location=new Point(0,2);row.Controls.Add(index);}var label=Theme.Label(observed[i],11,i==observed.Count-1?Theme.Text:Theme.Muted);label.Font=MotionPaint.Font("Courier New",11);label.Location=new Point(26,2);label.MaximumSize=new Size(Math.Max(100,row.Width-30),0);row.Controls.Add(icon);row.Controls.Add(label);phases.Controls.Add(row);icon.Disposed+=(s,e)=>{if(icon.Image!=null)icon.Image.Dispose();};}
+        float scale=DeviceDpi/96F;
+        for(int i=0;i<observed.Count;i++){
+            int left=(int)(30*scale);
+            var row=new BufferedPanel{Width=Math.Max(200,ClientSize.Width-(int)(80*scale)),Height=(int)(30*scale)};
+            bool done=i<observed.Count-1||!active;
+            var icon=new PictureBox{Width=(int)(18*scale),Height=(int)(18*scale),Visible=done};
+            icon.Paint+=(s,e)=>ReferenceIcons.Draw(e.Graphics,"dialog:check",icon.ClientRectangle,Theme.Green);
+            if(!done){
+                var index=Theme.Label((i+1).ToString("00"),10,Theme.Link);
+                index.Font=UiTypography.Gdi(11*scale);
+                row.Controls.Add(index);
+            }
+            var label=Theme.Label(observed[i],11,i==observed.Count-1?Theme.Text:Theme.Muted);
+            label.Font=UiTypography.Gdi(11*scale);
+            label.Location=new Point(left,0);label.MaximumSize=new Size(Math.Max(100,row.Width-left),0);
+            row.Height=Math.Max(row.Height,label.PreferredHeight+(int)(8*scale));
+            row.Controls.Add(icon);row.Controls.Add(label);phases.Controls.Add(row);
+        }
     }
     public void Finish(string state,string message){if(IsDisposed)return;active=false;surface.Message(message);surface.Finish(state);cancel.Enabled=false;close.Enabled=true;DrawPhases();}
 }
 
 sealed class ReferenceDataCard : Control {
     string[] labels=new string[0],values=new string[0];
-    public ReferenceDataCard(){SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);Height=190;}
-    public void Present(string[] labels,string[] values){this.labels=labels;this.values=values;Height=(int)((40+labels.Length*38)*DeviceDpi/96F);AccessibleName=String.Join("; ",labels.Select((label,index)=>label+": "+values[index]));Invalidate();}
-    protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);float scale=DeviceDpi/96F;var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),(int)(10*scale)))using(var fill=new SolidBrush(MotionPaint.Hex("#faf6ee")))using(var pen=new Pen(MotionPaint.Hex("#c7bcac"))){g.FillPath(fill,path);g.DrawPath(pen,path);}for(int i=0;i<labels.Length;i++){int y=(int)((27+i*38)*scale),pad=(int)(20*scale);using(var font=MotionPaint.Font("Segoe UI",11*scale))TextRenderer.DrawText(g,labels[i],font,new Rectangle(pad,y,Width/2-pad,(int)(24*scale)),Theme.Muted,TextFormatFlags.EndEllipsis);using(var font=MotionPaint.Font("Courier New",11*scale))TextRenderer.DrawText(g,values[i],font,new Rectangle(Width/2,y,Math.Max(1,Width/2-pad),(int)(24*scale)),Theme.Text,TextFormatFlags.Right|TextFormatFlags.EndEllipsis);if(i<labels.Length-1)using(var pen=new Pen(MotionPaint.Hex("#ddd4c7")))g.DrawLine(pen,pad,y+29*scale,Width-pad,y+29*scale);}}
+    float scale=1;
+    readonly ToolTip tips=Theme.ToolTip();
+    public ReferenceDataCard(){
+        SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        Height=190;
+    }
+    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
+        scale*=factor.Width;
+        base.ScaleControl(factor,specified);
+    }
+    public void Present(string[] labels,string[] values){
+        this.labels=labels;this.values=values;
+        Height=(int)((40+labels.Length*38)*scale);
+        AccessibleName=String.Join("; ",labels.Select((label,index)=>label+": "+values[index]));
+        tips.SetToolTip(this,String.Join(Environment.NewLine,labels.Select((label,index)=>label+": "+values[index])));
+        Invalidate();
+    }
+    protected override void OnPaint(PaintEventArgs e){
+        base.OnPaint(e);
+        int pad=(int)(12*scale),right=Width-pad;
+        int split=Math.Min(Width/2,(int)(212*scale));
+        var flags=TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine;
+        using(var font=UiTypography.Gdi(11.5F*scale))
+        using(var pen=new Pen(Theme.Line)){
+            for(int i=0;i<labels.Length;i++){
+                int y=(int)((20+i*38)*scale),height=(int)(38*scale);
+                var key=new Rectangle(pad,y,Math.Max(1,split-2*pad),height);
+                var value=new Rectangle(split,y,Math.Max(1,right-split),height);
+                var trim=(values[i]??"").IndexOfAny(new[]{'\\','/'})>=0?TextFormatFlags.PathEllipsis:TextFormatFlags.EndEllipsis;
+                TextRenderer.DrawText(e.Graphics,labels[i],font,key,Theme.Muted,flags|TextFormatFlags.EndEllipsis);
+                TextRenderer.DrawText(e.Graphics,values[i],font,value,Theme.Text,flags|TextFormatFlags.Right|trim);
+                if(i<labels.Length-1)e.Graphics.DrawLine(pen,pad,y+height,right,y+height);
+            }
+        }
+    }
+    protected override void Dispose(bool disposing){if(disposing)tips.Dispose();base.Dispose(disposing);}
 }
 
 sealed class ReferenceServiceTile : PolarButton {
     readonly string icon,heading,description;
+    float scale=1;
+    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);}
     public ReferenceServiceTile(string icon,string heading,string description,Action action){this.icon=icon;this.heading=heading;this.description=description;Text=heading;AccessibleName=heading;AccessibleDescription=description;Dock=DockStyle.Fill;Margin=new Padding(0,0,12,12);Click+=(s,e)=>action();}
     protected override void OnPaint(PaintEventArgs e){
-        var g=e.Graphics;g.Clear(Parent==null?Theme.Bg:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;float scale=DeviceDpi/96F;
-        using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),(int)(10*scale)))using(var brush=new SolidBrush(MotionPaint.Hex("#ede7dd")))using(var pen=new Pen(MotionPaint.Hex("#c5baaa"))){g.FillPath(brush,path);g.DrawPath(pen,path);}
-        Color ink=Enabled?Theme.Text:MotionPaint.Mix(Theme.Bg,Theme.Text,.35F),accent=Enabled?Theme.Accent:MotionPaint.Mix(Theme.Bg,Theme.Accent,.35F);
-        ReferenceIcons.Draw(g,icon,new RectangleF(22*scale,22*scale,23*scale,23*scale),accent);
-        using(var font=MotionPaint.Font("Segoe UI",14*scale,FontStyle.Bold))TextRenderer.DrawText(g,heading,font,new Rectangle((int)(22*scale),(int)(65*scale),Width-(int)(44*scale),(int)(24*scale)),ink,TextFormatFlags.EndEllipsis);
-        using(var font=MotionPaint.Font("Courier New",10*scale))TextRenderer.DrawText(g,description,font,new Rectangle((int)(22*scale),(int)(88*scale),Width-(int)(44*scale),(int)(20*scale)),Enabled?Theme.Muted:ink,TextFormatFlags.EndEllipsis);
-        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-4,-4),Theme.Accent,BackColor);
+        var g=e.Graphics;
+        Color fill=Enabled&&IsPressed?Theme.Pressed:Enabled&&Hovered?Theme.Hover:Theme.Panel;
+        Color ink=Enabled?Theme.Text:Theme.Disabled;
+        Color secondary=Enabled?Theme.Muted:Theme.Disabled;
+        g.Clear(fill);g.SmoothingMode=SmoothingMode.AntiAlias;
+        int pad=(int)(18*scale),width=Math.Max(1,Width-2*pad);
+        int iconSize=(int)(22*scale),gap=(int)(5*scale);
+        var flags=TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis;
+        using(var title=UiTypography.Gdi(14*scale,700))
+        using(var note=UiTypography.Gdi(11.5F*scale)){
+            int a=TextRenderer.MeasureText(g,heading,title,new Size(width,Int32.MaxValue),flags).Height;
+            int b=TextRenderer.MeasureText(g,description,note,new Size(width,Int32.MaxValue),flags).Height;
+            int space=Height-a-b-gap;
+            bool showIcon=space>iconSize+3*gap;
+            int y=Math.Max(gap,(space-(showIcon?iconSize+2*gap:0))/2);
+            if(showIcon){
+                ReferenceIcons.Draw(g,icon,new RectangleF(pad,y,iconSize,iconSize),Enabled?Theme.Link:Theme.Disabled);
+                y+=iconSize+2*gap;
+            }
+            TextRenderer.DrawText(g,heading,title,new Rectangle(pad,y,width,a),ink,flags);
+            y+=a+gap;
+            TextRenderer.DrawText(g,description,note,new Rectangle(pad,y,width,Math.Max(1,Height-y-gap)),secondary,flags);
+        }
+        if(Focused&&ShowFocusCues)using(var pen=new Pen(Theme.Focus,Math.Max(1,2*scale)))
+            g.DrawRectangle(pen,Rectangle.Inflate(ClientRectangle,-3,-3));
     }
 }
 
@@ -561,15 +741,23 @@ sealed class ReferenceBrand : Control {
     public float VisualCenterY {get{float width;using(var path=MotionPaint.TextPath("qvm",47,-5,out width))return path.GetBounds().Height*scale/2;}}
     public ReferenceBrand(){Dock=DockStyle.Left;Width=320;AccessibleName="QVM";SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);}
     protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);var g=e.Graphics;var saved=g.Save();g.ScaleTransform(scale,scale);g.SmoothingMode=SmoothingMode.AntiAlias;float width;using(var path=MotionPaint.TextPath("qvm",47,-5,out width))using(var ink=new SolidBrush(Theme.Text)){var bounds=path.GetBounds();using(var transform=new Matrix()){transform.Translate(0,-bounds.Top);path.Transform(transform);}g.FillPath(ink,path);using(var font=MotionPaint.Font("Arial",21,FontStyle.Bold))using(var accent=new SolidBrush(Theme.Accent))g.DrawString("\u2197",font,accent,width+6,-1);}
-        using(var pen=new Pen(MotionPaint.Hex("#b9ad9b")))g.DrawLine(pen,width+36,1,width+36,33);g.Restore(saved);
+        using(var pen=new Pen(Theme.Line))g.DrawLine(pen,width+36,1,width+36,33);g.Restore(saved);
     }
 }
 
-sealed class ConfigurationDisclosure : BufferedPanel,IMessageFilter {
+sealed class ConfigurationDisclosure : BufferedPanel,IMessageFilter,IThemeAware {
+    public void RefreshTheme(){
+        if(popup.IsDisposed)return;
+        popup.BackColor=Theme.Surface;
+        popup.ForeColor=Theme.Text;
+        // The ToolStrip host is outside the form's control tree, even when open.
+        Theme.RefreshTree(inspector);
+        popup.Invalidate(true);
+    }
     [DllImport("user32.dll")]static extern int GetMessageTime();
     readonly Button summary;
     readonly Control inspector;
-    readonly ToolStripDropDown popup=new ToolStripDropDown{Padding=Padding.Empty,Margin=Padding.Empty,AutoSize=false,DropShadowEnabled=false};
+    readonly ToolStripDropDown popup=new ToolStripDropDown{Padding=Padding.Empty,Margin=Padding.Empty,AutoSize=false,DropShadowEnabled=false,BackColor=Theme.Surface,ForeColor=Theme.Text,Renderer=new NightMenuRenderer()};
     readonly ToolStripControlHost host;
     int? dismissedAt;
     bool suppressSummaryClick;
@@ -578,9 +766,11 @@ sealed class ConfigurationDisclosure : BufferedPanel,IMessageFilter {
     float scale=1F;
     public bool Expanded {get{return popup.Visible;}set{
         if(value==Expanded)return;if(!value){popup.Close();return;}
-        var card=inspector as ConfigurationInspector;int width=(int)(300*scale);
+        var card=inspector as ConfigurationInspector;
+        var screen=Screen.FromControl(this).WorkingArea;
+        int width=Math.Min(screen.Width,(int)(366*scale));
         inspector.Width=width;inspector.PerformLayout();
-        int height=Math.Min((int)(500*scale),card==null?(int)(350*scale):card.CardHeight);
+        int height=Math.Min(screen.Height,Math.Min((int)(500*scale),card==null?(int)(350*scale):card.CardHeight));
         popup.Size=new Size(width,height);host.Size=popup.Size;inspector.Size=popup.Size;
         bool animate=!Program.TestMode&&!MotionPaint.Reduced;
         using(var path=Drawing.Rounded(popup.ClientRectangle,(int)Math.Round(12*scale)))SetRegion(new Region(path));
@@ -689,17 +879,25 @@ sealed class SelectionHeader : BufferedPanel {
     }
 }
 
-sealed class StateStage : BufferedPanel {
+sealed class StateStage : BufferedPanel,IThemeAware {
+    public void RefreshTheme(){
+        if(backgroundDisposed)return;
+        if(backgroundCancellation!=null)backgroundCancellation.Cancel();
+        requestedBackground=backgroundKey=null;
+        if(backdropFrame!=null){backdropFrame.Dispose();backdropFrame=null;}
+        GraphicsResources.Set(backgroundOwner,"frame",0);
+        RequestBackground();
+        Invalidate(true);
+    }
     readonly Label caption=Theme.Label("QEMU",8,Theme.Muted),metadata=Theme.Label("",9,Theme.Muted),description=Theme.Label("",12,Theme.Muted),marker=Theme.Label("",8,Theme.Muted),footer=Theme.Label("СОСТОЯНИЕ МАШИНЫ",8,Theme.Muted);
-    int ActionRadius{get{return dock.Height>(int)(60*scale)?(int)(16*scale):dock.Height/2;}}
     readonly TrackedWord word=new TrackedWord{StageColors=true};readonly Control actions;readonly BufferedPanel dock=new BufferedPanel();readonly Control legacy;
     Bitmap backdropFrame;bool preparingBackground,backgroundDisposed,backgroundQueued;string backgroundKey,requestedBackground;
     System.Threading.CancellationTokenSource backgroundCancellation;readonly string backgroundOwner=GraphicsResources.Owner("state-frame");internal bool BackgroundReady{get{return backdropFrame!=null&&backgroundKey==requestedBackground&&BackgroundError==null;}}
     internal string BackgroundError{get;private set;}PointF pointerFrom,pointerTarget,pointerWord,pointerOrb;readonly Stopwatch pointerTime=Stopwatch.StartNew();
     string id="",memory="",cpu="",accelerator="",phase="checking";bool stand,arranging;float scale=1;
     public StateStage(Control state,Control actions){
-        this.legacy=state;this.actions=actions;BackColor=Theme.Bg;state.Visible=false;Controls.Add(state);Controls.Add(caption);Controls.Add(marker);Controls.Add(word);Controls.Add(description);Controls.Add(metadata);Controls.Add(dock);Controls.Add(footer);dock.Controls.Add(actions);dock.BackColor=Color.Transparent;actions.BackColor=dock.BackColor;foreach(Control child in actions.Controls)child.BackColor=dock.BackColor;dock.Paint+=(s,e)=>{e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(var path=Drawing.Rounded(new Rectangle(0,0,dock.Width-1,dock.Height-1),ActionRadius))using(var fill=new SolidBrush(MotionPaint.Hex("#f9f6ee")))using(var pen=new Pen(MotionPaint.Hex("#c4baab"))){e.Graphics.FillPath(fill,path);e.Graphics.DrawPath(pen,path);}};
-        foreach(var text in new[]{caption,marker,metadata,footer})text.Font=MotionPaint.Font("Courier New",9);
+        this.legacy=state;this.actions=actions;BackColor=Theme.Bg;state.Visible=false;Controls.Add(state);Controls.Add(caption);Controls.Add(marker);Controls.Add(word);Controls.Add(description);Controls.Add(metadata);Controls.Add(dock);Controls.Add(footer);dock.Controls.Add(actions);dock.BackColor=Color.Transparent;actions.BackColor=dock.BackColor;foreach(Control child in actions.Controls)child.BackColor=dock.BackColor;
+        foreach(var text in new[]{caption,marker,metadata,footer})text.Font=MotionPaint.Font("Courier New",11);
         description.Font=MotionPaint.Font("Arial",12);description.AutoSize=metadata.AutoSize=caption.AutoSize=marker.AutoSize=footer.AutoSize=false;description.TextAlign=metadata.TextAlign=ContentAlignment.MiddleCenter;marker.TextAlign=ContentAlignment.MiddleRight;caption.TextAlign=footer.TextAlign=ContentAlignment.MiddleLeft;
         foreach(var text in new[]{caption,marker,metadata,footer,description})text.BackColor=Color.Transparent;
         actions.Layout+=(s,e)=>{if(!arranging&&Visible)PerformLayout();};MouseMove+=(s,e)=>Clock();word.MouseMove+=(s,e)=>Clock();MouseLeave+=(s,e)=>Clock();word.MouseLeave+=(s,e)=>Clock();VisibleChanged+=(s,e)=>{Clock();if(Visible){if(backdropFrame!=null)GraphicsResources.Set(backgroundOwner,"frame",GraphicsResources.ImageBytes(backdropFrame));PerformLayout();RequestBackground();}else if(backdropFrame!=null&&!GraphicsResources.TryDecor(backgroundOwner,GraphicsResources.ImageBytes(backdropFrame))){backdropFrame.Dispose();backdropFrame=null;backgroundKey=null;GraphicsResources.Set(backgroundOwner,"frame",0);}};HandleCreated+=(s,e)=>{Clock();RequestBackground();};
@@ -712,11 +910,16 @@ sealed class StateStage : BufferedPanel {
         pointerWord=new PointF((pointerFrom.X+(pointerTarget.X-pointerFrom.X)*a)*.45F,(pointerFrom.Y+(pointerTarget.Y-pointerFrom.Y)*a)*.45F);pointerOrb=new PointF(pointerFrom.X+(pointerTarget.X-pointerFrom.X)*b,pointerFrom.Y+(pointerTarget.Y-pointerFrom.Y)*b);word.Offset=pointerWord;
     }
     void Clock(){AnimationClock.Run(this,motion=>{if(!motion){pointerWord=pointerOrb=pointerTarget=PointF.Empty;word.Offset=PointF.Empty;word.Invalidate();return false;}UpdatePointer();word.Invalidate();return word.Animating||pointerTime.ElapsedMilliseconds<200;});}
-    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);}
+    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
+        scale*=factor.Width;base.ScaleControl(factor,specified);
+        if(factor.Width!=1)RefreshTheme();
+    }
     public void Present(string value,bool isStand=false){
-        string next=(value??"checking").ToLowerInvariant();if(word.Word.Length>0&&stand==isStand&&phase==next)return;stand=isStand;phase=next;string text=phase=="prelaunch"||phase=="starting"?"STARTING":phase=="shutdown"||phase=="stopping"?"STOPPING":phase=="recovery-required"?"RECOVERY":phase=="no-qmp"?"NO QMP":phase=="unknown"?"CHECKING":phase.ToUpperInvariant();
+        string next=(value??"checking").ToLowerInvariant();if(word.Word.Length>0&&stand==isStand&&phase==next)return;stand=isStand;phase=next;string text=phase=="select"?"SELECT":phase=="prelaunch"||phase=="starting"?"STARTING":phase=="shutdown"||phase=="stopping"?"STOPPING":phase=="recovery-required"?"RECOVERY":phase=="no-qmp"?"NO QMP":phase=="unknown"?"CHECKING":phase.ToUpperInvariant();
         word.Word=text;word.Running=phase=="running";marker.Text=phase=="running"?"Работает":phase=="paused"?"На паузе":phase=="stopped"?(stand?"Выключен":"Выключена"):Theme.State(phase);marker.ForeColor=Theme.StateColor(phase);
-        description.Text=phase=="running"?"Машина работает. Для работы с гостевой системой открой консоль.":phase=="paused"?"Машина на паузе. Продолжи текущий сеанс.":phase=="stopped"?(stand?"Запусти стенд с настроенными машинами или выбери машину для просмотра параметров.":"Машина готова к запуску с текущими параметрами."):phase=="error"?"Запуск завершился ошибкой. Проверь параметры и журнал событий.":phase=="saved"?"Сеанс сохранён. Восстанови его или запусти новый.":phase=="prelaunch"||phase=="starting"?"Подготовка гостевой системы к запуску.":phase=="shutdown"||phase=="stopping"?"Ожидание завершения работы гостевой системы.":legacy.Text;
+        bool vacant=!stand&&(phase=="empty"||phase=="select");
+        dock.Visible=metadata.Visible=!vacant;
+        description.Text=vacant?(phase=="empty"?"В библиотеке пока нет машин. Нажми «Новая машина», чтобы добавить первую.":"Выбери машину в библиотеке слева."):phase=="running"?"Машина работает. Для работы с гостевой системой открой консоль.":phase=="paused"?"Машина на паузе. Продолжи текущий сеанс.":phase=="stopped"?(stand?"Запусти стенд с настроенными машинами или выбери машину для просмотра параметров.":"Машина готова к запуску с текущими параметрами."):phase=="error"?"Запуск завершился ошибкой. Проверь параметры и журнал событий.":phase=="saved"?"Сеанс сохранён. Восстанови его или запусти новый.":phase=="prelaunch"||phase=="starting"?"Подготовка гостевой системы к запуску.":phase=="shutdown"||phase=="stopping"?"Ожидание завершения работы гостевой системы.":legacy.Text;
         caption.Visible=marker.Visible=footer.Visible=false;footer.Text="СОСТОЯНИЕ МАШИНЫ";UpdateContext();Clock();RequestBackground();PerformLayout();Invalidate(true);
     }
     public void Context(string id,string memory,string cpu){bool selectionChanged=this.id!=id;this.id=id;this.memory=memory;this.cpu=cpu;UpdateContext();if(selectionChanged){word.Replay();Clock();}}
@@ -733,37 +936,56 @@ sealed class StateStage : BufferedPanel {
         int available=Math.Max(1,Width-(int)(48*scale));var size=ArrangeActions(actions,Math.Max(1,available-(int)(16*scale)));int dw=Math.Min(available,size.Width+(int)(16*scale)),dh=Math.Max((int)(49*scale),size.Height+(int)(16*scale));
         dock.SetBounds((Width-dw)/2,Height-foot-dh-(int)(22*scale),dw,dh);actions.SetBounds((int)(8*scale),(int)(8*scale),Math.Max(1,dw-(int)(16*scale)),Math.Max(1,dh-(int)(16*scale)));
         if(dock.Region!=null){var old=dock.Region;dock.Region=null;old.Dispose();}
-        metadata.SetBounds(pad,dock.Top-(int)(44*scale),Math.Max(1,Width-pad*2),(int)(24*scale));int space=Math.Max(50,metadata.Top-head);int wordHeight=Math.Min((int)(112*scale),Math.Max((int)(38*scale),space-(int)(65*scale)));int group=wordHeight+(int)(60*scale),top=head+Math.Max(0,(space-group)/2);word.SetBounds(pad,top,Math.Max(1,Width-pad*2),wordHeight);description.SetBounds(Math.Max(pad,(Width-(int)(440*scale))/2),word.Bottom+(int)(18*scale),Math.Min((int)(440*scale),Math.Max(1,Width-pad*2)),(int)(42*scale));}finally{arranging=false;}RequestBackground();
+        int column=Math.Max(1,Width-2*pad);
+        int detailWidth=Math.Min((int)(440*scale),column);
+        int detailHeight=TextRenderer.MeasureText(description.Text,description.Font,new Size(detailWidth,Int32.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height;
+        detailHeight=Math.Max((int)(42*scale),detailHeight);
+        int metaHeight=dock.Top>=120*scale?(int)(24*scale):0;
+        int metaGap=dock.Top>=175*scale?(int)(20*scale):0;
+        metadata.SetBounds(pad,Math.Max(0,dock.Top-metaGap-metaHeight),column,metaHeight);
+        int space=Math.Max(0,dock.Visible?metadata.Top-head:Height-head);
+        int gap=space>190*scale?(int)(18*scale):(int)(8*scale);
+        if(space<detailHeight+gap+38*scale){detailHeight=0;gap=0;}
+        int wordHeight=Math.Min((int)(112*scale),Math.Max(0,space-detailHeight-gap));
+        int top=head+Math.Max(0,(space-wordHeight-detailHeight-gap)/2);
+        word.SetBounds(pad,top,column,wordHeight);
+        description.SetBounds((Width-detailWidth)/2,word.Bottom+gap,detailWidth,detailHeight);
+        }finally{arranging=false;}RequestBackground();
     }
     protected override void OnPaintBackground(PaintEventArgs e){
         if(Width<1||Height<1)return;
-        if(backdropFrame!=null){if(backdropFrame.Size==Size)e.Graphics.DrawImageUnscaled(backdropFrame,0,0);else e.Graphics.DrawImage(backdropFrame,ClientRectangle);}else PaintGradient(e.Graphics,ClientRectangle);
+        if(backdropFrame!=null){if(backdropFrame.Size==Size)e.Graphics.DrawImageUnscaled(backdropFrame,0,0);else e.Graphics.DrawImage(backdropFrame,ClientRectangle);}else e.Graphics.Clear(Theme.Panel);
     }
     void RequestBackground(){
         if(backgroundDisposed||!Visible||!IsHandleCreated||Width<1||Height<1||word==null)return;
-        string key=Size+"|"+scale+"|"+word.Word+"|"+MotionPaint.Reduced;
+        string key=Size+"|"+scale+"|"+word.Word+"|"+MotionPaint.Reduced+"|"+Theme.Version;
         if(preparingBackground&&requestedBackground!=key&&backgroundCancellation!=null)backgroundCancellation.Cancel();requestedBackground=key;
         if(preparingBackground||backgroundKey==key||backgroundQueued)return;backgroundQueued=true;
         BeginInvoke((Action)(()=>{backgroundQueued=false;PrepareBackground();}));
     }
     async void PrepareBackground(){
         if(backgroundDisposed||!Visible||!IsHandleCreated||Width<1||Height<1||word==null)return;Size size=Size;float factor=scale;string text=word.Word;bool reduced=MotionPaint.Reduced;
-        string key=size+"|"+factor+"|"+text+"|"+reduced;if(preparingBackground&&requestedBackground!=key&&backgroundCancellation!=null)backgroundCancellation.Cancel();requestedBackground=key;if(preparingBackground||backgroundKey==key)return;preparingBackground=true;var source=new System.Threading.CancellationTokenSource();backgroundCancellation=source;var token=source.Token;
-        Bitmap image=null;try{image=await System.Threading.Tasks.Task.Run(()=>GraphicsResources.WithCancellation(()=>BuildBackground(size,factor,text,reduced),token),token);
-            if(!backgroundDisposed&&requestedBackground==key&&Visible){var previous=backdropFrame;backdropFrame=image;image=null;backgroundKey=key;BackgroundError=null;GraphicsResources.Set(backgroundOwner,"frame",GraphicsResources.ImageBytes(backdropFrame));if(previous!=null)previous.Dispose();Invalidate();}
+        string key=size+"|"+factor+"|"+text+"|"+reduced+"|"+Theme.Version;if(preparingBackground&&requestedBackground!=key&&backgroundCancellation!=null)backgroundCancellation.Cancel();requestedBackground=key;if(preparingBackground||backgroundKey==key)return;preparingBackground=true;var source=new System.Threading.CancellationTokenSource();backgroundCancellation=source;var token=source.Token;
+        // Capture the palette on the UI thread before rendering off thread.
+        Color canvas=Theme.Panel,accent=Theme.Accent;
+        bool dark=Theme.IsDark,contrast=Theme.HighContrast;
+        Bitmap image=null;try{image=await System.Threading.Tasks.Task.Run(()=>GraphicsResources.WithCancellation(()=>BuildBackground(size,factor,text,reduced,canvas,accent,dark,contrast),token),token);
+            if(!backgroundDisposed&&!token.IsCancellationRequested&&requestedBackground==key&&Visible){var previous=backdropFrame;backdropFrame=image;image=null;backgroundKey=key;BackgroundError=null;GraphicsResources.Set(backgroundOwner,"frame",GraphicsResources.ImageBytes(backdropFrame));if(previous!=null)previous.Dispose();Invalidate();}
         }catch(OperationCanceledException){}catch(Exception error){BackgroundError=error.GetType().Name+": "+error.Message;backgroundKey=key;}
         finally{if(image!=null)image.Dispose();backgroundCancellation=null;source.Dispose();preparingBackground=false;if(!backgroundDisposed&&Visible&&backgroundKey!=requestedBackground)RequestBackground();}
     }
-    static void PaintGradient(Graphics g,Rectangle bounds){using(var fill=new LinearGradientBrush(bounds,Theme.Bg,Theme.Bg,135)){fill.InterpolationColors=new ColorBlend{Colors=new[]{MotionPaint.Hex("#eae5dc"),Theme.Bg,MotionPaint.Hex("#e9e2d6")},Positions=new[]{0F,.5F,1F}};g.FillRectangle(fill,bounds);}}
-    static Bitmap BuildBackground(Size size,float scale,string word,bool reduced){
+    static Bitmap BuildBackground(Size size,float scale,string word,bool reduced,Color canvas,Color accent,bool dark,bool contrast){
         int width=size.Width,height=size.Height;var frame=new Bitmap(width,height,PixelFormat.Format32bppPArgb);
-        try{using(var mask=new Bitmap(width,height,PixelFormat.Format32bppPArgb)){
-            using(var graphics=Graphics.FromImage(mask))using(var path=new GraphicsPath()){path.AddEllipse(width*(.83F-.62F*.65F/2),height*(.565F-.75F*.65F/2),width*.62F*.65F,height*.75F*.65F);using(var glow=new PathGradientBrush(path)){glow.CenterColor=Color.FromArgb(36,255,59,0);glow.SurroundColors=new[]{Color.Transparent};graphics.FillPath(glow,path);}}
-            using(var orb=MotionPaint.BlurMask(mask,17*scale,Theme.Accent)){
+        try{
+            using(var paint=Graphics.FromImage(frame))paint.Clear(canvas);
+            if(contrast)return frame;
+            using(var mask=new Bitmap(width,height,PixelFormat.Format32bppPArgb)){
+            using(var graphics=Graphics.FromImage(mask))using(var path=new GraphicsPath()){path.AddEllipse(width*(.83F-.62F*.65F/2),height*(.565F-.75F*.65F/2),width*.62F*.65F,height*.75F*.65F);using(var glow=new PathGradientBrush(path)){glow.CenterColor=Color.FromArgb(dark?10:21,accent);glow.SurroundColors=new[]{Color.Transparent};graphics.FillPath(glow,path);}}
+            using(var orb=MotionPaint.BlurMask(mask,17*scale,accent)){
                 mask.Dispose();
                 float px=Math.Min(140*scale,Math.Max(60*scale,width*.17F));
-                using(var ghostA=MotionPaint.Ghost(word,px,-px*.085F,Color.FromArgb(reduced?15:23,255,59,0),4*scale))using(var ghostB=MotionPaint.Ghost(word,px,-px*.085F,Color.FromArgb(reduced?15:14,255,59,0),12*scale))using(var g=Graphics.FromImage(frame)){
-                    PaintGradient(g,new Rectangle(Point.Empty,size));g.DrawImageUnscaled(orb,0,0);
+                using(var ghostA=MotionPaint.Ghost(word,px,-px*.085F,Color.FromArgb(dark?(reduced?5:9):(reduced?10:16),accent),4*scale))using(var ghostB=MotionPaint.Ghost(word,px,-px*.085F,Color.FromArgb(dark?6:11,accent),12*scale))using(var g=Graphics.FromImage(frame)){
+                    g.DrawImageUnscaled(orb,0,0);
                     var saved=g.Save();g.TranslateTransform(width*.08F+ghostA.Width/2-8*scale,height*.25F+ghostA.Height/2+20*scale);g.RotateTransform(-7);g.DrawImageUnscaled(ghostA,-ghostA.Width/2,-ghostA.Height/2);g.Restore(saved);
                     saved=g.Save();g.TranslateTransform(width*.02F+ghostB.Width/2+35*scale,height*.38F+ghostB.Height/2-6*scale);g.RotateTransform(5);g.DrawImageUnscaled(ghostB,-ghostB.Width/2,-ghostB.Height/2);g.Restore(saved);
                 }
@@ -771,6 +993,5 @@ sealed class StateStage : BufferedPanel {
         }return frame;}catch{frame.Dispose();throw;}
     }
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(Width<1||Height<1)return;using(var path=Drawing.Rounded(ClientRectangle,(int)(12*scale))){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}}
-    protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),(int)(12*scale)))using(var pen=new Pen(MotionPaint.Hex("#bcb3a5")))e.Graphics.DrawPath(pen,path);}
     protected override void Dispose(bool disposing){if(disposing){backgroundDisposed=true;if(backgroundCancellation!=null)backgroundCancellation.Cancel();AnimationClock.Cancel(this);if(backdropFrame!=null){backdropFrame.Dispose();backdropFrame=null;}GraphicsResources.Set(backgroundOwner,"frame",0);}base.Dispose(disposing);}
 }

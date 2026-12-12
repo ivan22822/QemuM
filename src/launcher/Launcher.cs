@@ -28,7 +28,7 @@ static class Launcher {
             if(args.Length!=0)throw new IOException("Неизвестные параметры запуска.");
             Run(root);
         }catch(PackageDamage error){
-            using(var dialog=new RecoveryDetails(error.Message+" Открой QemuM-Refresh.exe для восстановления.",error.Details))
+            using(var dialog=new RecoveryDetails(error.Message+" Открой QemuM-Refresh.exe для восстановления.",error.Details,root))
                 dialog.ShowDialog();
         }catch(Exception error){MessageBox.Show(error.Message,"QemuM",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     }
@@ -80,15 +80,77 @@ static class Launcher {
     }
 }
 
-sealed class RecoveryDetails : Form {
-    public RecoveryDetails(string summary,string details){
+// The updater runs in its own process. Read only the active installation's
+// preference, including when recovery is opened before the manager can start.
+abstract class UpdateForm : Form {
+    string dataRoot;
+    Action refresh;
+    bool applying;
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr handle,int attribute,ref int value,int size);
+    protected void UsePalette(string root,Action update){
+        dataRoot=Path.Combine(root??AppDomain.CurrentDomain.BaseDirectory,"data");
+        refresh=update;
+        ApplyPalette();
+        HandleCreated+=(s,e)=>Caption();
+        if(IsHandleCreated)Caption();
+        var ownedIcon=Icon;
+        Disposed+=(s,e)=>{if(ownedIcon!=null)ownedIcon.Dispose();};
+    }
+    void Caption(){
+        if(!IsHandleCreated)return;
+        try{
+            int dark=Theme.IsDark&&!Theme.HighContrast?1:0;
+            int background=Theme.HighContrast?-1:ColorTranslator.ToWin32(Theme.Bg);
+            int text=Theme.HighContrast?-1:ColorTranslator.ToWin32(Theme.Text);
+            int border=Theme.HighContrast?-1:ColorTranslator.ToWin32(Theme.Line);
+            if(DwmSetWindowAttribute(Handle,20,ref dark,4)!=0)DwmSetWindowAttribute(Handle,19,ref dark,4);
+            DwmSetWindowAttribute(Handle,35,ref background,4);
+            DwmSetWindowAttribute(Handle,36,ref text,4);
+            DwmSetWindowAttribute(Handle,34,ref border,4);
+        }catch(DllNotFoundException){}catch(EntryPointNotFoundException){}
+    }
+    void ApplyPalette(){
+        if(applying||refresh==null||Disposing||IsDisposed)return;
+        applying=true;
+        try {
+            Theme.LoadPalette(dataRoot);
+            BackColor=Theme.Bg;ForeColor=Theme.Text;
+            refresh();
+            Caption();
+            Invalidate(true);
+        } finally {applying=false;}
+    }
+    protected override void WndProc(ref Message message){
+        base.WndProc(ref message);
+        // WM_SETTINGCHANGE, WM_SYSCOLORCHANGE and WM_THEMECHANGED arrive on the UI thread.
+        if(message.Msg==0x1A||message.Msg==0x15||message.Msg==0x31A)ApplyPalette();
+    }
+    protected static void Actions(FlowLayoutPanel footer,Button primary){
+        footer.BackColor=Theme.Surface;
+        foreach(Button button in footer.Controls){
+            button.ForeColor=button==primary?Theme.OnAccent:Theme.Text;
+            button.BackColor=button==primary?Theme.Accent:Theme.ButtonFill;
+        }
+    }
+}
+
+sealed class RecoveryDetails : UpdateForm {
+    public RecoveryDetails(string summary,string details,string root=null){
         BootstrapUI.Style(this,"Диагностика установки QemuM",320);
         var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(22,18,22,12)};
-        var text=new TextBox{ReadOnly=true,Multiline=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Both,
-            WordWrap=false,BackColor=BootstrapUI.Field,Font=new Font("Segoe UI",10),
+        var text=new TextBox{ReadOnly=true,Multiline=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.None,
+            WordWrap=true,BorderStyle=BorderStyle.None,BackColor=BootstrapUI.Field,Font=UiTypography.Make(11),
             Text=summary+(String.IsNullOrEmpty(details)?"":Environment.NewLine+Environment.NewLine+details)};
-        body.Controls.Add(text);
+        var viewport=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12)};
+        viewport.Controls.Add(text);body.Controls.Add(viewport);
         var copy=BootstrapUI.Button("Копировать",true);
+        text.SizeChanged+=(sender,args)=>{
+            if(text.Width<=0 || text.Height<=0)return;
+            var size=TextRenderer.MeasureText(text.Text,text.Font,new Size(text.Width,Int32.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix);
+            var bars=size.Height>=text.Height?ScrollBars.Vertical:ScrollBars.None;
+            if(text.ScrollBars!=bars)text.ScrollBars=bars;
+        };
+        Shown+=(sender,args)=>{text.Select(0,0);copy.Focus();};
         var close=BootstrapUI.Button("Закрыть");
         copy.Click+=(sender,args)=>{
             try{Clipboard.SetText(text.Text);}
@@ -97,11 +159,17 @@ sealed class RecoveryDetails : Form {
         close.Click+=(sender,args)=>Close();
         CancelButton=close;
         Controls.Add(body);
-        Controls.Add(BootstrapUI.Buttons(copy,close));
+        var footer=BootstrapUI.Buttons(copy,close);
+        Controls.Add(footer);
+        UsePalette(root,()=>{
+            body.BackColor=Theme.Bg;
+            viewport.BackColor=text.BackColor=Theme.Field;text.ForeColor=Theme.Text;
+            Actions(footer,copy);
+        });
     }
 }
 
-sealed class UpdateWindow : Form {
+sealed class UpdateWindow : UpdateForm {
     readonly string root;
     readonly string bootstrapSource;
     readonly Func<string,Feed> findFeed;
@@ -135,13 +203,23 @@ sealed class UpdateWindow : Form {
         message.Controls.Add(status);message.Controls.Add(details);
         details.LinkClicked+=(sender,args)=>{
             var damage=inspection==null?null:inspection.Damage;
-            if(damage!=null)using(var dialog=new RecoveryDetails(damage.Message,damage.Details))dialog.ShowDialog(this);
+            if(damage!=null)using(var dialog=new RecoveryDetails(damage.Message,damage.Details,root))dialog.ShowDialog(this);
         };
         foreach(var button in new[]{check,install,close})button.Font=UiTypography.Make(10.5F,500);
         progressHost.Controls.Add(progress);
         body.Controls.Add(message);body.Controls.Add(progressHost);body.Controls.Add(installed);body.Controls.Add(header);
         var footer=BootstrapUI.Buttons(check,install,close);footer.Padding=new Padding(22,12,22,12);footer.Height=68;
-        Controls.Add(body);Controls.Add(footer);close.Click+=(sender,args)=>Close();
+        Controls.Add(body);Controls.Add(footer);
+        UsePalette(root,()=>{
+            body.BackColor=header.BackColor=progressHost.BackColor=Theme.Bg;
+            installed.ForeColor=Theme.Muted;
+            message.BackColor=status.BackColor=details.BackColor=Theme.Panel;
+            status.ForeColor=Theme.Text;
+            details.LinkColor=details.VisitedLinkColor=Theme.Link;details.ActiveLinkColor=Theme.Focus;
+            progress.ApplyUpdatePalette();
+            Actions(footer,install);
+        });
+        close.Click+=(sender,args)=>Close();
         check.Click+=(sender,args)=>Check();install.Click+=(sender,args)=>{if(updateInstalled)LaunchManager();else Install();};
         if(autoCheck)Shown+=(sender,args)=>Check();FormClosing+=(sender,args)=>{if(busy)args.Cancel=true;};
     }

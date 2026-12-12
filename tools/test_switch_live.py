@@ -74,7 +74,8 @@ exec /bin/busybox sh
 
 
 class Guest:
-    def __init__(self,command,log,stack):
+    def __init__(self,command,log,stack,serial_chunk_delay=.015):
+        self.serial_chunk_delay=serial_chunk_delay
         self.lines=queue.Queue(maxsize=2000);self.child=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=HIDDEN)
         stack.callback(self.close)
         def reader():
@@ -98,7 +99,7 @@ class Guest:
         token='QEMUM_DONE_'+uuid.uuid4().hex
         wire=(command+'; result=$?; echo '+token+':$result\n').encode()
         for offset in range(0,len(wire),8):
-            self.child.stdin.write(wire[offset:offset+8]);self.child.stdin.flush();time.sleep(.015)
+            self.child.stdin.write(wire[offset:offset+8]);self.child.stdin.flush();time.sleep(self.serial_chunk_delay)
         lines=self.wait(lambda line:bool(re.fullmatch(token+r':\d+',line)),timeout)
         if lines[-1]!=token+':0':raise RuntimeError('Guest command failed: '+command+'; '+lines[-1])
         return lines[:-1]

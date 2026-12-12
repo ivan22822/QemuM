@@ -128,25 +128,30 @@ sealed class SlimScrollBar : Control {
         contentLength=Math.Max(0,content); viewportLength=Math.Max(0,viewport);
         Value=position; Invalidate();
     }
+    int TrackInset { get { return Math.Max(2,Width/3); } }
     internal Rectangle Thumb {
         get {
-            int track=Math.Max(1,ClientSize.Height-8);
-            int length=Maximum==0?track:Math.Min(track,Math.Max(28,(int)((long)track*viewportLength/Math.Max(1,contentLength))));
-            int top=4+(Maximum==0?0:(int)((long)(track-length)*Value/Maximum));
-            return new Rectangle(4,top,4,length);
+            int inset=TrackInset,track=Math.Max(1,ClientSize.Height-inset*2);
+            int length=Maximum==0?track:Math.Min(track,Math.Max(7*inset,(int)((long)track*viewportLength/Math.Max(1,contentLength))));
+            int top=inset+(Maximum==0?0:(int)((long)(track-length)*Value/Maximum));
+            int thickness=Math.Max(3,hover||dragging?Width/2:inset);
+            return new Rectangle((Width-thickness)/2,top,thickness,length);
         }
     }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
         if(Maximum==0) return;
         var thumb=Thumb;
-        using(var pen=new Pen(hover||dragging?Theme.Accent:Theme.Line,4)) {
+        int x=thumb.Left+thumb.Width/2,cap=Math.Min(thumb.Width/2,thumb.Height/2);
+        using(var pen=new Pen(!Enabled?Theme.Disabled:dragging?Theme.Focus:hover?Theme.Link:Theme.Border,thumb.Width)) {
             pen.StartCap=pen.EndCap=LineCap.Round;
             e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            e.Graphics.DrawLine(pen,thumb.Left+2,thumb.Top+2,thumb.Left+2,thumb.Bottom-2);
+            e.Graphics.DrawLine(pen,x,thumb.Top+cap,x,thumb.Bottom-cap);
         }
-        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,new Rectangle(1,thumb.Top,Width-2,thumb.Height));
+        if(Focused&&ShowFocusCues&&Width>2)ControlPaint.DrawFocusRectangle(e.Graphics,new Rectangle(1,thumb.Top,Width-2,thumb.Height),Theme.Focus,BackColor);
     }
+    protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+    protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
     protected override bool IsInputKey(Keys keyData) {
         return new[]{Keys.Up,Keys.Down,Keys.PageUp,Keys.PageDown,Keys.Home,Keys.End}.Contains(keyData&Keys.KeyCode)||base.IsInputKey(keyData);
     }
@@ -165,14 +170,14 @@ sealed class SlimScrollBar : Control {
         base.OnMouseDown(e);
         if(e.Button!=MouseButtons.Left) return;
         Focus(); var thumb=Thumb;
-        if(e.Y>=thumb.Top&&e.Y<=thumb.Bottom) { dragging=true;grabOffset=e.Y-thumb.Top;Capture=true; }
+        if(e.Y>=thumb.Top&&e.Y<=thumb.Bottom) { dragging=true;grabOffset=e.Y-thumb.Top;Capture=true;Invalidate(); }
         else Value+=e.Y<thumb.Top?-viewportLength:viewportLength;
     }
     protected override void OnMouseMove(MouseEventArgs e) {
         base.OnMouseMove(e);
         if(dragging) {
-            int travel=ClientSize.Height-8-Thumb.Height;
-            if(travel>0) Value=(int)((long)(e.Y-grabOffset-4)*Maximum/travel);
+            int travel=ClientSize.Height-TrackInset*2-Thumb.Height;
+            if(travel>0) Value=(int)((long)(e.Y-grabOffset-TrackInset)*Maximum/travel);
         }
     }
     protected override void OnMouseUp(MouseEventArgs e) { dragging=false;Capture=false;Invalidate();base.OnMouseUp(e); }
@@ -240,7 +245,12 @@ sealed class ScrollSurface : BufferedPanel, IMessageFilter {
             // must not hide rows below its old viewport height.
             content.Height=1;content.PerformLayout();
             int children=content.Controls.Cast<Control>().Where(c=>c.Visible).Select(c=>c.Bottom+c.Margin.Bottom).DefaultIfEmpty(0).Max()+content.Padding.Bottom;
-            int height=Math.Max(children,content.GetPreferredSize(new Size(width,0)).Height);
+            // Theme.Fields uses only auto-sized rows. GetPreferredSize may
+            // include space for a hidden block (e.g. DHCP reservations).
+            var fields=content as TableLayoutPanel;
+            bool measured=fields!=null&&fields.Tag is int&&children>content.Padding.Bottom&&
+                fields.RowStyles.Cast<RowStyle>().All(row=>row.SizeType==SizeType.AutoSize);
+            int height=measured?children:Math.Max(children,content.GetPreferredSize(new Size(width,0)).Height);
             content.Height=height;
             bar.SetRange(height,Math.Max(0,ClientSize.Height-Padding.Vertical));
             bar.Visible=bar.Maximum>0;
@@ -286,106 +296,234 @@ sealed class InspectorWorkspace : BufferedPanel {
 }
 
 sealed class InspectorText : Label {
+    public bool Wrap;
+    Font face;
+    readonly int weight;
+    float physicalSize;
+    public InspectorText(float size=0,int weight=400){
+        physicalSize=size;
+        this.weight=weight;
+        if(size>0)Font=face=UiTypography.Make(size,weight);
+    }
+    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
+        base.ScaleControl(factor,specified);
+        if(face==null||factor.Height<=0||Math.Abs(factor.Height-1)<.001F||(specified&BoundsSpecified.Height)==0)return;
+        physicalSize*=factor.Height;UiTypography.SetGdi(this,ref face,physicalSize,weight);
+    }
+    protected override void Dispose(bool disposing){
+        base.Dispose(disposing);
+        if(disposing&&face!=null){face.Dispose();face=null;}
+    }
     protected override void OnPaint(PaintEventArgs e){
-        TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,ForeColor,TextFormatFlags.NoPadding|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+        var format=TextFormatFlags.NoPadding|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix;
+        format|=Wrap?TextFormatFlags.WordBreak:TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine;
+        TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,Enabled?ForeColor:Theme.Disabled,format);
     }
 }
 
 sealed class ConfigurationInspector : RoundedZone {
-    float scale=1F;readonly bool hasEdit;
+    const int TitleHeight=36,RowHeight=56;
+    float scale=1F;
+    int openColumnRow=-1;
     protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Height;base.ScaleControl(factor,specified);foreach(Control slot in Controls)if(slot.Dock==DockStyle.Bottom)slot.Padding=new Padding(0,(int)(8*scale),0,0);}
-    public int CardHeight{get{return (int)((38+((values.Count+1)/2)*64+24+Controls.Cast<Control>().Where(c=>c.Dock==DockStyle.Bottom).Sum(c=>c.Height)/scale)*scale);}}
+    public int CardHeight{get{return Padding.Vertical+rows.RowStyles.Cast<RowStyle>().Sum(r=>(int)Math.Ceiling(r.Height))+Controls.Cast<Control>().Where(c=>c.Dock==DockStyle.Bottom).Sum(c=>c.Height);}}
 
-    readonly TableLayoutPanel rows=new TableLayoutPanel{AutoSize=true,ColumnCount=2,BackColor=Theme.Field,Margin=Padding.Empty};
-    readonly Dictionary<string,Label> values=new Dictionary<string,Label>();readonly ToolTip tips=new ToolTip();
+    readonly TableLayoutPanel rows=new TableLayoutPanel{AutoSize=true,ColumnCount=2,BackColor=Theme.Surface,Margin=Padding.Empty};
+    readonly Dictionary<string,Label> values=new Dictionary<string,Label>();readonly ToolTip tips=Theme.ToolTip();
     public ConfigurationInspector(string title,Action edit=null){
-        hasEdit=edit!=null;BackColor=Theme.Field;Padding=new Padding(14,10,14,14);
+        BackColor=Theme.Surface;Padding=new Padding(18,10,18,16);
         rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
-        rows.RowCount=1;rows.RowStyles.Add(new RowStyle(SizeType.Absolute,38));var heading=Theme.Label(title,11,null,true);heading.Dock=DockStyle.Fill;heading.TextAlign=ContentAlignment.MiddleLeft;rows.Controls.Add(heading,0,0);rows.SetColumnSpan(heading,2);
-        Controls.Add(new ScrollSurface(rows){Dock=DockStyle.Fill,BackColor=Theme.Field});
+        rows.RowCount=1;rows.RowStyles.Add(new RowStyle(SizeType.Absolute,TitleHeight));
+        var heading=new InspectorText(13,700){Text=title,ForeColor=Theme.Text,Dock=DockStyle.Fill,Margin=Padding.Empty};
+        rows.Controls.Add(heading,0,0);rows.SetColumnSpan(heading,2);
+        Controls.Add(new ScrollSurface(rows){Dock=DockStyle.Fill,BackColor=Theme.Surface});
         if(edit!=null){var button=Theme.Button("Изменить параметры",edit);AddAction(button);}
     }
     public void AddAction(Control action){
-        action.Dock=DockStyle.Fill;action.Margin=Padding.Empty;action.BackColor=Theme.Field;
+        action.Dock=DockStyle.Fill;action.Margin=Padding.Empty;action.AutoSize=false;
+        if(action is Button){action.BackColor=Theme.ButtonFill;action.Padding=new Padding(8,4,8,4);}
         var flow=action as FlowLayoutPanel;
         if(flow!=null){
-            flow.AutoSize=false;flow.FlowDirection=FlowDirection.TopDown;flow.WrapContents=false;flow.Padding=Padding.Empty;
+            flow.BackColor=Theme.Surface;flow.FlowDirection=FlowDirection.TopDown;flow.WrapContents=false;flow.Padding=Padding.Empty;
             int height=0;foreach(Control child in flow.Controls){child.AutoSize=false;child.MinimumSize=Size.Empty;child.Margin=new Padding(0,0,0,8);height+=child.Height+8;}
             action.Height=Math.Max(36,height-8);
             flow.SizeChanged+=(s,e)=>{foreach(Control child in flow.Controls)child.Width=flow.ClientSize.Width;};
         }
-        var slot=new BufferedPanel{Dock=DockStyle.Bottom,BackColor=Theme.Field,Padding=new Padding(0,8,0,0),Height=Math.Max(36,action.Height)+8};
+        var slot=new BufferedPanel{Dock=DockStyle.Bottom,BackColor=Theme.Surface,Padding=new Padding(0,8,0,0),Height=Math.Max(40,action.Height)+8};
         slot.Controls.Add(action);Controls.Add(slot);
     }
     public void Value(string key,string value){
-        Label label;if(!values.TryGetValue(key,out label)){int index=values.Count,row=1+index/2;if(rows.RowCount<=row){rows.RowCount=row+1;rows.RowStyles.Add(new RowStyle(SizeType.Absolute,64*scale));}
-            var cell=new RoundedZone{Dock=DockStyle.Fill,Margin=new Padding(3),Padding=new Padding(8),BackColor=MotionPaint.Hex("#fffaf0")};
-            var caption=new InspectorText{Text=key,ForeColor=Theme.Muted,BackColor=Color.Transparent};caption.Font=MotionPaint.Font("Courier New",9*scale);caption.AutoSize=false;caption.Dock=DockStyle.Top;caption.Height=(int)(18*scale);caption.Margin=Padding.Empty;cell.Controls.Add(caption);
-            label=new InspectorText{ForeColor=Theme.Text,BackColor=Color.Transparent};label.Font=MotionPaint.Font("Arial",12*scale);label.AutoSize=false;label.AutoEllipsis=true;label.Dock=DockStyle.Bottom;label.Height=(int)(24*scale);label.Margin=Padding.Empty;label.TextAlign=ContentAlignment.MiddleLeft;cell.Controls.Add(label);rows.Controls.Add(cell,index%2,row);values[key]=label;
-
+        bool media=key=="ISO"||key=="Диск";
+        Label label;
+        if(!values.TryGetValue(key,out label)){
+            // Media names span both columns. Later metrics can still pair
+            // with a short value supplied before the first path.
+            int row=rows.RowCount,column=0;
+            if(!media&&openColumnRow>=0){row=openColumnRow;column=1;openColumnRow=-1;}
+            else{
+                if(!media)openColumnRow=row;
+                rows.RowCount=row+1;rows.RowStyles.Add(new RowStyle(SizeType.Absolute,RowHeight*scale));
+            }
+            var cell=new RoundedZone{Plain=true,Dock=DockStyle.Fill,Margin=Padding.Empty,Padding=new Padding(0,(int)(7*scale),media?0:(int)(8*scale),(int)(7*scale)),BackColor=Theme.Surface};
+            var caption=new InspectorText(10*scale){Text=key,ForeColor=Theme.Muted,BackColor=Color.Transparent,Dock=DockStyle.Top,Height=(int)(18*scale)};
+            label=new InspectorText(12*scale){ForeColor=Theme.Text,BackColor=Color.Transparent,Dock=DockStyle.Fill};
+            cell.Controls.Add(label);cell.Controls.Add(caption);rows.Controls.Add(cell,column,row);
+            if(media)rows.SetColumnSpan(cell,2);
+            values[key]=label;
+            tips.SetToolTip(caption,key);
         }
-        string shown=(key=="ISO"||key=="Диск")&&!String.IsNullOrEmpty(value)&&value.IndexOfAny(new[]{'\\','/'})>=0?System.IO.Path.GetFileName(value):value;
+        string shown=media&&!String.IsNullOrEmpty(value)&&value.IndexOfAny(new[]{'\\','/'})>=0?System.IO.Path.GetFileName(value):value;
         if(key=="Ускорение")shown=value=="tcg"?"TCG":value=="whpx"?"WHPX":value=="auto"?"Авто":value;
-        if(label.Text==shown)return;label.Text=shown;label.AccessibleName=key+": "+shown;tips.SetToolTip(label,shown);if(Parent!=null)Parent.PerformLayout();
+        // Paths with the same filename can refer to different disks.
+        string full=media?value:shown;
+        if(label.Text==shown&&tips.GetToolTip(label)==full)return;
+        label.Text=shown;label.AccessibleName=key+": "+full;tips.SetToolTip(label,full);if(Parent!=null)Parent.PerformLayout();
     }
     protected override void Dispose(bool disposing){if(disposing)tips.Dispose();base.Dispose(disposing);}
 }
 
 sealed class AdapterCards : BufferedPanel {
-    readonly FlowLayoutPanel items=Theme.Flow(true);string signature;
-    public AdapterCards(Action edit){BackColor=Theme.Bg;Padding=Padding.Empty;Controls.Add(new ScrollSurface(items){Dock=DockStyle.Fill,BackColor=Theme.Bg});items.SizeChanged+=(s,e)=>{foreach(Control card in items.Controls)if(!(card is Button))card.Width=Math.Max(180,items.Width-8);};}
+    readonly AdapterList list=new AdapterList{AccessibleName="Сетевые адаптеры"};
+    string signature;
+    public AdapterCards(Action edit){BackColor=Theme.Bg;Padding=Padding.Empty;Controls.Add(list);}
     public void ShowAdapters(object[] adapters){
-        string next=J.Json().Serialize(adapters);if(signature==next)return;signature=next;foreach(Control c in items.Controls.Cast<Control>().ToArray())c.Dispose();items.Controls.Clear();
-        if(adapters.Length==0){items.Controls.Add(Theme.Label("Сетевых адаптеров нет",10,Theme.Muted));return;}
-        foreach(var nic in adapters){string type=J.S(nic,"type"),mode=J.S(nic,"mode");string kind=type=="user"?"NAT":type=="tap"?"TAP":type=="socket"?(mode=="mcast"?"MCAST":"TCP"):type;
-            var card=new ConfigurationInspector("Адаптер "+J.S(nic,"id")){Height=200,Width=Math.Max(180,items.Width-8),Margin=new Padding(0,0,0,12)};
-            card.Value("Подключение",kind);card.Value("Модель",J.S(nic,"model"));card.Value("MAC",J.S(nic,"mac","Автоматически"));items.Controls.Add(card);
-        }
+        string next=J.Json().Serialize(adapters);if(signature==next)return;
+        list.BeginUpdate();
+        try {
+            list.Items.Clear();
+            foreach(var nic in adapters){
+                string type=J.S(nic,"type"),mode=J.S(nic,"mode");
+                string kind=type=="user"?"NAT":type=="tap"?"TAP":type=="socket"?(mode=="mcast"?"MCAST":"TCP"):type;
+                string target=type=="user"?J.S(nic,"net"):type=="tap"?J.S(nic,"ifname"):J.S(nic,"address");
+                string port=J.S(nic,"port");
+                if(type=="socket"&&port.Length>0)target+=":"+port;
+                list.Items.Add(new AdapterRow(new[]{J.S(nic,"id"),kind,J.S(nic,"model"),J.S(nic,"mac","Авто"),target.Length==0?"—":target}));
+            }
+            signature=next;
+        } finally {list.EndUpdate();}
     }
 }
 
-sealed class LibraryCard : BufferedPanel {
+sealed class LibraryCard : BufferedPanel,IThemeAware {
     Image logo;readonly string imageOwner=GraphicsResources.Owner("library-logo");
     public Image Logo {get{return logo;}set{if(Object.ReferenceEquals(logo,value))return;var previous=logo;logo=value;GraphicsResources.Set(imageOwner,"visible-logos",GraphicsResources.ImageBytes(value));if(previous!=null)previous.Dispose();Invalidate();}}public string ReferenceIcon;
-    readonly Label title=Theme.Label("",10,null,true), subtitle=Theme.Label("",9,Theme.Muted);
-    readonly ToolTip tooltip=new ToolTip();
+    readonly InspectorText title=new InspectorText(),subtitle=new InspectorText();
+    readonly ToolTip tooltip=Theme.ToolTip();
     readonly Color identity;
+    Font titleFont,statusFont;
+    float scale=1F;
+    bool hover,pressed,arranging;
+    bool Selected {get{return BackColor==Theme.Card;}}
     public string Status { get;private set; }
     public LibraryCard(string name,string label,Color identity) {
         Tag=name;this.identity=identity;Height=52;Width=222;Margin=new Padding(0,0,0,4);
         BackColor=Theme.Panel;Cursor=Cursors.Hand;AccessibleRole=AccessibleRole.ListItem;TabStop=true;
         AccessibleName=label+" / "+name;
         title.Text=label;subtitle.Text=name;
-        foreach(var text in new[]{title,subtitle}) { text.AutoSize=false;text.AutoEllipsis=true;text.BackColor=Color.Transparent;Controls.Add(text); }
-        title.Font=MotionPaint.Font("Arial",11);subtitle.Font=MotionPaint.Font("Courier New",10);title.TextAlign=subtitle.TextAlign=ContentAlignment.MiddleLeft;title.SetBounds(36,8,150,19);subtitle.SetBounds(36,30,150,18);ArrangeText();
+        foreach(var text in new[]{title,subtitle}) { text.AutoSize=false;text.BackColor=Color.Transparent;Controls.Add(text); }
+        foreach(Control part in new Control[]{this,title,subtitle}){
+            part.MouseEnter+=(s,e)=>{if(!hover){hover=true;Invalidate(true);}};
+            part.MouseLeave+=(s,e)=>{if(hover&&IsHandleCreated&&!ClientRectangle.Contains(PointToClient(Cursor.Position))){hover=false;Invalidate(true);}};
+            part.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){pressed=true;Invalidate(true);}};
+            part.MouseCaptureChanged+=(s,e)=>{if(pressed){pressed=false;Invalidate(true);}};
+            part.MouseUp+=(s,e)=>{if(pressed){pressed=false;Invalidate(true);}};
+        }
+        SetScale(1F);RefreshTheme();
     }
     public void SetStatus(string value) {
         if(value==Status) return;
         Status=value;AccessibleDescription=Theme.State(value);subtitle.Text=AccessibleDescription;
         string details=AccessibleName+" · "+AccessibleDescription;tooltip.SetToolTip(this,details);tooltip.SetToolTip(title,details);tooltip.SetToolTip(subtitle,details);
-        Invalidate(new Rectangle(Math.Max(0,Width-19),0,19,Height));
+        Invalidate(new Rectangle(Math.Max(0,Width-Px(20)),0,Px(20),Height));
+    }
+    int Px(int units){return (int)Math.Round(units*scale);}
+    internal static int MeasureHeight(string label,Font font,int width,float scale){
+        int available=Math.Max(1,width-(int)Math.Round(58*scale));
+        int text=TextRenderer.MeasureText(label,font,new Size(available,Int32.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding).Height;
+        return (int)Math.Round(36*scale)+Math.Max((int)Math.Round(21*scale),Math.Min(text+2,(int)Math.Round(40*scale)));
+    }
+    void SetScale(float factor){
+        if(factor<=0||titleFont!=null&&Math.Abs(factor-scale)<.001F)return;
+        scale=factor;
+        UiTypography.SetGdi(title,ref titleFont,11*scale,500);
+        UiTypography.SetGdi(subtitle,ref statusFont,10*scale,400);
+        ArrangeText();
+    }
+    protected override void OnParentChanged(EventArgs e){
+        base.OnParentChanged(e);
+        var panel=Parent as VirtualLibraryPanel;if(panel!=null)SetScale(panel.RowScale);
+    }
+    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
+        base.ScaleControl(factor,specified);
+        var panel=Parent as VirtualLibraryPanel;
+        if((specified&BoundsSpecified.Width)!=0)SetScale(panel==null?scale*factor.Width:panel.RowScale);
+    }
+    public void RefreshTheme(){
+        title.ForeColor=Selected?Theme.OnSelected:Theme.Text;
+        subtitle.ForeColor=Selected&&Theme.HighContrast?Theme.OnSelected:Theme.Muted;
+        Invalidate(true);
+    }
+    protected override void OnBackColorChanged(EventArgs e){
+        base.OnBackColorChanged(e);if(title!=null&&subtitle!=null)RefreshTheme();
     }
     protected override void OnSizeChanged(EventArgs e) {
         base.OnSizeChanged(e);if(title==null)return;ArrangeText();
     }
-    void ArrangeText(){int width=Math.Max(10,Width-58);title.Width=subtitle.Width=width;int measured=TextRenderer.MeasureText(title.Text,title.Font,new Size(width,0),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height;title.Height=Math.Max(21,measured);subtitle.Top=title.Bottom+1;int desired=subtitle.Bottom+9;if(Height!=desired)Height=desired;}
+    protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);ArrangeText();}
+    void ArrangeText(){
+        if(titleFont==null||arranging||Disposing||IsDisposed)return;
+        arranging=true;
+        try {
+            int width=Math.Max(1,Width-Px(58)),desired=MeasureHeight(title.Text,titleFont,Width,scale);
+            int lines=desired-Px(36);title.Wrap=lines>Px(21);
+            title.SetBounds(Px(36),Px(8),width,lines);
+            subtitle.SetBounds(title.Left,title.Bottom+Px(1),width,Px(18));
+            if(Height!=desired)Height=desired;
+        } finally {arranging=false;}
+    }
     protected override bool IsInputKey(Keys keyData){return new[]{Keys.Up,Keys.Down,Keys.Enter,Keys.Space}.Contains(keyData&Keys.KeyCode)||base.IsInputKey(keyData);}
     protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
     protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
     protected override void OnPaintBackground(PaintEventArgs e) {
-        e.Graphics.Clear(Theme.Panel);if(BackColor==Theme.Card){using(var fill=new SolidBrush(MotionPaint.Hex("#ded8ce")))e.Graphics.FillRectangle(fill,ClientRectangle);using(var pen=new Pen(MotionPaint.Hex("#aaa090")))e.Graphics.DrawRectangle(pen,0,0,Width-1,Height-1);using(var accent=new SolidBrush(Theme.Accent))e.Graphics.FillRectangle(accent,0,0,2,Height);}
+        Color fill=Selected?Theme.Selected:Theme.Panel;
+        if(Enabled&&!Theme.HighContrast){
+            if(pressed)fill=Theme.Pressed;
+            else if(hover&&!Selected)fill=Theme.Hover;
+        }
+        e.Graphics.Clear(fill);
+        if(Selected)using(var accent=new SolidBrush(Theme.HighContrast?Theme.OnSelected:Theme.Focus))e.Graphics.FillRectangle(accent,0,0,Px(3),Height);
     }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        var icon=new Rectangle(8,(Height-20)/2,20,20);if(Logo!=null){float fit=Math.Min((float)icon.Width/Logo.Width,(float)icon.Height/Logo.Height);int w=Math.Max(1,(int)(Logo.Width*fit)),h=Math.Max(1,(int)(Logo.Height*fit));e.Graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;e.Graphics.DrawImage(Logo,new Rectangle(icon.X+(icon.Width-w)/2,icon.Y+(icon.Height-h)/2,w,h));}else if(ReferenceIcon!=null)ReferenceIcons.Draw(e.Graphics,ReferenceIcon,icon,MotionPaint.Hex("#6f675b"));
-        using(var brush=new SolidBrush(Theme.StateColor(Status)))e.Graphics.FillEllipse(brush,Width-17,12,4,4);
-        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,ClientRectangle);
+        var icon=new Rectangle(Px(8),(Height-Px(20))/2,Px(20),Px(20));
+        if(Logo!=null){
+            float fit=Math.Min((float)icon.Width/Logo.Width,(float)icon.Height/Logo.Height);
+            int w=Math.Max(1,(int)(Logo.Width*fit)),h=Math.Max(1,(int)(Logo.Height*fit));
+            e.Graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;e.Graphics.DrawImage(Logo,new Rectangle(icon.X+(icon.Width-w)/2,icon.Y+(icon.Height-h)/2,w,h));
+        } else if(ReferenceIcon!=null)ReferenceIcons.Draw(e.Graphics,ReferenceIcon,icon,Selected?Theme.OnSelected:Theme.Muted);
+        else{
+            icon.Inflate(-Px(4),-Px(4));
+            using(var fill=new SolidBrush(identity))using(var outline=new Pen(Theme.Border)){e.Graphics.FillEllipse(fill,icon);e.Graphics.DrawEllipse(outline,icon);}
+        }
+        using(var brush=new SolidBrush(Selected&&Theme.HighContrast?Theme.OnSelected:Theme.StateColor(Status)))e.Graphics.FillEllipse(brush,Width-Px(16),Px(15),Px(5),Px(5));
+        if(Focused&&ShowFocusCues&&Width>8&&Height>8)using(var pen=new Pen(Selected&&Theme.HighContrast?Theme.OnSelected:Theme.Focus,scale))e.Graphics.DrawRectangle(pen,2,2,Width-5,Height-5);
     }
-    protected override void Dispose(bool disposing) { if(disposing){tooltip.Dispose();Logo=null;}base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) {
+        if(disposing){tooltip.Dispose();Logo=null;}
+        base.Dispose(disposing);
+        if(disposing){if(titleFont!=null)titleFont.Dispose();if(statusFont!=null)statusFont.Dispose();titleFont=statusFont=null;}
+    }
 }
 
 class RoundedZone : BufferedPanel {
-    protected override void OnPaintBackground(PaintEventArgs e){if(Parent==null)e.Graphics.Clear(Theme.Bg);else{var saved=e.Graphics.Save();e.Graphics.TranslateTransform(-Left,-Top);using(var parentPaint=new PaintEventArgs(e.Graphics,new Rectangle(Left,Top,Width,Height))){InvokePaintBackground(Parent,parentPaint);InvokePaint(Parent,parentPaint);}e.Graphics.Restore(saved);}e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),12))using(var fill=new SolidBrush(BackColor))using(var pen=new Pen(Theme.Line)){e.Graphics.FillPath(fill,path);e.Graphics.DrawPath(pen,path);}}
+    public bool Plain;
+    protected override void OnPaintBackground(PaintEventArgs e){
+        if(Plain||Width<=1||Height<=1){e.Graphics.Clear(BackColor);return;}
+        if(Parent==null)e.Graphics.Clear(Theme.Bg);
+        else{var saved=e.Graphics.Save();e.Graphics.TranslateTransform(-Left,-Top);using(var parentPaint=new PaintEventArgs(e.Graphics,new Rectangle(Left,Top,Width,Height))){InvokePaintBackground(Parent,parentPaint);InvokePaint(Parent,parentPaint);}e.Graphics.Restore(saved);}
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),12))using(var fill=new SolidBrush(BackColor))using(var pen=new Pen(Theme.Line)){e.Graphics.FillPath(fill,path);e.Graphics.DrawPath(pen,path);}
+    }
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(Region!=null){var previous=Region;Region=null;previous.Dispose();}}
 
 }
@@ -409,10 +547,11 @@ sealed class MonitorEmblem : Control {
     public MonitorEmblem(){Size=new Size(66,66);SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer,true);AccessibleName="Виртуальная машина";}
     protected override void OnPaint(PaintEventArgs e) {
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        using(var fill=new SolidBrush(MotionPaint.Hex("#ebe5dc")))using(var pen=new Pen(MotionPaint.Hex("#b9aea0"))){e.Graphics.FillEllipse(fill,0,0,Width-1,Height-1);e.Graphics.DrawEllipse(pen,0,0,Width-1,Height-1);}
-        if(logo==null&&ReferenceIcon!=null){ReferenceIcons.Draw(e.Graphics,ReferenceIcon,new RectangleF((Width-22)/2F,(Height-22)/2F,22,22),Theme.Text);return;}
+        using(var fill=new SolidBrush(Theme.Surface))e.Graphics.FillEllipse(fill,0,0,Width-1,Height-1);
+        float side=Math.Max(1,Math.Min(Width,Height)*.58F);
+        if(logo==null&&ReferenceIcon!=null){ReferenceIcons.Draw(e.Graphics,ReferenceIcon,new RectangleF((Width-side)/2F,(Height-side)/2F,side,side),Theme.Text);return;}
         if(logo!=null){
-            e.Graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;float scale=Math.Min((Width-20F)/logo.Width,(Height-20F)/logo.Height);
+            e.Graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;float scale=Math.Min(side/logo.Width,side/logo.Height);
             int width=Math.Max(1,(int)(logo.Width*scale)),height=Math.Max(1,(int)(logo.Height*scale));e.Graphics.DrawImage(logo,new Rectangle((Width-width)/2,(Height-height)/2,width,height));return;
         }
         float sx=Width/66F,sy=Height/66F;e.Graphics.ScaleTransform(sx,sy);
@@ -422,8 +561,23 @@ sealed class MonitorEmblem : Control {
     }
 }
 
-sealed class WorkspaceTabs : UserControl {
-    float scale=1F;protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);UpdateNavigationHeight();}
+sealed class WorkspaceTabs : UserControl,IThemeAware {
+    float scale=1F,tabSize=11F;
+    Font tabFont;
+    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
+        if((specified&BoundsSpecified.Width)!=0)scale*=factor.Width;
+        base.ScaleControl(factor,specified);UpdateTabFont();UpdateNavigationHeight();
+    }
+    void UpdateTabFont(){
+        float size=UiTypography.LogicalPixels(tabSize*scale);
+        if(size<=0||tabFont!=null&&Math.Abs(tabFont.Size-size)<.001F)return;
+        var old=tabFont;navigation.Font=tabFont=UiTypography.Make(size,500);
+        if(old!=null)old.Dispose();
+    }
+    protected override void Dispose(bool disposing){
+        base.Dispose(disposing);
+        if(disposing&&tabFont!=null){tabFont.Dispose();tabFont=null;}
+    }
     float navigationLineHeight=36;
     readonly FlowLayoutPanel navigation=Theme.Flow();
     readonly Panel body=new BufferedPanel { Dock=DockStyle.Fill,Padding=new Padding(0,20,0,0) };
@@ -459,21 +613,29 @@ sealed class WorkspaceTabs : UserControl {
                 next.Content.BringToFront();
             } finally { body.ResumeLayout(true); }
             selectionMotion.Start(navigation, buttons[value], switching);
-            for(int index=0;index<buttons.Count;index++) { buttons[index].ForeColor=index==value?Theme.Accent:Theme.Muted;buttons[index].Invalidate(); }
+            for(int index=0;index<buttons.Count;index++) { buttons[index].ForeColor=index==value?Theme.Link:Theme.Muted;buttons[index].Invalidate(); }
             if(SelectionChanged!=null)SelectionChanged(this,EventArgs.Empty);
             if(restoreFocus&&selected==value)pageFocus.Restore(next.Content);
         }
     }
     public WorkspaceTabs() {
         Height=260;BackColor=Theme.Bg;Font=MotionPaint.Font("Arial",10);navigation.Height=36;navigation.AutoSize=false;navigation.Dock=DockStyle.Top;
-        Controls.Add(body);Controls.Add(navigation);Resize+=(sender,args)=>UpdateNavigationHeight();
+        UpdateTabFont();Controls.Add(body);Controls.Add(navigation);Resize+=(sender,args)=>UpdateNavigationHeight();
     }
-    void UpdateNavigationHeight(){int width=Math.Max(150,ClientSize.Width),line=0,rows=1;
-        foreach(Control item in navigation.Controls){int needed=item.PreferredSize.Width+item.Margin.Horizontal;if(line>0&&line+needed>width){rows++;line=0;}line+=needed;}
-        int height=(int)(rows*navigationLineHeight*scale);if(navigation.Height!=height)navigation.Height=height;
+    static void StyleTab(Button button){
+        button.FlatAppearance.BorderSize=0;
+        button.FlatAppearance.MouseOverBackColor=Theme.HighContrast?Theme.Bg:Theme.Hover;
+        button.FlatAppearance.MouseDownBackColor=Theme.HighContrast?Theme.Bg:Theme.Selected;
     }
-    public void NetworkPresentation(){navigationLineHeight=46;body.Padding=new Padding(0,17,0,0);foreach(var button in buttons){button.Font=UiTypography.Make(10*scale,500);button.Margin=new Padding(0,0,(int)(12*scale),0);button.Padding=new Padding((int)(3*scale),0,(int)(3*scale),(int)(4*scale));}UpdateNavigationHeight();}
-    public void FitAuxiliaryNavigation(){foreach(var button in buttons){button.Font=UiTypography.Make(9.5F*scale,500);button.Margin=new Padding(0,0,(int)(16*scale),0);button.Padding=new Padding(0,0,0,(int)(11*scale));}UpdateNavigationHeight();}
+    public void RefreshTheme(){
+        foreach(var button in navigation.Controls.OfType<Button>())StyleTab(button);
+    }
+    void UpdateNavigationHeight(){int width=Math.Max(150,ClientSize.Width),line=0,rows=1,lineHeight=(int)Math.Ceiling(navigationLineHeight*scale);
+        foreach(Control item in navigation.Controls){var preferred=item.PreferredSize;int needed=preferred.Width+item.Margin.Horizontal;if(line>0&&line+needed>width){rows++;line=0;}line+=needed;lineHeight=Math.Max(lineHeight,preferred.Height+item.Margin.Vertical);}
+        int height=rows*lineHeight;if(navigation.Height!=height)navigation.Height=height;
+    }
+    public void NetworkPresentation(){navigationLineHeight=46;tabSize=10;UpdateTabFont();body.Padding=new Padding(0,17,0,0);foreach(var button in buttons){button.Margin=new Padding(0,0,(int)(12*scale),0);button.Padding=new Padding((int)(3*scale),0,(int)(3*scale),(int)(4*scale));}UpdateNavigationHeight();}
+    public void FitAuxiliaryNavigation(){tabSize=9.5F;UpdateTabFont();foreach(var button in buttons){button.Margin=new Padding(0,0,(int)(16*scale),0);button.Padding=new Padding(0,0,0,(int)(11*scale));}UpdateNavigationHeight();}
     public void Add(string title,Control page) {
         Register(title,new Page{Content=page});
         AttachPage(page);
@@ -490,23 +652,23 @@ sealed class WorkspaceTabs : UserControl {
     void Register(string title,Page page) {
         int index=pages.Count;pages.Add(page);
         var button=new Button { Text=title,AutoSize=true,MinimumSize=new Size(0,32),FlatStyle=FlatStyle.Flat,BackColor=Theme.Bg,ForeColor=Theme.Muted,Padding=new Padding(0,0,0,11),Margin=new Padding(0,0,24,0),Cursor=Cursors.Hand };
-        button.FlatAppearance.BorderSize=0;button.FlatAppearance.MouseOverBackColor=Theme.Bg;button.FlatAppearance.MouseDownBackColor=Theme.Bg;
-        button.Paint+=(sender,args)=>{if(selected==index)using(var pen=new Pen(MotionPaint.Mix(Theme.Bg,Theme.Accent,selectionMotion.Amount(button)),2))args.Graphics.DrawLine(pen,0,button.Height-2,button.Width,button.Height-2);};
+        StyleTab(button);
+        button.Paint+=(sender,args)=>{if(selected==index)using(var pen=new Pen(MotionPaint.Mix(Theme.Bg,Theme.Focus,selectionMotion.Amount(button)),2*scale))args.Graphics.DrawLine(pen,0,button.Height-2*scale,button.Width,button.Height-2*scale);};
         button.Click+=(sender,args)=>SelectedIndex=index;buttons.Add(button);navigation.Controls.Add(button);
         UpdateNavigationHeight();
     }
     // A command tab opens the existing catalog without inventing an embedded snapshot view.
     public void AddAction(string title,Action action,int position){
         var button=new Button{Text=title,AutoSize=true,MinimumSize=new Size(0,32),FlatStyle=FlatStyle.Flat,BackColor=Theme.Bg,ForeColor=Theme.Muted,Padding=new Padding(0,0,0,11),Margin=new Padding(0,0,24,0),Cursor=Cursors.Hand};
-        button.FlatAppearance.BorderSize=0;button.Click+=(s,e)=>action();navigation.Controls.Add(button);navigation.Controls.SetChildIndex(button,position);UpdateNavigationHeight();
+        StyleTab(button);button.Click+=(s,e)=>action();navigation.Controls.Add(button);navigation.Controls.SetChildIndex(button,position);UpdateNavigationHeight();
     }
 }
 
 sealed class NightMenuColors : ProfessionalColorTable {
     public override Color ToolStripDropDownBackground { get { return Theme.Panel; } }
-    public override Color MenuItemSelected { get { return Theme.Card; } }
-    public override Color MenuItemSelectedGradientBegin { get { return Theme.Card; } }
-    public override Color MenuItemSelectedGradientEnd { get { return Theme.Card; } }
+    public override Color MenuItemSelected { get { return Theme.Selected; } }
+    public override Color MenuItemSelectedGradientBegin { get { return Theme.Selected; } }
+    public override Color MenuItemSelectedGradientEnd { get { return Theme.Selected; } }
     public override Color MenuItemBorder { get { return Theme.Line; } }
     public override Color MenuBorder { get { return Theme.Line; } }
     public override Color ImageMarginGradientBegin { get { return Theme.Panel; } }
@@ -515,23 +677,69 @@ sealed class NightMenuColors : ProfessionalColorTable {
 }
 
 sealed class NightMenuRenderer : ToolStripProfessionalRenderer {
+    public sealed class MenuCommand : ToolStripMenuItem {
+        public bool Danger {get;set;}
+        public MenuCommand(string text,EventHandler click):base(text,null,click){}
+    }
     public NightMenuRenderer():base(new NightMenuColors()){}
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e){
+        using(var fill=new SolidBrush(e.ToolStrip is ContextMenuStrip?Theme.Panel:e.ToolStrip.BackColor))e.Graphics.FillRectangle(fill,e.AffectedBounds);
+    }
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e){
+        using(var line=new Pen(Theme.Line))e.Graphics.DrawLine(line,10,e.Item.Height/2,e.Item.Width-10,e.Item.Height/2);
+    }
     protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e){
-        var bounds=new Rectangle(3,2,e.Item.Width-6,e.Item.Height-4);
-        if(e.Item.Selected&&e.Item.Enabled)using(var path=Drawing.Rounded(bounds,6))using(var brush=new SolidBrush(Theme.Card))e.Graphics.FillPath(brush,path);
-        var item=e.Item as ToolStripMenuItem;if(item!=null&&item.Checked)using(var brush=new SolidBrush(Theme.Accent))e.Graphics.FillRectangle(brush,4,8,3,Math.Max(1,e.Item.Height-16));
+        // Drop-down items can extend under the native right-hand margin.
+        int width=Math.Min(e.Item.Width,e.ToolStrip.ClientSize.Width-e.Item.Bounds.Left);
+        var bounds=new Rectangle(3,2,width-7,e.Item.Height-4);
+        if(e.Item.Selected&&e.Item.Enabled&&bounds.Width>0&&bounds.Height>0){
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var path=Drawing.Rounded(bounds,4))using(var brush=new SolidBrush(e.Item.Pressed&&!Theme.HighContrast?Theme.Pressed:Theme.Selected))e.Graphics.FillPath(brush,path);
+        }
+        var item=e.Item as ToolStripMenuItem;
+        if(item!=null&&(item.Checked||item.Selected&&item.Enabled))
+            using(var brush=new SolidBrush(item.Checked?Theme.Accent:Theme.Focus))e.Graphics.FillRectangle(brush,4,8,3,Math.Max(1,e.Item.Height-16));
     }
     protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e){e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(var path=Drawing.Rounded(new Rectangle(0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1),10))using(var pen=new Pen(Theme.Line))e.Graphics.DrawPath(pen,path);}
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e){}
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
-        var bounds=new Rectangle(16,0,e.Item.Width-30,e.Item.Height);
-        TextRenderer.DrawText(e.Graphics,e.Text,e.TextFont,bounds,e.Item.Enabled?Theme.Text:Theme.Muted,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+        var item=e.Item as MenuCommand;
+        int inset=e.Item.Padding.Left;
+        var bounds=new Rectangle(inset,0,Math.Max(1,e.Item.Width-e.Item.Padding.Horizontal),e.Item.Height);
+        Color ink=!e.Item.Enabled?Theme.Disabled:item!=null&&item.Danger&&!Theme.HighContrast?Theme.Red:e.Item.Selected?Theme.OnSelected:Theme.Text;
+        TextRenderer.DrawText(e.Graphics,e.Text,e.TextFont,bounds,ink,TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);
     }
     public static ContextMenuStrip Create(System.ComponentModel.IContainer owner=null){
         var menu=owner==null?new ContextMenuStrip():new ContextMenuStrip(owner);
-        menu.BackColor=Theme.Panel;menu.ForeColor=Theme.Text;menu.Font=UiTypography.Points(10F);menu.ShowImageMargin=false;menu.ShowCheckMargin=false;menu.Padding=new Padding(6);menu.Renderer=new NightMenuRenderer();Action round=()=>{if(menu.Width<1||menu.Height<1)return;using(var path=Drawing.Rounded(menu.ClientRectangle,10)){var old=menu.Region;menu.Region=new Region(path);if(old!=null)old.Dispose();}};menu.SizeChanged+=(s,e)=>round();menu.Opened+=(s,e)=>{round();if(ReferenceDialogChrome.SmoothCorners(menu)){var old=menu.Region;menu.Region=null;if(old!=null)old.Dispose();}};return menu;
+        menu.ShowImageMargin=false;menu.ShowCheckMargin=false;menu.Renderer=new NightMenuRenderer();
+        Font face=null;
+        Action style=()=>{
+            menu.BackColor=Theme.Panel;menu.ForeColor=Theme.Text;
+            float scale=(menu.SourceControl??menu).DeviceDpi/96F;
+            float size=UiTypography.LogicalPixels(13*scale);
+            if(face==null||Math.Abs(size-face.Size)>.01F){
+                var previous=face;face=UiTypography.Make(size);menu.Font=face;
+                if(previous!=null)previous.Dispose();
+            }
+            menu.Padding=new Padding((int)Math.Round(6*scale));
+            int x=(int)Math.Round(16*scale),y=(int)Math.Round(10*scale);
+            foreach(var command in menu.Items.OfType<MenuCommand>())command.Padding=new Padding(x,y,x,y);
+        };
+        Action round=()=>{if(menu.Width<1||menu.Height<1)return;using(var path=Drawing.Rounded(menu.ClientRectangle,10)){var old=menu.Region;menu.Region=new Region(path);if(old!=null)old.Dispose();}};
+        style();
+        menu.SizeChanged+=(s,e)=>round();
+        menu.Opening+=(s,e)=>style();
+        EventHandler changed=(s,e)=>{if(!menu.IsDisposed&&menu.Visible){style();menu.Invalidate();}};
+        menu.Opened+=(s,e)=>{Theme.Changed+=changed;round();if(ReferenceDialogChrome.SmoothCorners(menu)){var old=menu.Region;menu.Region=null;if(old!=null)old.Dispose();}};
+        menu.Closed+=(s,e)=>Theme.Changed-=changed;
+        menu.Disposed+=(s,e)=>{Theme.Changed-=changed;if(face!=null){face.Dispose();face=null;}};
+        return menu;
     }
-    public static ToolStripItem Add(ContextMenuStrip menu,string text,EventHandler click){var item=menu.Items.Add(text,null,click);item.Padding=new Padding(16,10,16,10);return item;}
+    public static MenuCommand Add(ContextMenuStrip menu,string text,EventHandler click){
+        var item=new MenuCommand(text,click){Padding=new Padding(16,10,16,10)};
+        menu.Items.Add(item);
+        return item;
+    }
 }
 
 sealed class LaunchModeSelector : PolarButton {
@@ -543,12 +751,25 @@ sealed class LaunchModeSelector : PolarButton {
             if(value<0||value>1)throw new ArgumentOutOfRangeException("value");
             if(value==selected)return;selected=value;
             Text=value==1?"Запуск из снимка":"Обычный запуск";
-            Primary=value==1;BackColor=Theme.Card;ForeColor=value==1?Theme.Bg:Theme.Text;
-            AccessibleDescription=Text+". Нажми, чтобы переключить режим.";Invalidate();
+            Primary=value==1;BackColor=Theme.ButtonFill;ForeColor=value==1?Theme.OnAccent:Theme.Text;
+            AccessibleDescription=Text+". Переключить на "+(value==1?"обычный запуск":"запуск со снимка")+".";
+            modeTip.SetToolTip(this,AccessibleDescription);Invalidate();
             if(SelectedIndexChanged!=null)SelectedIndexChanged(this,EventArgs.Empty);
         }
     }
-    public LaunchModeSelector(){AutoSize=false;Size=new Size(164,36);MinimumSize=new Size(148,34);Font=UiTypography.Make(10,500);Padding=new Padding(12,7,12,7);Margin=Padding.Empty;AccessibleName="Режим запуска машины";SelectedIndex=0;}
+    readonly ToolTip modeTip=Theme.ToolTip();
+    protected override void Dispose(bool disposing){if(disposing&&modeTip!=null)modeTip.Dispose();base.Dispose(disposing);}
+    protected override void OnPaint(PaintEventArgs e){
+        base.OnPaint(e);
+        int h=Math.Max(12,Height/2),w=h*2,x=Width-w-h/2,y=(Height-h)/2;
+        Color track=Enabled?(selected==1?Theme.OnAccent:Theme.Muted):Theme.Disabled;
+        Color thumb=selected==1?Theme.Accent:Theme.Bg;
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        using(var path=Drawing.Rounded(new Rectangle(x,y,w,h),h/2))
+        using(var brush=new SolidBrush(track))e.Graphics.FillPath(brush,path);
+        using(var brush=new SolidBrush(thumb))e.Graphics.FillEllipse(brush,x+2+selected*(w-h),y+2,h-4,h-4);
+    }
+    public LaunchModeSelector(){AutoSize=false;Size=new Size(202,36);MinimumSize=new Size(194,34);Font=UiTypography.Make(10,500);Padding=new Padding(10,7,52,7);Margin=Padding.Empty;AccessibleName="Режим запуска машины";SelectedIndex=0;}
     protected override void OnClick(EventArgs e){SelectedIndex=selected==1?0:1;base.OnClick(e);}
 }
 
@@ -576,7 +797,14 @@ sealed class ChoiceStrip : UserControl {
     public int SelectedIndex {
         get{return selected;}
         set{if(value<0||value>=choices.Length)throw new ArgumentOutOfRangeException("value");if(value==selected)return;selected=value;
-            for(int i=0;i<choices.Length;i++){choices[i].BackColor=i==value?Theme.Text:Theme.Card;choices[i].ForeColor=i==value?Theme.Bg:Theme.Text;choices[i].AccessibleDescription=i==value?"Выбрано":"Не выбрано";}
+            for(int i=0;i<choices.Length;i++){
+                var button=(PolarButton)choices[i];
+                button.NavigationSelected=i==value;
+                button.BackColor=button.NavigationSelected?Theme.Selected:Theme.Card;
+                button.ForeColor=button.NavigationSelected?Theme.OnSelected:Theme.Text;
+                button.AccessibleDescription=button.NavigationSelected?"Выбрано":"Не выбрано";
+                button.Invalidate();
+            }
             if(SelectedIndexChanged!=null)SelectedIndexChanged(this,EventArgs.Empty);
         }
     }

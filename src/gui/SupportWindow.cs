@@ -56,16 +56,17 @@ sealed class SupportWindow : MotionDialog {
     public SupportWindow(MainWindow main,string selected,bool snapshotJournalSupported=false) {
         this.main=main;Text="Сообщить о проблеме · QemuM";Theme.Form(this,800,770);MinimumSize=new Size(720,650);
         var body=Theme.Flow(true);body.Dock=DockStyle.Top;body.Padding=new Padding(24);body.WrapContents=false;
-        var title=Theme.Label("Помочь улучшить QemuM",22,null,true);
         var instruction=Theme.Label("1. Опиши, что делал и что ожидал.\n2. Выбери данные и сохрани отчёт.\n3. Проверь файлы и приложи ZIP к GitHub Issue.",11,Theme.Muted);
-        instruction.Margin=new Padding(0,12,0,18);body.Controls.Add(instruction);
-        body.Controls.Add(Theme.Button("FAQ · как пользоваться QemuM",()=>{using(var faq=new FaqWindow())faq.ShowDialog(this);}));
+        instruction.Margin=new Padding(0,0,0,12);body.Controls.Add(instruction);
+        var faqButton=Theme.Button("FAQ · как пользоваться QemuM",()=>{using(var faq=new FaqWindow())faq.ShowDialog(this);});
+        faqButton.Margin=new Padding(0,0,0,18);body.Controls.Add(faqButton);
+        machine.AccessibleName="Виртуальная машина";description.AccessibleName="Что произошло";
         body.Controls.Add(Theme.Label("Виртуальная машина",10,Theme.Muted));
-        machine.Dock=DockStyle.None;machine.Width=690;machine.Margin=new Padding(0,6,0,14);
+        machine.Dock=DockStyle.None;machine.Width=690;machine.Margin=new Padding(0,0,0,14);
         foreach(var row in main.Rows){string name=J.S(row,"name");names.Add(name);machine.Items.Add(J.S(J.V(row,"data"),"label",name)+"  ·  "+name);}
         if(names.Count>0)machine.SelectedIndex=Math.Max(0,names.IndexOf(selected??""));body.Controls.Add(machine);
         body.Controls.Add(Theme.Label("Что произошло",10,Theme.Muted));
-        description.Dock=DockStyle.None;description.Size=new Size(690,100);description.Margin=new Padding(0,6,0,14);body.Controls.Add(description);
+        description.Dock=DockStyle.None;description.Size=new Size(690,100);description.Margin=new Padding(0,0,0,14);body.Controls.Add(description);
         AddSection(body,"logs","Живой лог QEMU и события менеджера (последние 2 МБ)");
         AddSection(body,"parameters","Параметры VM и предварительные аргументы запуска");
         AddSection(body,"state","Текущее состояние QMP и подключённые диски");
@@ -74,34 +75,41 @@ sealed class SupportWindow : MotionDialog {
         AddSection(body,"snapshot_history","Журнал операций снимков",snapshotJournalSupported);
         if(!snapshotJournalSupported){var pending=Theme.Label("Журнал снимков станет доступен после обновления службы отчётов.",9,Theme.Muted);body.Controls.Add(pending);}
         redact.Margin=new Padding(0,12,0,10);body.Controls.Add(redact);
-        var warning=Theme.Label("Проверь отчёт перед публикацией: в тексте и на скриншоте могут быть\nличные данные. Скриншот не маскируется. Отправка — только вручную.",10,Theme.Muted);
+        var warning=Theme.Label("Проверь отчёт перед публикацией: в тексте и на скриншоте могут быть личные данные. Скриншот не маскируется. Отправка — только вручную.",10,Theme.Yellow);
         warning.Margin=new Padding(0,0,0,16);body.Controls.Add(warning);
         var buttons=Theme.Flow();
         save=Theme.Button("Сохранить отчёт…",()=>Export(),true);
         buttons.Controls.Add(save);buttons.Controls.Add(Theme.Button("Открыть GitHub Issues",AlphaIntegration.OpenIssues));
-        result.MaximumSize=new Size(690,0);result.Margin=new Padding(0,12,0,8);body.Controls.Add(result);
-        body.Padding=Padding.Empty;Theme.AuxiliaryDialog(this,new ScrollSurface(body),buttons,title.Text,"Описание проблемы и локальный отчёт","ОТЧЁТ ДЛЯ ПОДДЕРЖКИ");title.Dispose();
-        body.SizeChanged+=(sender,args)=>{int width=Math.Max(1,body.ClientSize.Width-body.Padding.Horizontal);machine.Width=description.Width=width;result.MaximumSize=warning.MaximumSize=instruction.MaximumSize=new Size(width,0);};
+        result.MaximumSize=new Size(690,0);result.UseMnemonic=false;result.Margin=Padding.Empty;body.Controls.Add(result);
+        body.Padding=Padding.Empty;var scroll=new ScrollSurface(body);
+        Theme.AuxiliaryDialog(this,scroll,buttons,"Помочь улучшить QemuM","Описание проблемы и локальный отчёт","ОТЧЁТ ДЛЯ ПОДДЕРЖКИ");
+        body.SizeChanged+=(sender,args)=>{
+            int width=Math.Max(1,body.ClientSize.Width-body.Padding.Horizontal);
+            machine.Width=description.Width=width;
+            foreach(Control item in body.Controls)if(item is Label||item is CheckBox)item.MaximumSize=new Size(width,0);
+        };
+        result.TextChanged+=(sender,args)=>{scroll.PerformLayout();scroll.ScrollOffset=scroll.ScrollBar.Maximum;};
         FormClosing+=(sender,args)=>{if(collecting)args.Cancel=true;};
     }
     void AddSection(Control parent,string key,string text,bool available=true){
-        var box=new CheckBox{Text=text,AutoSize=true,Checked=false,Enabled=available,Margin=new Padding(0,5,0,5)};
+        var box=new CheckBox{Text=text,AutoSize=true,Checked=false,Enabled=available,Margin=new Padding(0,3,0,3)};
         sections.Add(key,box);parent.Controls.Add(box);
     }
     async void Export(){
-        if(collecting||main.Busy||main.Backend==null){result.Text="Дождись завершения текущей операции менеджера.";return;}
+        if(collecting||main.Busy||main.Backend==null){result.ForeColor=Theme.Yellow;result.Text="Дождись завершения текущей операции менеджера.";return;}
         string[] selected=sections.Where(pair=>pair.Value.Enabled&&pair.Value.Checked).Select(pair=>pair.Key).ToArray();
-        if(machine.SelectedIndex<0||selected.Length==0){result.Text="Выбери VM и хотя бы один раздел.";return;}
+        if(machine.SelectedIndex<0||selected.Length==0){result.ForeColor=Theme.Yellow;result.Text="Выбери VM и хотя бы один раздел.";return;}
         using(var dialog=new SaveFileDialog{Filter="ZIP-отчёт|*.zip",FileName="QemuM-report-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".zip",OverwritePrompt=true}){
             if(dialog.ShowDialog(this)!=DialogResult.OK)return;
-            if(File.Exists(dialog.FileName)){result.Text="Выбери новое имя: существующий файл не будет заменён.";return;}
+            if(File.Exists(dialog.FileName)){result.ForeColor=Theme.Yellow;result.Text="Выбери новое имя: существующий файл не будет заменён.";return;}
             var args=J.O("name",names[machine.SelectedIndex],"sections",selected,"redact",redact.Checked,"description",description.Text,"path",dialog.FileName);
-            collecting=true;main.Busy=true;save.Enabled=false;result.Text="Собираю выбранные данные…";
+            collecting=true;main.Busy=true;save.Enabled=false;result.ForeColor=Theme.Muted;result.Text="Собираю выбранные данные…";
             try{
                 object response=await Task.Run(()=>main.Backend.Call("support_export",args));
                 int errors=J.D(J.V(response,"errors")).Count;
+                result.ForeColor=errors>0?Theme.Yellow:Theme.Green;
                 result.Text="Сохранено: "+J.S(response,"path")+(errors>0?"\nЧасть данных недоступна; причины записаны в report.json.":"")+"\nПроверь ZIP перед отправкой.";
-            }catch(Exception error){result.Text=error.Message;}
+            }catch(Exception error){result.ForeColor=Theme.Red;result.Text=error.Message;}
             finally{collecting=false;main.Busy=false;save.Enabled=true;}
         }
     }
@@ -111,6 +119,22 @@ sealed class FaqEntry {
     public readonly string Category,Question,Answer;
     public FaqEntry(string category,string question,string answer){Category=category;Question=question;Answer=answer;}
     public override string ToString(){return Question;}
+}
+
+sealed class FaqQuestionList : ThemedList {
+    public FaqQuestionList(){ItemHeight=52;}
+    protected override void DrawItem(Graphics graphics,int index,Rectangle bounds,bool active){
+        DrawSelection(graphics,index,bounds,active);
+        string text=Convert.ToString(Items[index]);
+        const TextFormatFlags flags=TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.PreserveGraphicsClipping|TextFormatFlags.TextBoxControl;
+        int pad=(int)Math.Round(13*RowScale),width=Math.Max(1,bounds.Width-2*pad);
+        using(var font=UiTypography.Gdi(12*RowScale)){
+            int height=TextRenderer.MeasureText(graphics,text,font,new Size(width,Int32.MaxValue),flags).Height;
+            height=Math.Max(1,Math.Min(height+(int)Math.Ceiling(3*RowScale),bounds.Height-(int)Math.Ceiling(6*RowScale)));
+            var area=new Rectangle(bounds.Left+pad,bounds.Top+(bounds.Height-height)/2,width,height);
+            TextRenderer.DrawText(graphics,text,font,area,!Enabled?Theme.Disabled:active?Theme.OnSelected:Theme.Text,flags|TextFormatFlags.EndEllipsis);
+        }
+    }
 }
 
 sealed class FaqWindow : MotionDialog {
@@ -169,19 +193,20 @@ sealed class FaqWindow : MotionDialog {
     };
     readonly FieldInput search=Theme.Input();
     readonly ThemedSelector category=new ThemedSelector();
-    readonly ThemedList questions=Theme.ListBox();
+    readonly ThemedList questions=new FaqQuestionList();
     readonly ThemedEditor answer=Theme.Editor();
     readonly Label count=Theme.Label("",10,Theme.Muted);
     public FaqWindow(){
         Text="FAQ · QemuM";Theme.Form(this,1080,760);MinimumSize=new Size(800,580);
-        search.AccessibleName="Поиск по вопросам и ответам FAQ";category.AccessibleName="Тема FAQ";questions.AccessibleName="Вопросы FAQ";answer.AccessibleName="Ответ на выбранный вопрос";
+        search.AccessibleName="Поиск по вопросам и ответам FAQ";search.Placeholder="Поиск по справке";search.SearchIcon=true;
+        category.AccessibleName="Тема FAQ";questions.AccessibleName="Вопросы FAQ";answer.AccessibleName="Ответ на выбранный вопрос";
         var content=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(24)};
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.Absolute,54));content.RowStyles.Add(new RowStyle(SizeType.AutoSize));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        var toolbar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2};toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,65));toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,35));search.Margin=new Padding(0,0,12,8);toolbar.Controls.Add(search,0,0);toolbar.Controls.Add(category,1,0);content.Controls.Add(toolbar,0,0);content.Controls.Add(count,0,1);
+        var toolbar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=Padding.Empty};toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,65));toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,35));search.Margin=new Padding(0,0,12,12);category.Margin=new Padding(0,0,0,12);toolbar.Controls.Add(search,0,0);toolbar.Controls.Add(category,1,0);content.Controls.Add(toolbar,0,0);content.Controls.Add(count,0,1);
         category.Items.Add("Все темы");foreach(string item in Entries.Select(entry=>entry.Category).Distinct())category.Items.Add(item);category.SelectedIndex=0;
         var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=new Padding(0,12,0,0)};body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,40));body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,60));questions.Dock=DockStyle.Fill;questions.Margin=new Padding(0,0,16,0);answer.ReadOnly=true;body.Controls.Add(questions,0,0);body.Controls.Add(answer,1,0);content.Controls.Add(body,0,2);
         var buttons=Theme.Flow();var close=Theme.Button("Закрыть",Close);buttons.Controls.Add(close);CancelButton=close;
-        Theme.AuxiliaryDialog(this,content,buttons,"Ответы на вопросы","Поиск по вопросам и ответам · работает без интернета");
+        Theme.AuxiliaryDialog(this,content,buttons,"Ответы на вопросы","Поиск по вопросам и ответам · работает без интернета","СПРАВКА");
         search.TextChanged+=(sender,args)=>Filter();category.SelectedIndexChanged+=(sender,args)=>Filter();questions.SelectedIndexChanged+=(sender,args)=>ShowAnswer();
         KeyPreview=true;KeyDown+=(sender,args)=>{if(args.Control&&args.KeyCode==Keys.F){search.Focus();args.Handled=true;}};Shown+=(sender,args)=>search.Focus();Filter();
     }

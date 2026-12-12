@@ -57,6 +57,27 @@ sealed class BootstrapPathField : UserControl {
 sealed class BootstrapButton : Button {
     public BootstrapButton(){FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);Cursor=Cursors.Hand;}
     protected override void OnPaint(PaintEventArgs e){
+#if QEMUM_UPDATER
+        if(FindForm() is UpdateForm){
+            bool primary=BackColor==Theme.Accent;
+            bool hover=Enabled&&ClientRectangle.Contains(PointToClient(Cursor.Position));
+            bool down=hover&&(Control.MouseButtons&MouseButtons.Left)!=0;
+            Color fill=!Enabled?Theme.Card:!hover?BackColor:
+                primary?(down?Theme.AccentPressed:Theme.AccentHover):(down?Theme.Pressed:Theme.Hover);
+            var rect=new Rectangle(0,0,Math.Max(1,Width-1),Math.Max(1,Height-1));
+            e.Graphics.Clear(Parent.BackColor);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var shape=BootstrapCard.Shape(rect,7))
+            using(var brush=new SolidBrush(fill)){
+                e.Graphics.FillPath(brush,shape);
+                if(Theme.HighContrast)using(var line=new Pen(ForeColor))e.Graphics.DrawPath(line,shape);
+            }
+            if(Focused&&ShowFocusCues)using(var shape=BootstrapCard.Shape(Rectangle.Inflate(rect,-3,-3),5))
+                using(var focus=new Pen(primary?Theme.OnAccent:Theme.Focus,2))e.Graphics.DrawPath(focus,shape);
+            TextRenderer.DrawText(e.Graphics,Text,Font,rect,Enabled?ForeColor:Theme.Disabled,
+                TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding);
+            return;
+        }
+#endif
         e.Graphics.Clear(Parent==null?BootstrapUI.Bg:Parent.BackColor);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         var bounds=new Rectangle(0,0,Width-1,Height-1);
@@ -78,8 +99,18 @@ sealed class ComponentProgress : Panel {
         title.Text=name;title.Dock=DockStyle.Top;detail.Text="Ожидает";detail.ForeColor=BootstrapUI.Muted;detail.Dock=DockStyle.Fill;
         Controls.Add(detail);Controls.Add(title);Controls.Add(bar);
     }
+#if QEMUM_UPDATER
+    internal void ApplyUpdatePalette(){
+        BackColor=Theme.Panel;title.ForeColor=Theme.Text;detail.ForeColor=Theme.Muted;
+        bar.BackColor=Theme.Line;bar.ForeColor=Theme.Accent;
+    }
+#endif
     protected override void OnPaintBackground(PaintEventArgs e){e.Graphics.Clear(Parent==null?BootstrapUI.Bg:Parent.BackColor);}
-    protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;var r=new Rectangle(0,0,Width-1,Height-1);using(var path=new GraphicsPath()){int d=16;path.AddArc(0,0,d,d,180,90);path.AddArc(r.Right-d,0,d,d,270,90);path.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);path.AddArc(0,r.Bottom-d,d,d,90,90);path.CloseFigure();using(var fill=new SolidBrush(BootstrapUI.Panel))e.Graphics.FillPath(fill,path);using(var pen=new Pen(BootstrapUI.Line))e.Graphics.DrawPath(pen,path);}}
+    protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);
+#if QEMUM_UPDATER
+        if(FindForm() is UpdateForm){e.Graphics.Clear(BackColor);return;}
+#endif
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;var r=new Rectangle(0,0,Width-1,Height-1);using(var path=new GraphicsPath()){int d=16;path.AddArc(0,0,d,d,180,90);path.AddArc(r.Right-d,0,d,d,270,90);path.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);path.AddArc(0,r.Bottom-d,d,d,90,90);path.CloseFigure();using(var fill=new SolidBrush(BootstrapUI.Panel))e.Graphics.FillPath(fill,path);using(var pen=new Pen(BootstrapUI.Line))e.Graphics.DrawPath(pen,path);}}
     public void Report(string phase,long done=0,long? total=null){
         if(total.HasValue&&total.Value>0){
             bar.Style=ProgressBarStyle.Continuous;bar.Value=(int)Math.Min(1000,done*1000.0/total.Value);
@@ -97,8 +128,14 @@ sealed class BootstrapProgress : Control {
     public BootstrapProgress(){DoubleBuffered=true;animation.Tick+=(sender,args)=>{offset=(offset+8)%Math.Max(1,Width+Width/3);Invalidate();};}
     protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);animation.Enabled=Visible&&style==ProgressBarStyle.Marquee;}
     protected override void OnPaint(PaintEventArgs e){
+#if QEMUM_UPDATER
+        bool updater=FindForm() is UpdateForm;
+        e.Graphics.Clear(updater?BackColor:BootstrapUI.Card);
+        using(var fill=new SolidBrush(updater?ForeColor:BootstrapUI.Accent)){
+#else
         e.Graphics.Clear(BootstrapUI.Card);
         using(var fill=new SolidBrush(BootstrapUI.Accent)){
+#endif
             if(style==ProgressBarStyle.Marquee)e.Graphics.FillRectangle(fill,offset-Width/3,0,Width/3,Height);
             else e.Graphics.FillRectangle(fill,0,0,Width*value/1000,Height);
         }
@@ -121,6 +158,17 @@ sealed class BootstrapHeader : Control {
     protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);bool enabled=true;try{SystemParametersInfo(0x1042,0,out enabled,0);}catch(EntryPointNotFoundException){}motion.Enabled=Visible&&enabled&&!compact;}
     protected override void Dispose(bool disposing){if(disposing)motion.Dispose();base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);var g=e.Graphics;var state=g.Save();g.ScaleTransform(scale,scale);float width=Width/scale,height=Height/scale;g.SmoothingMode=SmoothingMode.AntiAlias;
+#if QEMUM_UPDATER
+        if(FindForm() is UpdateForm){
+            g.Clear(Theme.Bg);
+            using(var font=UiTypography.Make(10,600))using(var ink=new SolidBrush(Theme.Link))
+                g.DrawString("QemuM  /  ALPHA",font,ink,0,14);
+            using(var font=UiTypography.Make(29,800))using(var ink=new SolidBrush(Theme.Text))
+                g.DrawString(title,font,ink,-2,36);
+            using(var line=new Pen(Theme.Line))g.DrawLine(line,0,height-1,width,height-1);
+            g.Restore(state);return;
+        }
+#endif
         if(compact){
             using(var path=BootstrapCard.Shape(new RectangleF(0,0,width-1,height-1),16)){
                 using(var fill=new LinearGradientBrush(new RectangleF(0,0,width,height),ColorTranslator.FromHtml("#eee5d8"),BootstrapUI.Bg,15F))g.FillPath(fill,path);
@@ -146,6 +194,9 @@ sealed class BootstrapCard : Panel {
         path.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);path.AddArc(r.Left,r.Bottom-d,d,d,90,90);path.CloseFigure();return path;
     }
     protected override void OnPaintBackground(PaintEventArgs e){
+#if QEMUM_UPDATER
+        if(FindForm() is UpdateForm){e.Graphics.Clear(BackColor);return;}
+#endif
         e.Graphics.Clear(Parent==null?BootstrapUI.Bg:Parent.BackColor);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         if(Width<2||Height<2)return;

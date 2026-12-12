@@ -10,37 +10,43 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 // Presentation only. No VM operations, persistence, process discovery or timers.
-static class Theme {
-    public static readonly Color Bg=Hex("#F4F1EA"), Panel=Hex("#ece8df"), Card=Hex("#e4dfd6"), Field=Hex("#f7f5ef"),
-        Text=Hex("#141210"), Muted=Hex("#777065"), Accent=Hex("#FF3B00"), Line=Hex("#c6c0b4"),
-        Green=Hex("#5f7245"), Red=Hex("#ae4a24"), Yellow=Hex("#b36b00");
-    static Color Hex(string value){return ColorTranslator.FromHtml(value);}
+static partial class Theme {
     public static Color VmColor(object row){try{return ColorTranslator.FromHtml(J.S(J.V(row,"data"),"ui_color","#65C7FF"));}catch(ArgumentException){return Accent;}}
     public static string State(string value){switch(value){case "running":return "Работает";case "paused":return "На паузе";case "stopped":return "Выключена";case "prelaunch":return "Запускается";case "shutdown":return "Выключается";case "saved":return "Сохранена";case "error":return "Ошибка запуска";case "starting":return "Запускается";case "stopping":return "Выключается";case "mixed":return "Смешанное";case "empty":return "Пустой стенд";case "checking":return "Проверяется…";case "recovery-required":return "Нужна проверка снимков";case "no-qmp":return "Запущена · нет QMP";default:return "Состояние неизвестно";}}
     public static Color StateColor(string value){return value=="running"?Green:value=="stopped"?Muted:new[]{"paused","prelaunch","shutdown","checking"}.Contains(value)?Yellow:Red;}
     public static void Form(Form form,int width,int height,bool topLevel=true,Color? iconColor=null){
-        form.BackColor=Bg;form.ForeColor=Text;form.Font=MotionPaint.Font("Segoe UI",12);form.AutoScaleMode=AutoScaleMode.Dpi;
+        Attach(form);form.Font=MotionPaint.Font("Segoe UI",12);form.AutoScaleMode=AutoScaleMode.Dpi;
         form.ClientSize=new Size(width,height);form.MinimumSize=new Size(Math.Min(width,740),Math.Min(height,520));form.StartPosition=FormStartPosition.CenterScreen;
-        form.HandleCreated+=(sender,args)=>Caption(form);
         if(topLevel){
             var icon=Icon(iconColor??Accent);
             form.Icon=icon;
-            form.Disposed+=(sender,args)=>icon.Dispose();
+            EventHandler updateIcon=(sender,args)=>{
+                if(form.IsDisposed||form.Disposing)return;
+                var old=icon;icon=Icon(iconColor??Accent);form.Icon=icon;old.Dispose();
+            };
+            Changed+=updateIcon;
+            form.Disposed+=(sender,args)=>{Changed-=updateIcon;icon.Dispose();};
             new DialogEntrance(form,form is MotionDialog);
         }
         if(Program.TestMode){form.StartPosition=FormStartPosition.Manual;form.Location=new Point(-2400,-1600);}
     }
-    public static void Caption(Form form){
-        if(!form.IsHandleCreated)return;
-        try{int dark=0,caption=ColorTranslator.ToWin32(Bg),text=ColorTranslator.ToWin32(Text),border=ColorTranslator.ToWin32(Line);
-            DwmSetWindowAttribute(form.Handle,20,ref dark,4);DwmSetWindowAttribute(form.Handle,35,ref caption,4);DwmSetWindowAttribute(form.Handle,36,ref text,4);DwmSetWindowAttribute(form.Handle,34,ref border,4);
+    public static bool Caption(Form form){
+        if(!form.IsHandleCreated)return false;
+        try{int dark=IsDark&&!HighContrast?1:0,caption=HighContrast?-1:ColorTranslator.ToWin32(Bg),
+            text=HighContrast?-1:ColorTranslator.ToWin32(Text),border=HighContrast?-1:ColorTranslator.ToWin32(Line);
+            if(DwmSetWindowAttribute(form.Handle,20,ref dark,4)!=0)DwmSetWindowAttribute(form.Handle,19,ref dark,4);
+            int cap=DwmSetWindowAttribute(form.Handle,35,ref caption,4);
+            int ink=DwmSetWindowAttribute(form.Handle,36,ref text,4);
+            DwmSetWindowAttribute(form.Handle,34,ref border,4);
+            return cap==0 && ink==0;
         }catch(DllNotFoundException){}catch(EntryPointNotFoundException){}
+        return false;
     }
     [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
     [DllImport("user32.dll")]static extern bool DestroyIcon(IntPtr icon);
-    public static Icon Icon(Color color){using(var bitmap=new Bitmap(32,32)){using(var graphics=Graphics.FromImage(bitmap))using(var fill=new SolidBrush(color))using(var ink=new SolidBrush(Bg))using(var font=UiTypography.Points(17F,FontStyle.Bold)){graphics.Clear(Color.Transparent);graphics.FillEllipse(fill,2,2,28,28);graphics.DrawString("Q",font,ink,4,1);}IntPtr handle=bitmap.GetHicon();try{return (Icon)System.Drawing.Icon.FromHandle(handle).Clone();}finally{DestroyIcon(handle);}}}
+    public static Icon Icon(Color color){using(var bitmap=new Bitmap(32,32)){using(var graphics=Graphics.FromImage(bitmap))using(var fill=new SolidBrush(color))using(var ink=new SolidBrush(color==Accent?OnAccent:color.GetBrightness()<.5?Color.White:Color.Black))using(var font=UiTypography.Points(17F,FontStyle.Bold)){graphics.Clear(Color.Transparent);graphics.FillEllipse(fill,2,2,28,28);graphics.DrawString("Q",font,ink,4,1);}IntPtr handle=bitmap.GetHicon();try{return (Icon)System.Drawing.Icon.FromHandle(handle).Clone();}finally{DestroyIcon(handle);}}}
     public static Label Label(string text,int size=10,Color? color=null,bool bold=false){return new Label{Text=text,AutoSize=true,ForeColor=color??Text,Font=MotionPaint.Font("Arial",size,bold?FontStyle.Bold:FontStyle.Regular),Margin=new Padding(0,0,0,8),BackColor=Color.Transparent};}
-    public static Button Button(string text,Action action,bool primary=false,bool danger=false){var button=new PolarButton{Text=text,Primary=primary,Danger=danger,AutoSize=true,MinimumSize=new Size(0,36),Padding=new Padding(15,10,15,10),BackColor=primary?Accent:MotionPaint.Hex("#e9e2d7"),ForeColor=primary?Color.White:danger?MotionPaint.Hex("#c3340a"):MotionPaint.Hex("#332d25"),Font=MotionPaint.Font("Segoe UI",11),Margin=new Padding(0,0,8,0)};button.Click+=(sender,args)=>action();return button;}
+    public static Button Button(string text,Action action,bool primary=false,bool danger=false){var button=new PolarButton{Text=text,Primary=primary,Danger=danger,AutoSize=true,MinimumSize=new Size(0,36),Padding=new Padding(15,10,15,10),BackColor=primary?Accent:Theme.ButtonFill,ForeColor=primary?OnAccent:danger?Red:Text,Font=MotionPaint.Font("Segoe UI",11),Margin=new Padding(0,0,8,0)};button.Click+=(sender,args)=>action();return button;}
     public static FieldInput Input(string value=""){return new FieldInput{Text=value};}
     public static ThemedSelector Combo(params string[] items){var box=new ThemedSelector();box.Items.AddRange(items);if(items.Length>0)box.SelectedIndex=0;return box;}
     public static NumberInput Number(int value,int min,int max){return new NumberInput(value,min,max);}
@@ -51,7 +57,7 @@ static class Theme {
     }
     public static void Dialog(Control host,Control content,Control buttons,string title,string subtitle,string eyebrow="",bool compact=false){
         if(content is TableLayoutPanel&&content.Tag is int)content=FieldsView((TableLayoutPanel)content);
-        content.Dock=DockStyle.Fill;buttons.Dock=DockStyle.Bottom;buttons.BackColor=MotionPaint.Hex("#f1ece3");buttons.Padding=new Padding(30,16,22,16);content.Padding=new Padding(30,26,30,26);
+        content.Dock=DockStyle.Fill;buttons.Dock=DockStyle.Bottom;buttons.BackColor=Theme.Surface;buttons.Padding=new Padding(30,16,22,16);content.Padding=new Padding(30,26,30,26);
         var actions=buttons as FlowLayoutPanel;if(actions!=null){var ordered=actions.Controls.Cast<Control>().ToArray();actions.FlowDirection=FlowDirection.RightToLeft;for(int i=0;i<ordered.Length;i++)actions.Controls.SetChildIndex(ordered[i],ordered.Length-1-i);}
         Control header;
         if(compact){var layout=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=1,RowCount=2,Padding=new Padding(24,16,24,8),BackColor=Bg};var heading=Label(title,18,null,true);var detail=Label(subtitle,9,Muted);layout.Controls.Add(heading,0,0);layout.Controls.Add(detail,0,1);layout.SizeChanged+=(sender,args)=>{int width=Math.Max(1,layout.ClientSize.Width-layout.Padding.Horizontal);heading.MaximumSize=detail.MaximumSize=new Size(width,0);};header=layout;}
@@ -62,7 +68,7 @@ static class Theme {
     }
     public static void AuxiliaryDialog(Form form,Control content,Control buttons,string title,string subtitle,string eyebrow="ПАРАМЕТРЫ",bool compact=false){
         Dialog(form,content,buttons,title,subtitle,eyebrow);
-        var header=form.Controls.OfType<ReferenceHeader>().Single();Action fit=()=>{float available=Math.Max(100,header.Width-85),size=38,width;using(var path=MotionPaint.TextPath(title,size,-size*.078F,out width,800))if(width>available)size=Math.Max(24,size*available/width);header.Compact(title.Split(' ')[0].ToUpperInvariant(),size);};header.SizeChanged+=(s,e)=>fit();fit();
+        var header=form.Controls.OfType<ReferenceHeader>().SingleOrDefault();if(header!=null){Action fit=()=>{float available=Math.Max(100,header.Width-85),size=38,width;using(var path=MotionPaint.TextPath(title,size,-size*.032F,out width,800))if(width>available)size=Math.Max(24,size*available/width);header.Compact(title.Split(' ')[0].ToUpperInvariant(),size);};header.SizeChanged+=(s,e)=>fit();fit();}
         StyleAuxiliary(content);StyleAuxiliary(buttons);content.Padding=new Padding(24);buttons.Padding=new Padding(24,16,24,16);
         var actions=buttons as FlowLayoutPanel;if(actions!=null){actions.AutoSize=true;actions.AutoSizeMode=AutoSizeMode.GrowAndShrink;actions.WrapContents=true;}
     }
@@ -81,7 +87,7 @@ static class Theme {
     public static void SettingsDialog(Form form,PageDeck tabs,Control buttons,string title,string subtitle,bool create){
         var batch=new[]{(Control)form,tabs}.Concat(Descendants(tabs)).Distinct().ToArray();foreach(var control in batch)control.SuspendLayout();
         try{
-        var flow=buttons as FlowLayoutPanel;if(flow!=null){var order=flow.Controls.Cast<Control>().ToArray();foreach(var control in order)flow.Controls.SetChildIndex(control,0);flow.Dock=DockStyle.Right;flow.AutoSize=false;flow.Padding=Padding.Empty;flow.FlowDirection=FlowDirection.LeftToRight;flow.WrapContents=false;flow.Width=218;flow.Height=39;foreach(Button button in flow.Controls){button.Font=UiTypography.Make(9,500);button.AutoSize=false;button.MinimumSize=Size.Empty;button.Size=new Size(105,37);button.Margin=new Padding(0,0,8,0);button.Padding=new Padding(10,8,10,8);}if(flow.Controls.Count>0)flow.Controls[flow.Controls.Count-1].Margin=Padding.Empty;}
+        var flow=buttons as FlowLayoutPanel;if(flow!=null){var order=flow.Controls.Cast<Control>().ToArray();foreach(var control in order)flow.Controls.SetChildIndex(control,0);flow.Dock=DockStyle.Right;flow.AutoSize=false;flow.Padding=Padding.Empty;flow.FlowDirection=FlowDirection.LeftToRight;flow.WrapContents=false;flow.Width=248;flow.Height=41;foreach(Button button in flow.Controls){button.Font=UiTypography.Make(9,500);button.AutoSize=false;button.MinimumSize=Size.Empty;button.Size=new Size(120,39);button.Margin=new Padding(0,0,8,0);button.Padding=new Padding(10,8,10,8);}if(flow.Controls.Count>0)flow.Controls[flow.Controls.Count-1].Margin=Padding.Empty;}
         var footer=new BufferedPanel{Height=71};footer.Controls.Add(buttons);
         Dialog(form,tabs,footer,title,subtitle,create?"СОЗДАНИЕ МАШИНЫ":"ПАРАМЕТРЫ МАШИНЫ");footer.Padding=new Padding(30,15,30,15);tabs.Padding=Padding.Empty;tabs.SettingsPresentation();
         var header=form.Controls.OfType<ReferenceHeader>().Single();header.Compact(create?"CREATE":"SETTINGS");
@@ -121,7 +127,7 @@ static class Theme {
         block.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         bool hasTitle=!String.IsNullOrEmpty(title);
         if(hasTitle) {
-            var label=Label(title,11,MotionPaint.Hex("#736854"));
+            var label=Label(title,11,Muted);
             label.Margin=new Padding(0,0,0,7);
             block.Controls.Add(label,0,0);
         }
@@ -187,14 +193,16 @@ static class Theme {
 sealed class ToggleButton : CheckBox {
     public ToggleButton(){Appearance=Appearance.Button;AutoSize=true;MinimumSize=new Size(130,40);Padding=new Padding(12,8,12,8);Margin=new Padding(0,0,10,8);FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;Cursor=Cursors.Hand;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);}
     protected override void OnCheckedChanged(EventArgs e){base.OnCheckedChanged(e);Invalidate();}
-    protected override void OnPaint(PaintEventArgs e){e.Graphics.Clear(Parent==null?Theme.Bg:Parent.BackColor);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;Color fill=Checked?Theme.Accent:Theme.Card,ink=Checked?Theme.Bg:Theme.Text;if(!Enabled){fill=Theme.Panel;ink=Theme.Muted;}using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),7))using(var brush=new SolidBrush(fill))e.Graphics.FillPath(brush,path);var bounds=new Rectangle(Padding.Left,Padding.Top,Math.Max(1,Width-Padding.Horizontal),Math.Max(1,Height-Padding.Vertical));TextRenderer.DrawText(e.Graphics,Text,Font,bounds,ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(ClientRectangle,-5,-5),ink,fill);}
+    protected override void OnPaint(PaintEventArgs e){e.Graphics.Clear(Parent==null?Theme.Bg:Parent.BackColor);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;Color fill=Checked?Theme.Accent:Theme.Card,ink=Checked?Theme.OnAccent:Theme.Text;if(!Enabled){fill=Theme.Panel;ink=Theme.Muted;}using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),7))using(var brush=new SolidBrush(fill))e.Graphics.FillPath(brush,path);var bounds=new Rectangle(Padding.Left,Padding.Top,Math.Max(1,Width-Padding.Horizontal),Math.Max(1,Height-Padding.Vertical));TextRenderer.DrawText(e.Graphics,Text,Font,bounds,ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(ClientRectangle,-5,-5),ink,fill);}
 }
 
 class PolarButton : Button {
     float scale=1;protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);UpdateShape();}
     bool hover,pressed;float hoverFrom,hoverAmount,hoverTarget;readonly System.Diagnostics.Stopwatch hoverTime=new System.Diagnostics.Stopwatch();public bool Primary,Danger,Quiet,NavigationSelected,NavigationMode;public string SideLabel;int cornerRadius=-1;public int CornerRadius{get{return cornerRadius;}set{if(cornerRadius==value)return;cornerRadius=value;UpdateShape();Invalidate();}}public string IconName,TrailingIcon;
     internal Func<float> NavigationAmount;
-    int EffectiveRadius{get{return CornerRadius<0?Height/2:(int)(CornerRadius*scale);}}
+    protected bool Hovered {get{return hover;}}
+    protected bool IsPressed {get{return pressed;}}
+    int EffectiveRadius{get{return Math.Min(Height/2,(int)((CornerRadius<0?7:CornerRadius)*scale));}}
     void UpdateShape(){if(Region!=null){var previous=Region;Region=null;previous.Dispose();}}
 
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);UpdateShape();}
@@ -204,7 +212,10 @@ class PolarButton : Button {
     public override Size GetPreferredSize(Size proposed){var measured=TextRenderer.MeasureText(Text,Font,new Size(proposed.Width>Padding.Horizontal?proposed.Width-Padding.Horizontal:Int32.MaxValue,Int32.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);return new Size(Math.Max(MinimumSize.Width,measured.Width+Padding.Horizontal+2+(String.IsNullOrEmpty(IconName)?0:(int)(21*scale))+(String.IsNullOrEmpty(TrailingIcon)?0:(int)(18*scale))),Math.Max(MinimumSize.Height,measured.Height+Padding.Vertical+2));}
     protected override void OnMouseEnter(EventArgs e){hover=true;Transition();base.OnMouseEnter(e);}
     protected override void OnMouseLeave(EventArgs e){hover=pressed=false;Transition();base.OnMouseLeave(e);}
-    protected override void OnMouseDown(MouseEventArgs e){pressed=true;Invalidate();base.OnMouseDown(e);}
+    protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Space){pressed=true;Invalidate();}base.OnKeyDown(e);}
+    protected override void OnKeyUp(KeyEventArgs e){pressed=false;Invalidate();base.OnKeyUp(e);}
+    protected override void OnLostFocus(EventArgs e){pressed=false;Invalidate();base.OnLostFocus(e);}
+    protected override void OnMouseDown(MouseEventArgs e){pressed=e.Button==MouseButtons.Left;Invalidate();base.OnMouseDown(e);}
     protected override void OnMouseUp(MouseEventArgs e){pressed=false;Invalidate();base.OnMouseUp(e);}
     protected override void OnClick(EventArgs e){
         pressed=hover=false;hoverAmount=hoverFrom=hoverTarget=0;AnimationClock.Cancel(this);
@@ -214,18 +225,33 @@ class PolarButton : Button {
         Color background=Parent==null?Theme.Bg:Parent.BackColor;
         if(Parent==null)e.Graphics.Clear(background);else{var saved=e.Graphics.Save();e.Graphics.TranslateTransform(-Left,-Top);using(var parentPaint=new PaintEventArgs(e.Graphics,new Rectangle(Left,Top,Width,Height))){InvokePaintBackground(Parent,parentPaint);InvokePaint(Parent,parentPaint);}e.Graphics.Restore(saved);}
         if(background.A==0)background=Theme.Bg;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        var bounds=new Rectangle(0,0,Math.Max(1,Width-1),Math.Max(1,Height-1));Color fill=Primary?Theme.Accent:Danger?MotionPaint.Mix(background,Theme.Accent,.043F):BackColor;
-        Color border=Primary?Theme.Accent:Danger?MotionPaint.Mix(background,Theme.Accent,.314F):MotionPaint.Hex("#c5baaa"),ink=ForeColor;
-        if(Enabled&&hoverAmount>0){Color destination=Primary?MotionPaint.Hex("#df3400"):MotionPaint.Hex("#ded4c5");fill=MotionPaint.Mix(fill,destination,hoverAmount);border=MotionPaint.Mix(border,Primary?destination:MotionPaint.Hex("#aa9982"),hoverAmount);}
-        if(!Enabled){fill=MotionPaint.Mix(background,fill,.35F);ink=MotionPaint.Mix(background,ink,.35F);border=MotionPaint.Mix(background,border,.35F);}
-        if(Quiet){fill=background;border=background;}if(NavigationSelected){fill=MotionPaint.Hex("#e7dac8");border=MotionPaint.Hex("#c8a67b");}else if(NavigationMode){fill=hover?MotionPaint.Hex("#e9e2d7"):background;border=hover?MotionPaint.Hex("#d2c5b2"):background;}
+        var bounds=new Rectangle(0,0,Math.Max(1,Width-1),Math.Max(1,Height-1));
+        Color fill=Quiet||NavigationMode?background:BackColor,ink=ForeColor;
+        if(Danger){fill=background;ink=Theme.Red;}
+        if(Primary){fill=Theme.Accent;ink=Theme.OnAccent;}
+        if(Enabled&&hoverAmount>0){
+            var over=Primary?Theme.AccentHover:Theme.Hover;
+            if(BackColor==Theme.Text&&!Primary){over=Theme.Muted;ink=Theme.Bg;}
+            fill=MotionPaint.Mix(fill,over,hoverAmount);
+        }
+        if(pressed&&Enabled)fill=Primary?Theme.AccentPressed:Theme.Pressed;
+        if(NavigationSelected){fill=Theme.Selected;ink=Theme.OnSelected;}
+        if(!Enabled){fill=Quiet?background:Theme.Card;ink=Theme.Disabled;}
+        Color border=Theme.HighContrast?ink:fill;
         int radius=EffectiveRadius;using(var path=Drawing.Rounded(bounds,radius))using(var brush=new SolidBrush(fill))using(var pen=new Pen(border)){e.Graphics.FillPath(brush,path);e.Graphics.DrawPath(pen,path);}
         int offset=Enabled&&pressed?1:Enabled&&hover?-1:0;var textBounds=new Rectangle(Padding.Left,Padding.Top+offset,Math.Max(1,Width-Padding.Horizontal),Math.Max(1,Height-Padding.Vertical));
         if(!String.IsNullOrEmpty(IconName)){int icon=(int)((String.IsNullOrEmpty(Text)?16:14)*scale);int left=String.IsNullOrEmpty(Text)?(Width-icon)/2:textBounds.Left;ReferenceIcons.Draw(e.Graphics,IconName,new RectangleF(left,(Height-icon)/2+offset,icon,icon),ink);textBounds.X+=icon+(int)(7*scale);textBounds.Width=Math.Max(1,textBounds.Width-icon-(int)(7*scale));}
         if(!String.IsNullOrEmpty(TrailingIcon)){int icon=(int)(14*scale);ReferenceIcons.Draw(e.Graphics,TrailingIcon,new RectangleF(Width-Padding.Right-icon,(Height-icon)/2+offset,icon,icon),ink);textBounds.Width=Math.Max(1,textBounds.Width-icon-(int)(4*scale));}
-        if(NavigationSelected)using(var brush=new SolidBrush(MotionPaint.Mix(fill,Theme.Accent,NavigationAmount==null?1:NavigationAmount())))e.Graphics.FillRectangle(brush,1,6,2,Math.Max(1,Height-12));if(!String.IsNullOrEmpty(SideLabel)){using(var font=MotionPaint.Font("Courier New",9))TextRenderer.DrawText(e.Graphics,SideLabel,font,new Rectangle(NavigationMode?8:Width-32,0,20,Height),Theme.Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.Right);if(NavigationMode)textBounds.X+=24;textBounds.Width=Math.Max(1,textBounds.Width-24);}
-        var flags=TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter;if(TextAlign==ContentAlignment.MiddleLeft||TextAlign==ContentAlignment.TopLeft)flags|=TextFormatFlags.Left;else flags|=TextFormatFlags.HorizontalCenter;
-        if(NavigationMode){string[] lines=Text=="Конфигурация JSON"?new[]{"Конфигурация","JSON"}:new[]{Text};float y=(Height-lines.Length*14.5F*scale)/2;foreach(string line in lines){float length;using(var path=MotionPaint.TextPath(line,9.5F*scale,-.045F*9.5F*scale,out length,500))using(var brush=new SolidBrush(ink)){var boundsGlyph=path.GetBounds();using(var transform=new Matrix()){transform.Translate(textBounds.Left,y-boundsGlyph.Top+2*scale);path.Transform(transform);}e.Graphics.FillPath(brush,path);}y+=14.5F*scale;}}else TextRenderer.DrawText(e.Graphics,Text,Font,textBounds,ink,flags);if(Focused&&ShowFocusCues)using(var pen=new Pen(Theme.Accent,2))using(var focus=Drawing.Rounded(Rectangle.Inflate(bounds,-3,-3),Math.Max(2,radius-3)))e.Graphics.DrawPath(pen,focus);
+        if(NavigationSelected)using(var brush=new SolidBrush(MotionPaint.Mix(fill,Theme.HighContrast?ink:Theme.Focus,NavigationAmount==null?1:NavigationAmount())))e.Graphics.FillRectangle(brush,1,6,2,Math.Max(1,Height-12));if(!String.IsNullOrEmpty(SideLabel)){
+            int numberWidth=(int)Math.Ceiling(23*scale),gap=(int)Math.Ceiling(6*scale);
+            using(var font=UiTypography.Gdi(9*scale))
+                TextRenderer.DrawText(e.Graphics,SideLabel,font,new Rectangle(NavigationMode?gap:Width-gap-numberWidth,0,numberWidth,Height),
+                    NavigationSelected?ink:Theme.Muted,TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.NoPadding);
+            if(NavigationMode)textBounds.X+=numberWidth+gap;
+            textBounds.Width=Math.Max(1,textBounds.Width-numberWidth-gap);
+        }
+        var flags=TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding;if(TextAlign==ContentAlignment.MiddleLeft||TextAlign==ContentAlignment.TopLeft)flags|=TextFormatFlags.Left;else flags|=TextFormatFlags.HorizontalCenter;
+        if(NavigationMode){string[] lines=Text=="Конфигурация JSON"?new[]{"Конфигурация","JSON"}:new[]{Text};float y=(Height-lines.Length*14.5F*scale)/2;foreach(string line in lines){float length;using(var path=MotionPaint.TextPath(line,9.5F*scale,-.045F*9.5F*scale,out length,500))using(var brush=new SolidBrush(ink)){var boundsGlyph=path.GetBounds();using(var transform=new Matrix()){transform.Translate(textBounds.Left,y-boundsGlyph.Top+2*scale);path.Transform(transform);}e.Graphics.FillPath(brush,path);}y+=14.5F*scale;}}else TextRenderer.DrawText(e.Graphics,Text,Font,textBounds,ink,flags);if(Focused&&ShowFocusCues)using(var pen=new Pen(Primary?Theme.OnAccent:Theme.Focus,Math.Max(2,2*scale)))using(var focus=Drawing.Rounded(Rectangle.Inflate(bounds,-3,-3),Math.Max(2,radius-3)))e.Graphics.DrawPath(pen,focus);
     }
 }
 
@@ -235,7 +261,7 @@ sealed class PageView : BufferedPanel {
 
 sealed class ResourceSummary : UserControl {
     readonly Label memory=Theme.Label("—",14),cores=Theme.Label("—",14),profile=Theme.Label("—",14);
-    readonly ToolTip profileTip=new ToolTip();
+    readonly ToolTip profileTip=Theme.ToolTip();
     public ResourceSummary(){Size=new Size(650,80);BackColor=Theme.Bg;Margin=new Padding(0);var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3,RowCount=2,Padding=new Padding(0,12,0,8)};
         for(int index=0;index<3;index++)table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,33.333F));
         table.RowStyles.Add(new RowStyle(SizeType.Absolute,22));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
@@ -307,8 +333,8 @@ sealed class PageDeck : UserControl {
             selected.BringToFront();
             foreach(Button button in navigation.Controls.OfType<Button>()) {
                 bool active=Object.ReferenceEquals(button.Tag,value);
-                button.BackColor=active?MotionPaint.Hex("#e7dac8"):MotionPaint.Hex("#e9e2d7");((PolarButton)button).NavigationSelected=active;
-                button.ForeColor=active?Theme.Text:Theme.Muted;if(active)selectionMotion.Start(navigation,button,switching);button.Invalidate();
+                button.BackColor=active?Theme.Selected:Theme.ButtonFill;((PolarButton)button).NavigationSelected=active;
+                button.ForeColor=active?Theme.OnSelected:Theme.Muted;if(active)selectionMotion.Start(navigation,button,switching);button.Invalidate();
             }
             ResumeLayout();
             if(restoreFocus)pageFocus.Restore(value);
@@ -331,9 +357,9 @@ sealed class PageDeck : UserControl {
         Controls.Add(navigationScroll);
     }
     public void SettingsPresentation(){
-        content.BackColor=Theme.Bg;content.Padding=new Padding(23,22,23,26);navigationScroll.Width=179;navigationScroll.Padding=new Padding(10,20,0,20);navigationScroll.BackColor=navigation.BackColor=MotionPaint.Hex("#f1ece3");
-        var kicker=Theme.Label("РАЗДЕЛЫ\nПАРАМЕТРОВ",8,Theme.Muted);kicker.AutoSize=false;kicker.Size=new Size(155,58);kicker.Margin=new Padding(0,0,0,13);kicker.Paint+=(s,e)=>{using(var pen=new Pen(MotionPaint.Hex("#c9c0b3")))e.Graphics.DrawLine(pen,0,kicker.Height-1,kicker.Width,kicker.Height-1);};navigation.Controls.Add(kicker);navigation.Controls.SetChildIndex(kicker,0);
-        foreach(Button button in navigation.Controls.OfType<Button>()){var page=(PageView)button.Tag;var polar=(PolarButton)button;polar.NavigationMode=true;polar.SideLabel=(Pages.IndexOf(page)+1).ToString("00");button.Size=new Size(155,44);button.Padding=new Padding(7,9,7,9);button.Font=UiTypography.Make(9.5F,500);button.Margin=new Padding(0,0,0,7);button.BackColor=navigation.BackColor;}
+        content.BackColor=Theme.Bg;content.Padding=new Padding(23,22,23,26);navigationScroll.Width=190;navigationScroll.Padding=new Padding(10,20,0,20);navigationScroll.BackColor=navigation.BackColor=Theme.Surface;
+        var kicker=Theme.Label("РАЗДЕЛЫ\nПАРАМЕТРОВ",8,Theme.Muted);kicker.AutoSize=false;kicker.Size=new Size(165,54);kicker.Margin=new Padding(0,0,0,13);kicker.Paint+=(s,e)=>{using(var pen=new Pen(Theme.Line))e.Graphics.DrawLine(pen,0,kicker.Height-1,kicker.Width,kicker.Height-1);};navigation.Controls.Add(kicker);navigation.Controls.SetChildIndex(kicker,0);
+        foreach(Button button in navigation.Controls.OfType<Button>()){var page=(PageView)button.Tag;var polar=(PolarButton)button;polar.NavigationMode=true;polar.SideLabel=(Pages.IndexOf(page)+1).ToString("00");button.Size=new Size(165,44);button.Padding=new Padding(7,9,7,9);button.Font=UiTypography.Make(9.5F,500);button.Margin=new Padding(0,0,0,7);button.BackColor=navigation.BackColor;}
         BackColor=Theme.Bg;
     }
     void AddPage(PageView page) {
@@ -348,7 +374,7 @@ sealed class PageDeck : UserControl {
         button.Height=Math.Max(40,textSize.Height+button.Padding.Vertical+2);button.SizeChanged+=(s,e)=>{if(((PolarButton)button).NavigationMode)return;int h=TextRenderer.MeasureText(button.Text,button.Font,new Size(Math.Max(1,button.Width-button.Padding.Horizontal),Int32.MaxValue),TextFormatFlags.WordBreak).Height+button.Padding.Vertical+2;if(button.Height!=Math.Max(40,h))button.Height=Math.Max(40,h);};
         button.MinimumSize=Size.Empty;
         button.Margin=new Padding(0,0,0,8);
-        button.BackColor=MotionPaint.Hex("#e9e2d7");
+        button.BackColor=Theme.ButtonFill;
         button.ForeColor=Theme.Muted;
         navigation.Controls.Add(button);
         if(new[]{"Resources","Storage","Display","Appearance"}.Contains(page.Text))((PolarButton)button).SideLabel=page.Text=="Resources"?"01":page.Text=="Storage"?"02":page.Text=="Display"?"03":"04";

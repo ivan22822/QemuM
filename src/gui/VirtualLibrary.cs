@@ -13,14 +13,28 @@ sealed class VirtualLibraryPanel : FlowLayoutPanel,IVirtualScrollContent {
  readonly Dictionary<string,string> versions=new Dictionary<string,string>(StringComparer.Ordinal);
  sealed class Measurement{internal string Version;internal int Width,Height;}
  readonly Dictionary<string,Measurement> measurements=new Dictionary<string,Measurement>(StringComparer.Ordinal);
- readonly Font machineFont=UiTypography.Make(11,400),standFont=UiTypography.Make(11,500);
+ Font rowFont=UiTypography.Make(11,500);
+ internal float RowScale=1F;
  List<VirtualLibraryRow> model=new List<VirtualLibraryRow>();int[] positions=new int[1];int measuredWidth=-1,viewportHeight,viewportOffset;bool arranging,virtualMode,measureQueued;
  internal Action ViewportChanged;internal string SelectedKey;
  public bool VirtualMode{get{return virtualMode;}}
  internal int ModelCount{get{return model.Count;}}
  internal VirtualLibraryPanel(){DoubleBuffered=true;AutoSize=true;WrapContents=false;FlowDirection=FlowDirection.TopDown;Dock=DockStyle.Top;Margin=Padding.Empty;Padding=Padding.Empty;AccessibleRole=AccessibleRole.List;TabStop=true;}
- internal int MachineHeight(string label,int width){int text=TextRenderer.MeasureText(label,machineFont,new Size(Math.Max(10,width-58),0),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height;return 36+Math.Max(21,text);}
- internal int StandHeight(string text,int width,bool child){int padding=child?46:59;int measured=TextRenderer.MeasureText(text,standFont,new Size(Math.Max(1,width-padding-1),Int32.MaxValue),TextFormatFlags.WordBreak).Height;return Math.Max(40,measured+18);}
+ internal int MachineHeight(string label,int width){return LibraryCard.MeasureHeight(label,rowFont,width,RowScale);}
+ protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
+  if((specified&BoundsSpecified.Width)!=0&&factor.Width>0&&Math.Abs(factor.Width-1F)>.001F){
+   RowScale*=factor.Width;
+   var previous=rowFont;rowFont=UiTypography.Gdi(11*RowScale,500);previous.Dispose();
+   measurements.Clear();measuredWidth=-1;
+  }
+  base.ScaleControl(factor,specified);
+ }
+ int Px(int units){return (int)Math.Round(units*RowScale);}
+ internal int StandHeight(string text,int width,bool child){
+  int padding=child?Px(36)+Px(10):Px(44)+Px(15);
+  int measured=TextRenderer.MeasureText(text,rowFont,new Size(Math.Max(1,width-padding-1),Int32.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height;
+  return Math.Max(Px(40),measured+2*Px(8)+2);
+ }
  internal void SetRows(IEnumerable<VirtualLibraryRow> rows){
   if(!virtualMode){foreach(Control control in Controls.Cast<Control>().ToArray())control.Dispose();Controls.Clear();shown.Clear();versions.Clear();}
   virtualMode=true;AutoSize=false;model=rows.ToList();var keys=new HashSet<string>(model.Select(row=>row.Key),StringComparer.Ordinal);foreach(string key in measurements.Keys.Where(key=>!keys.Contains(key)).ToArray())measurements.Remove(key);measuredWidth=-1;PerformLayout();if(Parent!=null&&Parent.Parent!=null)Parent.Parent.PerformLayout();
@@ -106,5 +120,5 @@ sealed class VirtualLibraryPanel : FlowLayoutPanel,IVirtualScrollContent {
   public override AccessibleStates State{get{return AccessibleStates.Selectable|AccessibleStates.Focusable|(panel.SelectedKey==key?AccessibleStates.Selected:AccessibleStates.None)|(Bounds.IsEmpty?AccessibleStates.Offscreen:AccessibleStates.None)|(Row!=null&&Row.Expanded!=null?(Row.Expanded()?AccessibleStates.Expanded:AccessibleStates.Collapsed):AccessibleStates.None);}}
   public override void DoDefaultAction(){if(panel.IsDisposed)return;if(panel.InvokeRequired)panel.BeginInvoke((Action)(()=>panel.EnsureKeyVisible(key,true)));else panel.EnsureKeyVisible(key,true);}
  }
- protected override void Dispose(bool disposing){if(disposing){machineFont.Dispose();standFont.Dispose();}base.Dispose(disposing);}
+ protected override void Dispose(bool disposing){base.Dispose(disposing);if(disposing)rowFont.Dispose();}
 }

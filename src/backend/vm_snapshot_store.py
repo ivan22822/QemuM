@@ -49,6 +49,8 @@ def operation_lock(root, name, disks=()):
     with ExitStack() as stack:
         stack.enter_context(vm_lock(root, '__snapshot-domain'))
         stack.enter_context(vm_lock(root, name))
+        from vm_nic_hotplug import vm_guard
+        vm_guard(root,name)
         for key in sorted(set(disks)):
             stack.enter_context(vm_lock(root, '__snapshot-disk-' + key))
         yield

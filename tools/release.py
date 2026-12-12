@@ -30,6 +30,8 @@ def compile_launcher(output, main, sources, resources=()):
             '/reference:System.Web.Extensions.dll', '/reference:System.IO.Compression.dll',
             '/reference:System.IO.Compression.FileSystem.dll',
             '/win32manifest:' + str(GUI / 'app.manifest')]
+    if any(Path(source).name == 'Launcher.cs' for source in sources):
+        args.extend(('/define:QEMUM_UPDATER', str(GUI / 'ThemePalette.cs')))
     icon = ROOT / 'build' / 'tools' / 'app.ico'
     if icon.is_file():
         args.append('/win32icon:' + str(icon))

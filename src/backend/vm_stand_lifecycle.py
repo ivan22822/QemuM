@@ -38,6 +38,7 @@ def reconcile(runtime,key,revision,confirm):
         if row['revision']!=revision:raise Conflict('Определение изменилось. Открой стенд заново.')
         for name in sorted(row['members']):locks.enter_context(runtime.host.lock(name))
         journal=runtime._journal(key);states={};issues=[]
+        runtime._nic_reconcile(key,row,journal)
         for name in row['members']:
             try:
                 actual=runtime.host.identity(name,runtime.host.config(name))
@@ -97,6 +98,8 @@ def remove(runtime,key,revision,confirm):
     if confirm!=key:raise ValueError('Подтверди удаление выбранной папки стенда.')
     with exclusive(runtime,key):
         idle(runtime,key)
+        from vm_nic_hotplug import guard
+        guard(runtime._journal(key))
         for token,value in list(runtime.plans.items()):
             if value['key']==key and not value['used']:runtime.discard(token)
         return runtime.store.remove(key,revision)
