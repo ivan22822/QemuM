@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
+# Keep unittest discovery ahead of the same-named tools/test_stands.py.
+sys.path.append(str(Path(__file__).resolve().parents[2]/'tools'))
 import ci_plan as plan
 import ci_release as release
 
