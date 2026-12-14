@@ -147,12 +147,11 @@ sealed class LaunchSettingsUi {
     internal readonly ThemedEditor Extra=Theme.Editor();
     internal readonly AdapterList List=new AdapterList();
     internal readonly PageView NetworkPage,ExtraPage,HelpPage;
-    internal readonly List<object> Adapters=new List<object>();readonly Label hint=Theme.Label("",10,Theme.Muted);readonly FlowLayoutPanel networkButtons=Theme.Flow();
+    internal readonly List<object> Adapters=new List<object>();readonly Label hint=Theme.Label("",10,Theme.Muted);readonly FlowLayoutPanel netPanel=Theme.Flow(true),networkButtons=Theme.Flow();
     Dictionary<string,object> source;string normalizedExtra;bool initialized;string[] warnings=new string[0];
     public LaunchSettingsUi(MainWindow main,Form owner,PageDeck tabs,Func<Dictionary<string,object>> context,Action ensureVisual=null){
         this.main=main;this.owner=owner;this.tabs=tabs;this.context=context;this.ensureVisual=ensureVisual;
         NetworkPage=new PageView("Сеть");ExtraPage=new PageView("Аргументы QEMU");HelpPage=new PageView("Справка QEMU");
-        var netPanel=Theme.Flow(true);
         var netTop=Theme.Flow(true);netTop.Dock=DockStyle.None;hint.MaximumSize=new Size(720,0);hint.Margin=new Padding(0,0,0,24);netTop.Controls.Add(hint);
         networkButtons.Dock=DockStyle.None;networkButtons.Padding=new Padding(0,22,0,0);
         networkButtons.Controls.Add(Theme.Button("Добавить адаптер",()=>Safe(Add),true));networkButtons.Controls.Add(Theme.Button("Изменить",()=>Safe(Edit)));networkButtons.Controls.Add(Theme.Button("Удалить",()=>Safe(Remove),false,true));
@@ -161,11 +160,16 @@ sealed class LaunchSettingsUi {
         selectionHint.Dock=DockStyle.None;selectionHint.Margin=new Padding(0,16,0,0);
         List.Dock=DockStyle.None;List.Margin=Padding.Empty;List.Size=new Size(700,List.RowsHeight);
         netPanel.Controls.Add(netTop);netPanel.Controls.Add(List);netPanel.Controls.Add(networkButtons);netPanel.Controls.Add(selectionHint);
-        netPanel.Layout+=(s,e)=>{if(List.Height!=List.RowsHeight)List.Height=List.RowsHeight;};
+        netPanel.Layout+=(s,e)=>{int rowsHeight=List.RowsHeight;if(List.Height!=rowsHeight)List.Height=rowsHeight;};
         netPanel.SizeChanged+=(s,e)=>{
             int width=Math.Max(1,netPanel.ClientSize.Width);
-            List.Width=width;
-            selectionHint.MaximumSize=networkButtons.MaximumSize=hint.MaximumSize=new Size(width,0);
+            var max=new Size(width,0);
+            if(List.Width==width&&hint.MaximumSize==max)return;
+            netPanel.SuspendLayout();
+            try{
+                if(List.Width!=width)List.Width=width;
+                if(hint.MaximumSize!=max)selectionHint.MaximumSize=networkButtons.MaximumSize=hint.MaximumSize=max;
+            }finally{netPanel.ResumeLayout(true);}
         };
         NetworkPage.Controls.Add(new ScrollSurface(netPanel));
         List.ConfigureRequested+=(sender,args)=>Safe(Edit);
@@ -207,13 +211,35 @@ sealed class LaunchSettingsUi {
         result["extra_args"]=ArgText.Parse(Extra.Text);result["network_adapters"]=Adapters.ToArray();return result;
     }
     void Render(){
-        hint.Text="Изменения применятся при следующем запуске. Пустой список отключает автоматическую сеть.\r\nДля работающей ВМ открой «Стенды → Временная карта». Вне стенда горячее добавление недоступно.";
-        if(warnings.Length>0)hint.Text+=Environment.NewLine+String.Join(Environment.NewLine,warnings);
-        int previous=List.SelectedIndex;List.BeginUpdate();
-        try{List.Items.Clear();var displayed=Adapters.ToArray();
-        foreach(object item in displayed){string type=J.S(item,"type","user");string mode=type=="user"?"NAT":type=="socket"?(J.S(item,"mode")=="mcast"?"MCAST ":"TCP ")+J.S(item,"mode","ручной"):type.ToUpperInvariant();var row=new AdapterRow(new[]{J.S(item,"id"),mode,J.S(item,"model"),J.S(item,"mac","Авто"),type=="user"?J.S(item,"net","10.0.2.0/24"):type=="tap"?J.S(item,"ifname"):J.S(item,"address")+":"+J.N(item,"port")});List.Items.Add(row);}
-        List.Height=List.RowsHeight;if(List.Items.Count>0)List.SelectedIndex=Math.Max(0,Math.Min(previous,List.Items.Count-1));
+        string nextHint="Изменения применятся при следующем запуске. Пустой список отключает автоматическую сеть.\r\nДля работающей ВМ открой «Стенды → Временная карта». Вне стенда горячее добавление недоступно.";
+        if(warnings.Length>0)nextHint+=Environment.NewLine+String.Join(Environment.NewLine,warnings);
+        bool hadFocus=List.Focused;
+        int previous=List.SelectedIndex;
+        var displayed=Adapters.Select(item=>{
+            string type=J.S(item,"type","user");
+            string mode=type=="user"?"NAT":type=="socket"?(J.S(item,"mode")=="mcast"?"MCAST ":"TCP ")+J.S(item,"mode","ручной"):type.ToUpperInvariant();
+            return (object)new AdapterRow(new[]{J.S(item,"id"),mode,J.S(item,"model"),J.S(item,"mac","Авто"),type=="user"?J.S(item,"net","10.0.2.0/24"):type=="tap"?J.S(item,"ifname"):J.S(item,"address")+":"+J.N(item,"port")});
+        }).ToArray();
+        List.BeginUpdate();
+        try{
+            if(List.Items.Count==displayed.Length){
+                for(int i=0;i<displayed.Length;i++)List.Items[i]=displayed[i];
+            }else{
+                List.Items.Clear();
+                foreach(object row in displayed)List.Items.Add(row);
+            }
+            int target=displayed.Length==0?-1:Math.Max(0,Math.Min(previous<0?0:previous,displayed.Length-1));
+            if(List.SelectedIndex!=target)List.SelectedIndex=target;
         }finally{List.EndUpdate();}
+        int rowsHeight=List.RowsHeight;
+        if(hint.Text!=nextHint||List.Height!=rowsHeight){
+            netPanel.SuspendLayout();
+            try{
+                if(hint.Text!=nextHint)hint.Text=nextHint;
+                if(List.Height!=rowsHeight)List.Height=rowsHeight;
+            }finally{netPanel.ResumeLayout(true);}
+        }
+        if(hadFocus&&!List.Focused&&List.CanFocus)List.Focus();
     }
     void Add(){
         if(ensureVisual!=null)ensureVisual();context();

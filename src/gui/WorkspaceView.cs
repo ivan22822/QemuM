@@ -199,7 +199,7 @@ sealed class ScrollSurface : BufferedPanel, IMessageFilter {
         Control target=Control.FromHandle(WindowFromPoint(Cursor.Position))??Control.FromHandle(message.HWnd);
         for(Control current=target;current!=null;current=current.Parent){
             if(current is ScrollSurface&&((ScrollSurface)current).ScrollBar.Visible){if(current!=this)return false;Wheel(this,new HandledMouseEventArgs(MouseButtons.None,0,0,0,unchecked((short)((long)message.WParam>>16))));return true;}
-            if(current is TextBoxBase||current is ThemedList)return false;
+            if(current is TextBoxBase||(current is ThemedList&&((ThemedList)current).Scrollable))return false;
         }return false;
     }
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);Application.AddMessageFilter(this);}
@@ -742,34 +742,100 @@ sealed class NightMenuRenderer : ToolStripProfessionalRenderer {
     }
 }
 
-sealed class LaunchModeSelector : PolarButton {
+sealed class LaunchModeSelector : PolarButton, IThemeAware {
+    static readonly string[] Modes={"Обычный запуск","Запуск из снимка"};
     int selected=-1;
+    float modeScale=1F;
+    float ModeScale{get{return Math.Max(DeviceDpi/96F,modeScale);}}
     public event EventHandler SelectedIndexChanged;
     public int SelectedIndex {
         get{return selected;}
         set{
             if(value<0||value>1)throw new ArgumentOutOfRangeException("value");
             if(value==selected)return;selected=value;
-            Text=value==1?"Запуск из снимка":"Обычный запуск";
-            Primary=value==1;BackColor=Theme.ButtonFill;ForeColor=value==1?Theme.OnAccent:Theme.Text;
+            Text=Modes[value];
+            ApplyModeTheme();
             AccessibleDescription=Text+". Переключить на "+(value==1?"обычный запуск":"запуск со снимка")+".";
             modeTip.SetToolTip(this,AccessibleDescription);Invalidate();
             if(SelectedIndexChanged!=null)SelectedIndexChanged(this,EventArgs.Empty);
         }
     }
     readonly ToolTip modeTip=Theme.ToolTip();
+    void ApplyModeTheme(){
+        Primary=selected==1;
+        BackColor=Theme.ButtonFill;
+        ForeColor=selected==1?Theme.OnAccent:Theme.Text;
+    }
+    public void RefreshTheme(){ApplyModeTheme();Invalidate();}
+    void SwitchGeometry(out int trackW,out int trackH,out int rightPad,out int gap,out int leftPad,out int vPad){
+        float s=ModeScale;
+        int targetH=Height>0?Height:(int)Math.Round(36*s);
+        trackH=Math.Min(Math.Max(12,targetH-10),Math.Max(16,(int)Math.Round(18*s)));
+        trackW=trackH*2;
+        rightPad=Math.Max(8,(int)Math.Round(10*s));
+        gap=Math.Max(8,(int)Math.Round(10*s));
+        leftPad=Math.Max(10,(int)Math.Round(12*s));
+        vPad=Math.Max(5,(int)Math.Round(6*s));
+    }
+    void UpdateMetrics(){
+        int trackW,trackH,rightPad,gap,leftPad,vPad;
+        SwitchGeometry(out trackW,out trackH,out rightPad,out gap,out leftPad,out vPad);
+        var next=new Padding(leftPad,vPad,rightPad+trackW+gap,vPad);
+        if(Padding!=next)Padding=next;
+    }
+    void EnsureFits(){
+        UpdateMetrics();
+        var pref=GetPreferredSize(Size.Empty);
+        if(Width<pref.Width||Height<pref.Height)Size=new Size(Math.Max(Width,pref.Width),Math.Max(Height,pref.Height));
+    }
+    protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
+        modeScale*=factor.Width;
+        base.ScaleControl(factor,specified);
+        EnsureFits();
+    }
+    protected override void OnDpiChangedAfterParent(EventArgs e){
+        base.OnDpiChangedAfterParent(e);
+        EnsureFits();
+    }
+    protected override void OnFontChanged(EventArgs e){
+        base.OnFontChanged(e);
+        UpdateMetrics();
+    }
+    public override Size GetPreferredSize(Size proposed){
+        UpdateMetrics();
+        const TextFormatFlags single=TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
+        int textW=0,textH=0;
+        foreach(string label in Modes){
+            var measured=TextRenderer.MeasureText(label,Font,Size.Empty,single);
+            if(measured.Width>textW)textW=measured.Width;
+            if(measured.Height>textH)textH=measured.Height;
+        }
+        float s=ModeScale;
+        return new Size(Math.Max(MinimumSize.Width,Math.Max((int)Math.Round(194*s),textW+Padding.Horizontal+6)),
+            Math.Max(MinimumSize.Height,Math.Max((int)Math.Round(34*s),textH+Padding.Vertical+2)));
+    }
     protected override void Dispose(bool disposing){if(disposing&&modeTip!=null)modeTip.Dispose();base.Dispose(disposing);}
     protected override void OnPaint(PaintEventArgs e){
+        UpdateMetrics();
         base.OnPaint(e);
-        int h=Math.Max(12,Height/2),w=h*2,x=Width-w-h/2,y=(Height-h)/2;
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        if(!Primary&&!Theme.HighContrast&&Width>2&&Height>2){
+            int radius=Math.Min(Height/2,(int)Math.Round(7*ModeScale));
+            using(var outline=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),radius))
+            using(var pen=new Pen(Theme.Line))e.Graphics.DrawPath(pen,outline);
+        }
+        int trackW,trackH,rightPad,gap,leftPad,vPad;
+        SwitchGeometry(out trackW,out trackH,out rightPad,out gap,out leftPad,out vPad);
+        int x=Width-rightPad-trackW,y=(Height-trackH)/2;
         Color track=Enabled?(selected==1?Theme.OnAccent:Theme.Muted):Theme.Disabled;
         Color thumb=selected==1?Theme.Accent:Theme.Bg;
-        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        using(var path=Drawing.Rounded(new Rectangle(x,y,w,h),h/2))
+        using(var path=Drawing.Rounded(new Rectangle(x,y,trackW,trackH),trackH/2))
         using(var brush=new SolidBrush(track))e.Graphics.FillPath(brush,path);
-        using(var brush=new SolidBrush(thumb))e.Graphics.FillEllipse(brush,x+2+selected*(w-h),y+2,h-4,h-4);
+        int inset=Math.Max(2,(int)Math.Round(2*ModeScale));
+        int knob=Math.Max(4,trackH-inset*2);
+        using(var brush=new SolidBrush(thumb))e.Graphics.FillEllipse(brush,x+inset+selected*(trackW-trackH),y+inset,knob,knob);
     }
-    public LaunchModeSelector(){AutoSize=false;Size=new Size(202,36);MinimumSize=new Size(194,34);Font=UiTypography.Make(10,500);Padding=new Padding(10,7,52,7);Margin=Padding.Empty;AccessibleName="Режим запуска машины";SelectedIndex=0;}
+    public LaunchModeSelector(){AutoSize=false;TextAlign=ContentAlignment.MiddleLeft;Font=UiTypography.Make(10,500);MinimumSize=new Size(194,34);Margin=Padding.Empty;AccessibleName="Режим запуска машины";UpdateMetrics();SelectedIndex=0;Size=GetPreferredSize(Size.Empty);}
     protected override void OnClick(EventArgs e){SelectedIndex=selected==1?0:1;base.OnClick(e);}
 }
 

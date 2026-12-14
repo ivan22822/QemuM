@@ -362,10 +362,23 @@ class ThemedList : UserControl {
     readonly SlimScrollBar bar=new SlimScrollBar { Dock=DockStyle.Right };
     readonly SelectionMotion selectionMotion=new SelectionMotion();
     protected float SelectionAmount{get{return selectionMotion.Amount(this);}}
-    int selected=-1,itemHeight=44,updateDepth;bool rangeDirty,selectionDirty;
+    int selected=-1,itemHeight=44,updateDepth;bool rangeDirty,selectionDirty;string lastTip;
+    internal bool Scrollable{get{return bar.Maximum>0;}}
+    void InvalidateRow(int index){
+        if(index<0||index>=Items.Count)return;
+        int top=HeaderHeight+index*ItemHeight-bar.Value;
+        if(top+ItemHeight<=HeaderHeight||top>=Height)return;
+        Invalidate(new Rectangle(0,top,ContentWidth,ItemHeight));
+    }
     public void BeginUpdate(){updateDepth++;}
     public void EndUpdate(){if(updateDepth==0)throw new InvalidOperationException("BeginUpdate is required.");if(--updateDepth!=0)return;bool changed=selectionDirty;selectionDirty=false;if(rangeDirty){rangeDirty=false;UpdateRange();}EnsureSelectionVisible();Invalidate();if(changed&&SelectedIndexChanged!=null)SelectedIndexChanged(this,EventArgs.Empty);}
-    void SelectionChanged(){if(updateDepth>0){selectionDirty=true;return;}EnsureSelectionVisible();Invalidate();if(SelectedIndexChanged!=null)SelectedIndexChanged(this,EventArgs.Empty);}
+    void SelectionChanged(int previous=-1,bool full=true){
+        if(updateDepth>0){selectionDirty=true;return;}
+        int before=bar.Value;
+        EnsureSelectionVisible();
+        if(bar.Value==before){if(full)Invalidate();else{InvalidateRow(previous);InvalidateRow(selected);}}
+        if(SelectedIndexChanged!=null)SelectedIndexChanged(this,EventArgs.Empty);
+    }
     void EnsureSelectionVisible(){if(selected<0)return;int top=selected*ItemHeight;if(top<bar.Value)bar.Value=top;if(top+ItemHeight>bar.Value+Height-HeaderHeight)bar.Value=top+ItemHeight-(Height-HeaderHeight);}
     public ItemCollection Items { get;private set; }
     public event EventHandler SelectedIndexChanged;
@@ -378,9 +391,11 @@ class ThemedList : UserControl {
         get { return selected; }
         set {
             if(value< -1||value>=Items.Count)throw new ArgumentOutOfRangeException("value");
-            if(value==selected)return;selected=value;
-            selectionMotion.Start(this,this,AnimateSelection&&updateDepth==0&&Focused&&value>=0);
-            SelectionChanged();
+            if(value==selected)return;
+            int previous=selected;selected=value;
+            bool animate=AnimateSelection&&updateDepth==0&&Focused&&value>=0;
+            selectionMotion.Start(this,this,animate);
+            SelectionChanged(previous,animate);
         }
     }
     protected virtual bool AnimateSelection {get{return true;}}
@@ -433,11 +448,16 @@ class ThemedList : UserControl {
     }
     void SetHover(int index){
         if(hoverIndex==index)return;
+        int previous=hoverIndex;
         hoverIndex=index;
         string tip=index<0?null:RowHint(index);
-        if(rowTip==null&&!String.IsNullOrEmpty(tip))rowTip=Theme.ToolTip();
-        if(rowTip!=null)rowTip.SetToolTip(this,tip);
-        Invalidate();
+        if(tip!=lastTip){
+            lastTip=tip;
+            if(rowTip==null&&!String.IsNullOrEmpty(tip))rowTip=Theme.ToolTip();
+            if(rowTip!=null)rowTip.SetToolTip(this,tip);
+        }
+        InvalidateRow(previous);
+        InvalidateRow(index);
     }
     protected override void OnMouseMove(MouseEventArgs e){
         base.OnMouseMove(e);
@@ -445,15 +465,16 @@ class ThemedList : UserControl {
         SetHover(row<Items.Count?row:-1);
     }
     protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);SetHover(-1);}
-    protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
-    protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
+    protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);InvalidateRow(selected);}
+    protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);InvalidateRow(selected);}
     protected override void Dispose(bool disposing){
         if(disposing&&rowTip!=null){rowTip.Dispose();rowTip=null;}
         base.Dispose(disposing);
     }
     protected override void OnMouseDown(MouseEventArgs e) {
-        base.OnMouseDown(e);if(e.Button!=MouseButtons.Left||e.Y<HeaderHeight)return;Focus();
-        int index=(e.Y-HeaderHeight+bar.Value)/ItemHeight;if(index<Items.Count)SelectedIndex=index;
+        base.OnMouseDown(e);if(e.Button!=MouseButtons.Left||e.Y<HeaderHeight)return;
+        if(!Focused)Focus();
+        int index=(e.Y-HeaderHeight+bar.Value)/ItemHeight;if(index>=0&&index<Items.Count)SelectedIndex=index;
     }
     protected override void OnMouseWheel(MouseEventArgs e) { bar.ScrollWheel(e.Delta);base.OnMouseWheel(e); }
     protected override bool IsInputKey(Keys keyData) { return new[]{Keys.Up,Keys.Down,Keys.Home,Keys.End,Keys.PageUp,Keys.PageDown}.Contains(keyData&Keys.KeyCode)||base.IsInputKey(keyData); }
@@ -518,7 +539,7 @@ sealed class AdapterList : ThemedList {
             int height=bounds.Height;
             if(compact){
                 int middle=Math.Min(width,Math.Max((int)(151*scale),width*40/100));
-                int left=(width-middle)*45/100,half=height/2;
+                int left=Math.Min(Math.Max(0,width-middle),Math.Max((int)(84*scale),(width-middle)*45/100)),half=height/2;
                 cell(0,0,0,left,half);cell(1,0,half,left,height-half);
                 cell(2,left,0,middle,half);cell(3,left,half,middle,height-half);
                 cell(4,left+middle,0,width-left-middle,height);

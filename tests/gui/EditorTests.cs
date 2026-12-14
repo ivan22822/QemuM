@@ -38,6 +38,43 @@ static class EditorTests {
                 SendMessage(list.Handle,0x100,new IntPtr((int)Keys.End),IntPtr.Zero);Check(list.SelectedIndex==79,"topic list supports keyboard navigation to the last row");
                 list.Items.Clear();Check(list.SelectedIndex==-1&&list.SelectedItem==null,"filter reset clears list selection safely");form.Close();
             }
+            using(var form=new Form()){
+                Theme.Form(form,640,420);
+                var panel=Theme.Flow(true);
+                var adapters=new AdapterList{Dock=DockStyle.None,Width=560};
+                adapters.Items.Add(new AdapterRow(new[]{"net0","NAT","virtio-net-pci","52:54:00:11:22:33","10.0.2.0/24"}));
+                adapters.Items.Add(new AdapterRow(new[]{"net1","MCAST","e1000e","52:54:00:11:22:44","239.192.1.1:20100"}));
+                adapters.Items.Add(new AdapterRow(new[]{"net2","TAP","rtl8139","52:54:00:11:22:55","tap-stand0"}));
+                adapters.Height=adapters.RowsHeight;
+                panel.Controls.Add(adapters);
+                var surface=new ScrollSurface(panel);
+                form.Controls.Add(surface);form.Show();form.Activate();Application.DoEvents();
+                int headerH=adapters.RowsHeight-3*adapters.ItemHeight;
+                int y0=headerH+adapters.ItemHeight/2,y1=headerH+adapters.ItemHeight+adapters.ItemHeight/2;
+                SendMessage(adapters.Handle,0x201,new IntPtr(1),new IntPtr((y0<<16)|40));
+                SendMessage(adapters.Handle,0x202,IntPtr.Zero,new IntPtr((y0<<16)|40));
+                Application.DoEvents();
+                Check(adapters.SelectedIndex==0,"click selects first adapter row");
+                var rects=new List<Rectangle>();
+                InvalidateEventHandler track=(s,e)=>rects.Add(e.InvalidRect);
+                adapters.Invalidated+=track;
+                try{
+                    SendMessage(adapters.Handle,0x201,new IntPtr(1),new IntPtr((y0<<16)|40));
+                    SendMessage(adapters.Handle,0x202,IntPtr.Zero,new IntPtr((y0<<16)|40));
+                    Check(adapters.SelectedIndex==0&&rects.Count==0,"re-clicking selected adapter row avoids redundant repaint");
+                    SendMessage(adapters.Handle,0x200,IntPtr.Zero,new IntPtr((y1<<16)|40));
+                    Check(rects.Count>0&&rects.All(r=>r.Top>=headerH&&r.Height<=adapters.ItemHeight),"hover invalidates only affected adapter rows");
+                    rects.Clear();
+                    SendMessage(adapters.Handle,0x201,new IntPtr(1),new IntPtr((y1<<16)|40));
+                    SendMessage(adapters.Handle,0x202,IntPtr.Zero,new IntPtr((y1<<16)|40));
+                    Check(adapters.SelectedIndex==1&&rects.Count>0&&rects.All(r=>r.Top>=headerH&&r.Height<=adapters.ItemHeight),"switching adapter row avoids full-table repaint");
+                }finally{adapters.Invalidated-=track;}
+                adapters.BeginUpdate();
+                adapters.Items[1]=new AdapterRow(new[]{"net1","NAT","virtio-net-pci","52:54:00:11:22:44","10.0.3.0/24"});
+                adapters.EndUpdate();
+                Check(adapters.SelectedIndex==1&&!adapters.Scrollable,"in-place adapter update preserves selection and non-scrollable state");
+                form.Close();
+            }
             File.WriteAllText(args[0],J.Json().Serialize(J.O("passed",checks.Count,"checks",checks)));return 0;
         }catch(Exception error){File.WriteAllText(args[0],J.Json().Serialize(J.O("passed",checks.Count,"error",error.ToString())));return 1;}
     }

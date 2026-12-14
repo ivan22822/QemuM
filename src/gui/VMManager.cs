@@ -222,10 +222,10 @@ sealed partial class MainWindow : SmoothForm {
 
         logsButton=Theme.Button("Журналы",()=>{workspace.SelectedIndex=2;});
         Button moreActions=null;moreActions=Theme.Button("Ещё…",()=>ShowMachineMenu(moreActions));((PolarButton)moreActions).Quiet=true;primary.Controls.Add(moreActions);
-        foreach(Button button in primary.Controls.OfType<Button>()){button.Font=MotionPaint.Font("Arial",10);button.Padding=new Padding(13,8,13,8);button.MinimumSize=new Size(0,33);}
+        foreach(Button button in primary.Controls.OfType<Button>()){button.Font=MotionPaint.Font("Arial",10);button.Padding=new Padding(13,8,13,8);button.MinimumSize=new Size(0,33);button.Margin=new Padding(0,0,8,6);}
         actions.Controls.Add(primary);
         var launchLabel=Theme.Label("",9,Theme.Muted);launchLabel.Visible=false;launchLabel.Margin=new Padding(0,0,0,4);actions.Controls.Add(launchLabel);actionTips.SetToolTip(launchLabel,"Применяется ко всем виртуальным машинам.");
-        launchMode.AutoSize=false;launchMode.Margin=new Padding(8,0,0,0);primary.Controls.Add(launchMode);
+        launchMode.AutoSize=false;launchMode.Margin=new Padding(0,0,0,6);primary.Controls.Add(launchMode);
         machineStateText.AutoSize=false;machineStateText.TextAlign=ContentAlignment.MiddleCenter;
         machineStage=new StateStage(machineStateText,actions);
         workspace.Add("Консоль",machineStage);

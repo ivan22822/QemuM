@@ -41,18 +41,22 @@ sealed class StandNicDialog : Form {
     readonly Label message=Theme.Label("",10,Theme.Muted);
     readonly Button apply;
     readonly Button close;
+    readonly ScrollSurface scroll;
     internal object Choice;
     internal Action Submit;
     internal StandNicDialog(object state){
         string action=J.S(state,"action");
         bool prepare=action=="prepare",remove=action=="remove",recover=action=="recover";
+        AutoScaleMode=AutoScaleMode.Dpi;Font=MotionPaint.Font("Segoe UI",12);
         Theme.Attach(this);Text="Временная карта";ClientSize=new Size(680,500);MinimumSize=new Size(520,410);
         StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;KeyPreview=true;
-        var body=Theme.Flow(true);body.BackColor=Theme.Bg;body.Dock=DockStyle.Fill;body.AutoScroll=true;body.AutoSize=false;
+        var body=Theme.Flow(true);body.BackColor=Theme.Bg;
         var heading=Theme.Label("",12,null,true);
         var detail=Theme.Label("",10,Theme.Text);
-        var selector=Theme.Combo();selector.AccessibleName="Виртуальная машина и коммутатор";
+        var selector=Theme.Combo();selector.Dock=DockStyle.None;selector.Margin=new Padding(0,0,0,12);
+        selector.AccessibleName="Виртуальная машина и коммутатор";
         var options=J.A(J.V(state,"candidates"));
+        scroll=new ScrollSurface(body);
         body.Controls.Add(heading);
         if(prepare){
             heading.Text="ВМ и дополнительная сеть";
@@ -62,6 +66,7 @@ sealed class StandNicDialog : Form {
                 var pair=options[selector.SelectedIndex];
                 Choice=J.V(pair,"choice");
                 detail.Text=J.S(pair,"vm")+"  →  "+J.S(pair,"network")+"\r\nVirtIO · 1 слот PCIe (rp1) · TCG";
+                if(scroll!=null)scroll.PerformLayout();
             };
             body.Controls.Add(selector);
             if(options.Length>0)selector.SelectedIndex=0;
@@ -79,28 +84,39 @@ sealed class StandNicDialog : Form {
         }
         body.Controls.Add(detail);body.Controls.Add(message);
         var buttons=Theme.Flow();
-        close=Theme.Button("Закрыть",()=>Close());buttons.Controls.Add(close);
+        close=Theme.Button("Закрыть",()=>Close());close.Margin=new Padding(0,2,8,2);buttons.Controls.Add(close);
+        CancelButton=close;
         if(prepare||action=="add"||remove||recover){
             apply=Theme.Button(prepare?"Создать план":remove?"Удалить карту":recover?"Сверить и очистить":"Подключить карту",()=>{
                 if(prepare){if(Choice!=null)DialogResult=DialogResult.OK;return;}
                 if(Submit==null||!apply.Enabled)return;
                 apply.Enabled=false;
                 message.Text=(remove?"Ожидаю отключения карты в гостевой ОС…":recover?"Сверяю состояние карты и порта…":"Подключаю карту и проверяю QEMU…")+" Закрытие окна не отменит команду.";
+                scroll.PerformLayout();
                 Submit();
             },!remove,remove);
+            apply.Margin=new Padding(0,2,8,2);
+            if(prepare)AcceptButton=apply;
             buttons.Controls.Add(apply);
         }
-        Theme.AuxiliaryDialog(this,body,buttons,"Временная карта",prepare?"Подготовка до запуска":"Адаптер работающей ВМ","СЕТЬ СТЕНДА");
-        Action fit=()=>{int w=Math.Max(260,body.ClientSize.Width-84);selector.Width=w;
-            heading.MaximumSize=detail.MaximumSize=message.MaximumSize=new Size(w,0);};
-        body.Resize+=(s,e)=>fit();fit();
-        Shown+=(s,e)=>{fit();if(prepare)selector.Focus();else close.Focus();};
+        Theme.AuxiliaryDialog(this,scroll,buttons,"Временная карта",prepare?"Подготовка до запуска":"Адаптер работающей ВМ","СЕТЬ СТЕНДА");
+        Action fit=()=>{
+            int w=Math.Max(1,body.ClientSize.Width-body.Padding.Horizontal);
+            if(selector.Width!=w)selector.Width=w;
+            var max=new Size(w,0);
+            if(heading.MaximumSize!=max)heading.MaximumSize=detail.MaximumSize=message.MaximumSize=max;
+        };
+        body.Resize+=(s,e)=>fit();
+        scroll.Layout+=(s,e)=>fit();
+        fit();
+        Shown+=(s,e)=>{fit();scroll.PerformLayout();if(prepare)selector.Focus();else close.Focus();};
         KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape){e.SuppressKeyPress=true;Close();}};
     }
     internal void Complete(string text,bool success){
         if(IsDisposed||Disposing)return;
         message.Text=text;message.ForeColor=success?Theme.Green:Theme.Yellow;
         if(apply!=null)apply.Visible=false;
+        scroll.PerformLayout();
         close.Focus();
     }
 }
