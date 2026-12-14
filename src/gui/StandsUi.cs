@@ -1130,6 +1130,8 @@ sealed class LibraryModeSwitch : CheckBox {
         var g=e.Graphics;g.Clear(BackColor);if(Width<8||Height<8)return;
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         float scale=Math.Min(Width/153F,Height/40F);
+        using(var frame=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),(int)(7*scale)))
+        using(var pen=new Pen(Theme.HighContrast?Theme.Text:Theme.Line))g.DrawPath(pen,frame);
         int h=Math.Max(1,(int)(34*scale)),y=(Height-h)/2,pad=Math.Max(1,(int)(2*scale));
         var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine;
         using(var font=UiTypography.Gdi(Math.Max(8,10*scale),500))for(int i=0;i<2;i++){

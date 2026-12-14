@@ -785,6 +785,7 @@ sealed class LaunchModeSelector : PolarButton, IThemeAware {
     }
     void EnsureFits(){
         UpdateMetrics();
+        if(Parent!=null)return;
         var pref=GetPreferredSize(Size.Empty);
         if(Width<pref.Width||Height<pref.Height)Size=new Size(Math.Max(Width,pref.Width),Math.Max(Height,pref.Height));
     }
@@ -835,7 +836,7 @@ sealed class LaunchModeSelector : PolarButton, IThemeAware {
         int knob=Math.Max(4,trackH-inset*2);
         using(var brush=new SolidBrush(thumb))e.Graphics.FillEllipse(brush,x+inset+selected*(trackW-trackH),y+inset,knob,knob);
     }
-    public LaunchModeSelector(){AutoSize=false;TextAlign=ContentAlignment.MiddleLeft;Font=UiTypography.Make(10,500);MinimumSize=new Size(194,34);Margin=Padding.Empty;AccessibleName="Режим запуска машины";UpdateMetrics();SelectedIndex=0;Size=GetPreferredSize(Size.Empty);}
+    public LaunchModeSelector(){AutoSize=false;TextAlign=ContentAlignment.MiddleLeft;Font=UiTypography.Make(10,500);MinimumSize=Size.Empty;Margin=Padding.Empty;AccessibleName="Режим запуска машины";UpdateMetrics();SelectedIndex=0;Size=GetPreferredSize(Size.Empty);}
     protected override void OnClick(EventArgs e){SelectedIndex=selected==1?0:1;base.OnClick(e);}
 }
 

@@ -258,6 +258,7 @@ sealed partial class MainWindow : SmoothForm {
         InitStands(content,libraryHeader,library,add);
         Font libraryFace=library.Font;
         library.Disposed+=(s,e)=>libraryFace.Dispose();
+        libraryMode.BackColor=Theme.Panel;libraryMode.Dock=DockStyle.None;libraryHeader.Controls.Add(libraryMode);
         Action fitLibrary=()=>{
             int width=Math.Max(1,libraryHeader.ClientSize.Width-library.Left*2);
             if(width<100)return;
@@ -265,14 +266,14 @@ sealed partial class MainWindow : SmoothForm {
             int size=Math.Max(11,(int)Math.Min(max,Math.Floor(width/8.9)));
             UiTypography.SetGdi(library,ref libraryFace,size,700);
             libraryCount.Top=library.Bottom+(int)Math.Round(5*layoutScale);
-            search.Top=Math.Max(libraryCount.Bottom+(int)(14*layoutScale),(int)(92*layoutScale));
-            libraryHeader.Height=search.Bottom+(int)(22*layoutScale);
+            libraryMode.SetBounds(library.Left,libraryCount.Bottom+(int)Math.Round(10*layoutScale),width,(int)Math.Round(38*layoutScale));
+            search.SetBounds(library.Left,libraryMode.Bottom+(int)Math.Round(10*layoutScale),width,search.Height);
+            libraryHeader.Height=search.Bottom+(int)(18*layoutScale);
         };
         libraryHeader.SizeChanged+=(s,e)=>fitLibrary();library.TextChanged+=(s,e)=>fitLibrary();Shown+=(s,e)=>fitLibrary();
         var chrome=new BufferedPanel{Dock=DockStyle.Top,Height=91,Padding=new Padding(27,20,27,20),BackColor=Theme.Bg};
         var brand=new ReferenceBrand();brand.Dock=DockStyle.Left;brand.AutoSize=false;brand.Width=173;
         var serviceHost=new BufferedPanel{Dock=DockStyle.Left,Width=142,BackColor=Theme.Bg};serviceHost.Controls.Add(serviceButton);Action placeService=()=>serviceButton.Location=new Point((int)(12*layoutScale),Math.Max(0,(int)Math.Round(brand.VisualCenterY-serviceButton.Height/2F)));serviceHost.Resize+=(s,e)=>placeService();brand.SizeChanged+=(s,e)=>placeService();chrome.Layout+=(s,e)=>placeService();placeService();chrome.Controls.Add(serviceHost);chrome.Controls.Add(brand);
-        libraryMode.Dock=DockStyle.Right;libraryMode.Width=153;chrome.Controls.Add(libraryMode);
         BackColor=Theme.Bg;Padding=Padding.Empty;Controls.Add(content);Controls.Add(bottom);Controls.Add(chrome);
         launchMode.SelectedIndexChanged+=(sender,args)=>{if(updatingMode||Backend==null)return;modeEpoch++;requestedMode=launchMode.SelectedIndex==1?"snapshot":"normal";SaveLaunchMode();};
         Action arrange=()=>{
@@ -471,7 +472,7 @@ sealed partial class MainWindow : SmoothForm {
         machineStage.Context(name??"",row==null?"—":J.N(data,"ram_mb")+" МБ",row==null?"—":J.N(data,"cores").ToString());
         machineStateText.Text=row==null?"Выбери машину в библиотеке":!fresh?"Проверка состояния QEMU…":vmState=="running"?"Машина работает":vmState=="paused"?"Выполнение приостановлено":vmState=="stopped"?"Машина выключена":status.Text;
         machineStage.Present(row==null?(rows.Count==0?"empty":"select"):fresh?vmState:"checking");machineStage.Acceleration(J.S(J.V(data,"launch_profile_settings"),"accelerator",J.S(data,"launch_profile","auto")).ToUpperInvariant());
-        consoleButton.Visible=fresh&&vmState=="running";
+        consoleButton.Visible=false;
         startButton.Visible=!fresh||!new[]{"running","paused"}.Contains(vmState);
         pauseButton.Visible=fresh&&new[]{"running","paused"}.Contains(vmState);
         shutdownButton.Visible=fresh&&new[]{"running","paused"}.Contains(vmState);

@@ -227,7 +227,7 @@ class PolarButton : Button {
         if(background.A==0)background=Theme.Bg;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         var bounds=new Rectangle(0,0,Math.Max(1,Width-1),Math.Max(1,Height-1));
         Color fill=Quiet||NavigationMode?background:BackColor,ink=ForeColor;
-        if(Danger){fill=background;ink=Theme.Red;}
+        if(Danger){fill=Enabled&&!Theme.HighContrast?MotionPaint.Mix(background,Theme.Red,Theme.IsDark?.12F:.08F):background;ink=Theme.Red;}
         if(Primary){fill=Theme.Accent;ink=Theme.OnAccent;}
         if(Enabled&&hoverAmount>0){
             var over=Primary?Theme.AccentHover:Theme.Hover;
@@ -237,7 +237,7 @@ class PolarButton : Button {
         if(pressed&&Enabled)fill=Primary?Theme.AccentPressed:Theme.Pressed;
         if(NavigationSelected){fill=Theme.Selected;ink=Theme.OnSelected;}
         if(!Enabled){fill=Quiet?background:Theme.Card;ink=Theme.Disabled;}
-        Color border=Theme.HighContrast?ink:fill;
+        Color border=Theme.HighContrast?ink:Danger&&Enabled?MotionPaint.Mix(background,Theme.Red,Theme.IsDark?.55F:.45F):fill;
         int radius=EffectiveRadius;using(var path=Drawing.Rounded(bounds,radius))using(var brush=new SolidBrush(fill))using(var pen=new Pen(border)){e.Graphics.FillPath(brush,path);e.Graphics.DrawPath(pen,path);}
         int offset=Enabled&&pressed?1:Enabled&&hover?-1:0;var textBounds=new Rectangle(Padding.Left,Padding.Top+offset,Math.Max(1,Width-Padding.Horizontal),Math.Max(1,Height-Padding.Vertical));
         if(!String.IsNullOrEmpty(IconName)){int icon=(int)((String.IsNullOrEmpty(Text)?16:14)*scale);int left=String.IsNullOrEmpty(Text)?(Width-icon)/2:textBounds.Left;ReferenceIcons.Draw(e.Graphics,IconName,new RectangleF(left,(Height-icon)/2+offset,icon,icon),ink);textBounds.X+=icon+(int)(7*scale);textBounds.Width=Math.Max(1,textBounds.Width-icon-(int)(7*scale));}
