@@ -3,7 +3,7 @@ import contextlib,io,sys,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from unittest.mock import Mock
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
+sys.path.append(str(Path(__file__).resolve().parents[2]/'tools'))
 import test_switch_live as live
 
 
