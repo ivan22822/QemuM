@@ -748,7 +748,7 @@ sealed partial class MainWindow {
                 Button copyButton=null;
                 copyButton=Theme.Button("Скопировать JSON",()=>{try{Clipboard.SetText(prettyText);copyButton.Text="Скопировано";}catch{}});
                 var saveButton=Theme.Button("Сохранить JSON…",()=>{string path=Theme.File(true,"Отчёт JSON|*.json");if(path==null)return;form.RunWrite(this,"Сохраняю проверенный отчёт…",()=>Backend.Call("stand_report_save",J.O("id",J.S(preview,"id"),"path",path,"sha256",sha)),result=>form.Close());},true);
-                var closeButton=Theme.Button("Закрыть",form.Close);
+                var closeButton=Theme.Button("Отмена",form.Close);
                 buttons.Controls.Add(copyButton);buttons.Controls.Add(saveButton);buttons.Controls.Add(closeButton);
                 Theme.AuxiliaryDialog(form,body,buttons,"Проверь отчёт перед передачей","Без дисков и RAM. Имена заменены; автоматической отправки нет.","ОТЧЁТ СТЕНДА");
                 form.Shown+=(s,e)=>saveButton.Focus();
