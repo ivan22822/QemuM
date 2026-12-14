@@ -1,4 +1,4 @@
 # QemuM update channel
 
-Metadata only. Sources: 9cc882db619f739520e58293ce39642f41555e4f.
+Metadata only. Sources: e7f0f59663a62af7a515fca7e15340e08995859e.
 No main merge or new release is required for patch delivery.
