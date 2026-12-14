@@ -12,16 +12,36 @@ static class StandLaunchLayout {
         out Button standConfirmPlan,out Button standDiscardPlan){
         var page=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=Theme.Bg,ColumnCount=1,RowCount=5,Margin=Padding.Empty,Padding=Padding.Empty};
         page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.Percent,100));page.RowStyles.Add(new RowStyle(SizeType.Absolute,66));
+        page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.Percent,100));page.RowStyles.Add(new RowStyle(SizeType.Absolute,64));
         var heading=Theme.Label("",10,Theme.Muted);heading.Visible=false;
         heading.Dock=DockStyle.Top;page.Controls.Add(heading,0,0);
-        standIncludeExisting=new ToggleButton{Text="Выключать и ранее запущенные VM",AutoSize=false,Size=new Size(350,40),Padding=new Padding(12,0,12,0),Font=UiTypography.Make(10),ForeColor=Theme.Text,Dock=DockStyle.None,Anchor=AnchorStyles.Top|AnchorStyles.Left,AccessibleName="Включить ранее работавшие машины в план выключения"};page.Controls.Add(standIncludeExisting,0,1);
-        var standPlanNotice=notice=Theme.Label("",9,Theme.Muted);standPlanNotice.Dock=DockStyle.Top;standPlanNotice.Visible=false;standPlanNotice.TextChanged+=(s,e)=>standPlanNotice.Visible=!String.IsNullOrWhiteSpace(standPlanNotice.Text);page.Controls.Add(standPlanNotice,0,2);page.SizeChanged+=(s,e)=>{heading.MaximumSize=standPlanNotice.MaximumSize=new Size(Math.Max(1,page.ClientSize.Width),0);};
-        standPlanText=Theme.Editor();standPlanText.Font=UiTypography.Make(11);standPlanText.ReadOnly=true;standPlanText.AccessibleName="Предпросмотр плана стенда";standPlanText.Dock=DockStyle.Fill;standPlanText.Text="Порядок запуска:\r\n"+String.Join(" → ",J.A(J.V(selectedStand,"order")).Select(Convert.ToString));page.Controls.Add(standPlanText,0,3);
-        var buttons=Theme.Flow();buttons.Dock=DockStyle.Fill;buttons.AutoSize=false;buttons.Padding=new Padding(0,12,0,0);
-        standConfirmPlan=Theme.Button("Подтвердить план",confirm,true);standConfirmPlan.Enabled=false;
-        standDiscardPlan=Theme.Button("Отменить план",discard);standDiscardPlan.Enabled=false;
-        buttons.Controls.Add(standConfirmPlan);buttons.Controls.Add(standDiscardPlan);page.Controls.Add(buttons,0,4);
+        var includeBox=standIncludeExisting=new CheckBox{Text="Выключать и ранее запущенные VM",AutoSize=false,Size=new Size(340,32),Padding=new Padding(2,0,2,0),Margin=new Padding(0,0,0,8),Font=UiTypography.Make(10),ForeColor=Theme.Text,BackColor=Theme.Bg,Cursor=Cursors.Hand,Dock=DockStyle.None,Anchor=AnchorStyles.Top|AnchorStyles.Left,AccessibleName="Включить ранее работавшие машины в план выключения"};
+        page.Controls.Add(includeBox,0,1);
+        var standPlanNotice=notice=Theme.Label("",9,Theme.Muted);standPlanNotice.Dock=DockStyle.Top;standPlanNotice.Margin=new Padding(0,0,0,6);standPlanNotice.Visible=false;standPlanNotice.TextChanged+=(s,e)=>standPlanNotice.Visible=!String.IsNullOrWhiteSpace(standPlanNotice.Text);page.Controls.Add(standPlanNotice,0,2);
+        var order=J.A(J.V(selectedStand,"order")).Select(Convert.ToString).ToArray();
+        var switches=J.A(J.V(selectedStand,"switches")).Select(s=>J.S(s,"name")).Where(n=>!String.IsNullOrEmpty(n)).ToArray();
+        var summary=new List<string>();
+        summary.Add("Порядок запуска ("+order.Length+" VM): "+(order.Length>0?String.Join(" → ",order):"участники не выбраны"));
+        if(switches.Length>0)summary.Add("Сети стенда: "+String.Join(", ",switches));
+        summary.Add("");
+        summary.Add("Выбери действие выше, чтобы сформировать пошаговый план перед выполнением.");
+        standPlanText=Theme.Editor();standPlanText.Font=UiTypography.Make(10.5F);standPlanText.ReadOnly=true;standPlanText.Margin=new Padding(0,2,0,0);standPlanText.AccessibleName="Предпросмотр плана стенда";standPlanText.Dock=DockStyle.Fill;standPlanText.Text=String.Join("\r\n",summary);page.Controls.Add(standPlanText,0,3);
+        var footerBar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,BackColor=Theme.Bg,Margin=Padding.Empty,Padding=new Padding(0,12,0,0)};
+        footerBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));footerBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footerBar.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        footerBar.Paint+=(s,e)=>{using(var pen=new Pen(Theme.Line))e.Graphics.DrawLine(pen,0,4,footerBar.Width,4);};
+        var planHint=Theme.Label("Сначала выбери действие выше",9,Theme.Muted);planHint.Dock=DockStyle.Fill;planHint.AutoSize=false;planHint.TextAlign=ContentAlignment.MiddleLeft;
+        var buttons=Theme.Flow();buttons.Dock=DockStyle.Fill;buttons.WrapContents=false;buttons.AutoSize=true;buttons.Margin=Padding.Empty;buttons.Padding=new Padding(8,2,0,0);
+        var confirmBtn=standConfirmPlan=Theme.Button("Подтвердить план",confirm,true);confirmBtn.Enabled=false;confirmBtn.Margin=new Padding(8,0,0,0);
+        var discardBtn=standDiscardPlan=Theme.Button("Отменить план",discard);discardBtn.Enabled=false;discardBtn.Margin=Padding.Empty;
+        confirmBtn.EnabledChanged+=(s,e)=>{
+            planHint.Text=confirmBtn.Enabled?"План готов — проверь шаги и подтверди выполнение":"Сначала выбери действие выше";
+            planHint.ForeColor=confirmBtn.Enabled?Theme.Focus:Theme.Muted;
+        };
+        buttons.Controls.Add(discardBtn);buttons.Controls.Add(confirmBtn);
+        footerBar.Controls.Add(planHint,0,0);footerBar.Controls.Add(buttons,1,0);
+        page.Controls.Add(footerBar,0,4);
+        page.SizeChanged+=(s,e)=>{int w=Math.Max(1,page.ClientSize.Width);heading.MaximumSize=standPlanNotice.MaximumSize=new Size(w,0);includeBox.Width=Math.Min(w,Math.Max(220,(int)Math.Round(360*(includeBox.DeviceDpi/96F))));};
         return page;
     }
 
@@ -206,7 +226,7 @@ sealed partial class MainWindow {
         toggle.CheckedChanged+=(s,e)=>{if(standMode)standScroll=libraryScroll.ScrollOffset;else machineScroll=libraryScroll.ScrollOffset;restoreStand=J.S(selectedStand,"id",restoreStand);if(standMode){standSelectedVm=selectedStand==null?selected:null;}else normalSelectedVm=selected;standMode=toggle.Checked;if(!standMode)selected=normalSelectedVm;selectedStand=null;standDetail.Visible=false;title.Text=standMode?"Мои стенды":"Мои машины";add.Text=standMode?"Создать стенд":"Новая машина";search.Placeholder=standMode?"Поиск стендов…":"Поиск машин…";if(standMode){selectedStand=stands.FirstOrDefault(item=>J.S(item,"id")==restoreStand);if(selectedStand!=null)ShowStand();LoadStands();RenderStands();libraryScroll.ScrollOffset=standScroll;}else{RenderCards();SelectVm(selected);libraryScroll.ScrollOffset=machineScroll;}};
         detail.Controls.Add(standDetail);standDetail.BringToFront();standDetail.Visible=false;
         add.Click+=(s,e)=>{if(standMode)EditStand(null);};
-        split.Panel1.Resize+=(s,e)=>{int width=Math.Max(170,split.Panel1.ClientSize.Width-(int)(48*layoutScale));search.Width=width;searchButton.Left=Math.Max(96,header.ClientSize.Width-searchButton.Width-4);add.Width=width;};
+        split.Panel1.Resize+=(s,e)=>{int width=Math.Max(1,header.ClientSize.Width);if(width>=100){search.Width=width;add.Width=width;}searchButton.Left=Math.Max(96,header.ClientSize.Width-searchButton.Width-4);};
         split.AccessibleName="Изменяемая ширина библиотеки";
         split.TabStop=true;
         string prefs=Path.Combine(RootPath,"stand-library-ui.json");
@@ -266,11 +286,23 @@ sealed partial class MainWindow {
     }
     Button StandChild(string name,object stand,bool last){
         string title=J.S(stand,"name"),id=J.S(stand,"id");
-        var child=new StandMemberButton(id,name,last){Text=StandChildText(id,name),AccessibleName="Машина "+StandChildText(id,name)+", стенд "+title};
+        Action<Control> openMenu=Row(name)==null?(Action<Control>)null:anchor=>ShowVmCardMenu(name,anchor,stand);
+        var child=new StandMemberButton(id,name,last,openMenu){Text=StandChildText(id,name),AccessibleName="Машина "+StandChildText(id,name)+", стенд "+title};
         child.Click+=(s,e)=>SelectStandMember(name,stand);
         child.Width=Math.Max(112,cards.Width-child.Margin.Horizontal);child.MaximumSize=new Size(child.Width,0);return child;
     }
-    StandFolderButton StandFolder(object stand){StandFolderButton folder=null;folder=new StandFolderButton(StandLibraryText(stand),()=>SelectStandFolder(folder.Tag),()=>ToggleStandFolder(folder.Tag,folder));folder.Tag=stand;folder.Expanded=expandedStands.Contains(J.S(stand,"id"));folder.AccessibleName="Стенд: "+J.S(stand,"name");return folder;}
+    StandFolderButton StandFolder(object stand){StandFolderButton folder=null;folder=new StandFolderButton(StandLibraryText(stand),()=>SelectStandFolder(folder.Tag),()=>ToggleStandFolder(folder.Tag,folder),anchor=>ShowStandCardMenu(folder.Tag,anchor));folder.Tag=stand;folder.Expanded=expandedStands.Contains(J.S(stand,"id"));folder.AccessibleName="Стенд: "+J.S(stand,"name");return folder;}
+    void ShowStandCardMenu(object stand,Control anchor){
+        if(stand==null)return;
+        string standId=J.S(stand,"id");
+        ShowLibraryMenu(anchor,
+            "Изменить состав и название…",(Action)(()=>{SelectStandFolder(stand);EditStand(stand);}),
+            "Сеть и соединения…",(Action)(()=>{SelectStandFolder(stand);OpenNetworkWorkspace(stand);}),
+            "Временная карта…",(Action)(()=>{SelectStandFolder(stand);OpenStandNic(stand,null);}),
+            "Дублировать стенд",(Action)(()=>{SelectStandFolder(stand);DuplicateStand(stand);}),
+            "Экспорт отчёта",(Action)(()=>{SelectStandFolder(stand);ExportStand(standId);}),
+            "Удалить папку стенда",(Action)(()=>{SelectStandFolder(stand);RemoveStand(stand);}));
+    }
     void SelectStandMember(string name,object stand){string id=J.S(stand,"id");standSelectedVm=name;standSelectedParent=restoreStand=id;selectedStand=null;standDetail.Visible=false;SelectVm(name);breadcrumb.Text="Стенды / "+J.S(stand,"name")+" / "+name;PaintStandStatus();}
     string StandLibraryText(object stand){
         var members=J.A(J.V(stand,"members")).Select(Convert.ToString).ToArray();int running=members.Count(n=>new[]{"running","paused","prelaunch"}.Contains(State(n)));bool fresh=demo||(!stateReadFailed&&lastStateUtc!=DateTime.MinValue&&(DateTime.UtcNow-lastStateUtc).TotalSeconds<=10);
@@ -407,6 +439,7 @@ sealed partial class MainWindow {
             out standIncludeExisting,out standPlanNotice,out standPlanText,out standConfirmPlan,out standDiscardPlan);
         operations.Controls.Add(Theme.Button("Просмотреть план запуска",()=>PlanStand(standId,"start",false,true)));
         operations.Controls.Add(Theme.Button("План выключения",()=>PlanStand(standId,"stop",false,true)));
+        operations.Controls.Add(Theme.Button("Сверить состояние",reconcile));
         var operationGrid=new UniformActionGrid{Margin=new Padding(0,0,0,16)};foreach(Control button in operations.Controls.Cast<Control>().ToArray())operationGrid.Controls.Add(button);operations.Dispose();
         var launch=StandLaunchLayout.Create(operationGrid,planPage);
         standPlanTabIndex=1;tabs.Add("Запуск и план",launch);
@@ -672,11 +705,54 @@ sealed partial class MainWindow {
             var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Создать копию",()=>{string title=name.Text;form.RunWrite(this,"Дублирую определение…",()=>Backend.Call("stand_duplicate",J.O("id",J.S(row,"id"),"revision",J.N(row,"revision"),"name",title)),result=>{form.Close();selectedStand=result;ShowStand();LoadStands();});},true));buttons.Controls.Add(Theme.Button("Отмена",form.Close));Theme.AuxiliaryDialog(form,fields,buttons,"Копия стенда","VM и образы остаются общими.");form.ShowDialog(this);
         }
     }
+    static string PrettyJson(string raw){
+        if(String.IsNullOrEmpty(raw))return "";
+        var sb=new System.Text.StringBuilder(raw.Length+128);
+        int indent=0;bool inString=false,escape=false;
+        foreach(char ch in raw){
+            if(inString){
+                sb.Append(ch);
+                if(escape)escape=false;
+                else if(ch=='\\')escape=true;
+                else if(ch=='"')inString=false;
+                continue;
+            }
+            if(Char.IsWhiteSpace(ch))continue;
+            if(ch=='"'){inString=true;sb.Append(ch);}
+            else if(ch=='{'||ch=='['){sb.Append(ch);indent++;sb.Append("\r\n");sb.Append(' ',indent*2);}
+            else if(ch=='}'||ch==']'){indent=Math.Max(0,indent-1);sb.Append("\r\n");sb.Append(' ',indent*2);sb.Append(ch);}
+            else if(ch==','){sb.Append(",\r\n");sb.Append(' ',indent*2);}
+            else if(ch==':'){sb.Append(": ");}
+            else sb.Append(ch);
+        }
+        return sb.ToString();
+    }
     void ExportStand(string id){
         if(Busy)return;Read("Готовлю отчёт стенда…",()=>Backend.Call("stand_report_preview",J.O("id",id)),preview=>{
             using(var form=new MotionDialog()){
-                Theme.Form(form,850,750);form.Text="Предпросмотр отчёта стенда";var text=Theme.Editor(J.S(preview,"text"));text.ReadOnly=true;
-                var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Сохранить JSON…",()=>{string path=Theme.File(true,"Отчёт JSON|*.json");if(path==null)return;form.RunWrite(this,"Сохраняю проверенный отчёт…",()=>Backend.Call("stand_report_save",J.O("id",J.S(preview,"id"),"path",path,"sha256",J.S(preview,"sha256"))),result=>form.Close());},true));buttons.Controls.Add(Theme.Button("Отмена",form.Close));Theme.AuxiliaryDialog(form,text,buttons,"Проверь отчёт перед передачей","Без дисков и RAM. Имена заменены; автоматической отправки нет.");form.ShowDialog(this);
+                Theme.Form(form,860,720);form.Text="Предпросмотр отчёта стенда";
+                string rawText=J.S(preview,"text"),prettyText=PrettyJson(rawText),sha=J.S(preview,"sha256");
+                object parsed=null;try{parsed=J.Json().DeserializeObject(rawText);}catch{}
+                var def=J.V(parsed,"definition");
+                int memberCount=J.A(J.V(def,"members")).Length,opCount=J.A(J.V(parsed,"operations")).Length;
+                var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,BackColor=Theme.Bg,Margin=Padding.Empty,Padding=Padding.Empty};
+                body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+                body.RowStyles.Add(new RowStyle(SizeType.AutoSize));body.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+                var summary=new ReferenceDataCard{Dock=DockStyle.Top,Margin=new Padding(0,0,0,12)};
+                summary.Present(
+                    new[]{"Участников","Операций","Размер JSON","Контрольная сумма"},
+                    new[]{memberCount.ToString(),opCount.ToString(),(rawText.Length/1024.0).ToString("0.0")+" КБ",sha.Length>12?sha.Substring(0,12)+"…":sha});
+                var text=Theme.Editor(prettyText);text.ReadOnly=true;text.Font=new Font("Consolas",9.5F);text.Margin=Padding.Empty;
+                body.Controls.Add(summary,0,0);body.Controls.Add(text,0,1);
+                var buttons=Theme.Flow();
+                Button copyButton=null;
+                copyButton=Theme.Button("Скопировать JSON",()=>{try{Clipboard.SetText(prettyText);copyButton.Text="Скопировано";}catch{}});
+                var saveButton=Theme.Button("Сохранить JSON…",()=>{string path=Theme.File(true,"Отчёт JSON|*.json");if(path==null)return;form.RunWrite(this,"Сохраняю проверенный отчёт…",()=>Backend.Call("stand_report_save",J.O("id",J.S(preview,"id"),"path",path,"sha256",sha)),result=>form.Close());},true);
+                var closeButton=Theme.Button("Закрыть",form.Close);
+                buttons.Controls.Add(copyButton);buttons.Controls.Add(saveButton);buttons.Controls.Add(closeButton);
+                Theme.AuxiliaryDialog(form,body,buttons,"Проверь отчёт перед передачей","Без дисков и RAM. Имена заменены; автоматической отправки нет.","ОТЧЁТ СТЕНДА");
+                form.Shown+=(s,e)=>saveButton.Focus();
+                form.ShowDialog(this);
             }
         });
     }
@@ -685,7 +761,7 @@ sealed partial class MainWindow {
 class StandTreeButton : PolarButton {
     Font rowFont;
     float rowScale=1F;
-    public StandTreeButton(){Font=rowFont=UiTypography.Make(11,500);CornerRadius=6;Quiet=true;}
+    public StandTreeButton(){Font=rowFont=UiTypography.Make(11,500);CornerRadius=0;Quiet=true;}
     protected override void OnParentChanged(EventArgs e){
         base.OnParentChanged(e);
         var panel=Parent as VirtualLibraryPanel;
@@ -702,9 +778,11 @@ class StandTreeButton : PolarButton {
         if(Math.Abs(next-rowScale)<.001F)return;
         rowScale=next;bool child=this is StandMemberButton;
         int pad=(int)Math.Round(8*next);
-        Padding=new Padding((int)Math.Round((child?36:44)*next),pad,(int)Math.Round((child?10:15)*next),pad);
+        Padding=new Padding((int)Math.Round((child?36:44)*next),pad,(int)Math.Round((child?36:38)*next),pad);
         UiTypography.SetGdi(this,ref rowFont,11*next,500);
+        LayoutMenuTrigger();
     }
+    protected virtual void LayoutMenuTrigger(){}
     protected override void Dispose(bool disposing){
         base.Dispose(disposing);
         if(disposing&&rowFont!=null){rowFont.Dispose();rowFont=null;}
@@ -721,22 +799,43 @@ class StandTreeButton : PolarButton {
 
 sealed class StandFolderButton : StandTreeButton {
     readonly Button toggle;
+    readonly CardMenuTrigger menuTrigger;
     public bool Expanded{set{toggle.Text=value?"▾":"▸";toggle.AccessibleName=value?"Свернуть участников стенда":"Раскрыть участников стенда";}}
-    public StandFolderButton(string text,Action select,Action expand){
-        Text=text;CornerRadius=6;AutoSize=true;MinimumSize=new Size(118,40);Padding=new Padding(44,8,15,8);Margin=new Padding(0,0,0,8);
+    public StandFolderButton(string text,Action select,Action expand,Action<Control> openMenu=null){
+        Text=text;CornerRadius=0;AutoSize=true;MinimumSize=new Size(118,40);Padding=new Padding(44,8,38,8);Margin=new Padding(0,0,0,8);
         BackColor=Theme.Panel;ForeColor=Theme.Text;TextAlign=ContentAlignment.MiddleLeft;Click+=(s,e)=>select();
         toggle=Theme.Button("▸",expand);toggle.AutoSize=false;toggle.MinimumSize=Size.Empty;toggle.Size=new Size(32,32);toggle.Location=new Point(6,4);toggle.Padding=Padding.Empty;toggle.BackColor=Theme.Panel;((PolarButton)toggle).Quiet=true;Controls.Add(toggle);
+        menuTrigger=new CardMenuTrigger("Действия стенда",openMenu){BackColor=Theme.Panel};Controls.Add(menuTrigger);
+        LayoutMenuTrigger();
     }
-    protected override void OnBackColorChanged(EventArgs e){base.OnBackColorChanged(e);if(toggle!=null)toggle.BackColor=BackColor;}
+    protected override void LayoutMenuTrigger(){
+        if(menuTrigger==null)return;
+        float scale=Padding.Left/44F;if(scale<=0)scale=1F;
+        int size=(int)Math.Round(24*scale),edge=(int)Math.Round(8*scale);
+        menuTrigger.SetBounds(Math.Max(0,Width-size-edge),Math.Max(0,(Height-size)/2),size,size);
+    }
+    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);LayoutMenuTrigger();}
+    protected override void OnBackColorChanged(EventArgs e){base.OnBackColorChanged(e);Color fill=NavigationSelected?Theme.Selected:BackColor;if(toggle!=null)toggle.BackColor=fill;if(menuTrigger!=null)menuTrigger.BackColor=fill;}
 }
 
 sealed class StandMemberButton : StandTreeButton {
     public readonly string StandId,VmName;readonly bool last;bool selected;
+    readonly CardMenuTrigger menuTrigger;
     public bool Selected {get{return selected;}set{if(selected==value)return;selected=NavigationSelected=value;BackColor=value?Theme.Card:Theme.Panel;ForeColor=value?Theme.OnSelected:Theme.Text;Invalidate();}}
-    public StandMemberButton(string stand,string vm,bool last){
-        StandId=stand;VmName=vm;this.last=last;CornerRadius=5;Quiet=true;AutoSize=true;MinimumSize=new Size(112,40);Padding=new Padding(36,8,10,8);
+    public StandMemberButton(string stand,string vm,bool last,Action<Control> openMenu=null){
+        StandId=stand;VmName=vm;this.last=last;CornerRadius=0;Quiet=true;AutoSize=true;MinimumSize=new Size(112,40);Padding=new Padding(36,8,36,8);
         Margin=new Padding(24,0,0,4);TextAlign=ContentAlignment.MiddleLeft;BackColor=Theme.Panel;ForeColor=Theme.Text;AccessibleDescription="stand-member";
+        menuTrigger=new CardMenuTrigger("Действия машины",openMenu){BackColor=Theme.Panel};Controls.Add(menuTrigger);
+        LayoutMenuTrigger();
     }
+    protected override void LayoutMenuTrigger(){
+        if(menuTrigger==null)return;
+        float scale=Padding.Left/36F;if(scale<=0)scale=1F;
+        int size=(int)Math.Round(24*scale),edge=(int)Math.Round(6*scale);
+        menuTrigger.SetBounds(Math.Max(0,Width-size-edge),Math.Max(0,(Height-size)/2),size,size);
+    }
+    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);LayoutMenuTrigger();}
+    protected override void OnBackColorChanged(EventArgs e){base.OnBackColorChanged(e);if(menuTrigger!=null)menuTrigger.BackColor=NavigationSelected?Theme.Selected:BackColor;}
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);int middle=Height/2;float scale=Padding.Left/36F;
         using(var pen=new Pen(selected?Theme.Accent:Theme.Border,Math.Max(1,1.5F*scale))){

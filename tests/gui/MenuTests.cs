@@ -53,6 +53,14 @@ static class MenuTests {
                         Check(!menu.IsDisposed,"real "+field+" survives selection "+index);
                     }
                 }
+                var cards=(FlowLayoutPanel)typeof(MainWindow).GetField("cards",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);
+                var trigger=cards.Controls.OfType<LibraryCard>().First().Controls.OfType<CardMenuTrigger>().Single();
+                Check(trigger.Visible,"machine card exposes a three-dots menu trigger");
+                trigger.Trigger();Application.DoEvents();
+                var cardMenu=(ContextMenuStrip)typeof(MainWindow).GetField("libraryActionMenu",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);
+                var cardItems=cardMenu.Items.Cast<ToolStripItem>().Select(item=>item.Text).ToArray();
+                Check(cardMenu.Visible&&cardItems.Contains("Параметры…")&&cardItems.Contains("Удалить VM")&&cardItems.All(text=>text.IndexOf("Запуст",StringComparison.OrdinalIgnoreCase)<0),"machine card three-dots menu exposes management actions without launch");
+                cardMenu.Close();Application.DoEvents();
                 var mode=(LaunchModeSelector)typeof(MainWindow).GetField("launchMode",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);
                 var choices=new Button[]{mode};
                 Check(choices.Length==1&&mode.Controls.Count==0&&choices.All(button=>button.Visible),"launch modes are directly visible without a dropdown");

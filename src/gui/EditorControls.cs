@@ -24,7 +24,7 @@ sealed class FieldTextBox : TextBox {
             var area=ClientRectangle;
             if(!empty)using(var fill=new SolidBrush(BackColor))g.FillRectangle(fill,area);
             TextRenderer.DrawText(g,empty?cue:Text,Parent==null?Font:Parent.Font,area,Enabled?Theme.Muted:Theme.Disabled,
-                TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+                TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
         }
     }
     protected override void OnMouseEnter(EventArgs e){
@@ -106,8 +106,7 @@ static class NativeInputLayout {
         int inset=Math.Max(2,(int)Math.Ceiling(3*dpi/96F));
         int height=Math.Max(input.PreferredHeight,input.Font.Height)+2*inset;
         height=Math.Max(1,Math.Min(height,client.Height-2*inset));
-        // Native Edit's baseline sits slightly below the padded line box center.
-        int top=(client.Height-height)/2-(int)Math.Round(dpi/96F);
+        int top=(client.Height-height)/2;
         top=Math.Max(inset,Math.Min(top,client.Height-height-inset));
         left=(int)Math.Round(left*dpi/96F);right=(int)Math.Round(right*dpi/96F);
         input.SetBounds(left,top,Math.Max(1,client.Width-left-right),height);
@@ -295,11 +294,13 @@ sealed class ThemedEditor : UserControl {
     public int TextLength { get { return input.TextLength; } }
     public int SelectionStart { get { return input.SelectionStart; } set { input.SelectionStart=value; } }
     public string[] Lines { get { return input.Lines; } set { input.Lines=value; } }
+    protected override CreateParams CreateParams { get { var cp=base.CreateParams;cp.Style|=0x02000000;return cp; } }
     public ThemedEditor(string value="") {
-        SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         BorderVisible=true;Dock=DockStyle.Fill;Height=100;BackColor=Theme.Field;ForeColor=Theme.Text;Padding=new Padding(12);
         Font=MotionPaint.Font("Segoe UI",12);input.Font=Font;
-        input.MouseEnter+=(s,e)=>Invalidate();input.MouseLeave+=(s,e)=>Invalidate();
+        input.MouseEnter+=(s,e)=>{if(!ContainsFocus&&!input.ReadOnly)Invalidate();};
+        input.MouseLeave+=(s,e)=>{if(!ContainsFocus&&!input.ReadOnly)Invalidate();};
         bar.Dock=DockStyle.Fill;track.Controls.Add(bar);Controls.Add(input);Controls.Add(track);
         input.TextChanged+=(sender,args)=>{OnTextChanged(EventArgs.Empty);UpdateViewport();};
         input.GotFocus+=(sender,args)=>Invalidate();input.LostFocus+=(sender,args)=>Invalidate();
@@ -402,7 +403,7 @@ class ThemedList : UserControl {
     public ThemedList() {
         Items=new ItemCollection(this);Dock=DockStyle.Fill;BackColor=Theme.Bg;ForeColor=Theme.Text;TabStop=true;
         AccessibleRole=AccessibleRole.List;
-        SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
         Controls.Add(bar);bar.BackColor=BackColor;
         bar.ValueChanged+=(sender,args)=>{SetHover(-1);Invalidate();};
     }
@@ -464,7 +465,7 @@ class ThemedList : UserControl {
         int row=e.Y<HeaderHeight?-1:(e.Y-HeaderHeight+bar.Value)/ItemHeight;
         SetHover(row<Items.Count?row:-1);
     }
-    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);SetHover(-1);}
+    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);if(IsHandleCreated&&ClientRectangle.Contains(PointToClient(Cursor.Position)))return;SetHover(-1);}
     protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);InvalidateRow(selected);}
     protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);InvalidateRow(selected);}
     protected override void Dispose(bool disposing){

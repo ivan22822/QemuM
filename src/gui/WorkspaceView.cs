@@ -404,16 +404,68 @@ sealed class AdapterCards : BufferedPanel {
     }
 }
 
+sealed class CardMenuTrigger : BufferedPanel,IThemeAware {
+    Action<Control> openMenu;
+    bool hover,pressed;
+    public Action<Control> OpenMenu { get{return openMenu;} set{openMenu=value;Visible=value!=null;} }
+    public CardMenuTrigger(string accessibleName,Action<Control> openMenu=null) {
+        this.openMenu=openMenu;Visible=openMenu!=null;
+        AccessibleRole=AccessibleRole.PushButton;AccessibleName=accessibleName;
+        Cursor=Cursors.Hand;TabStop=true;Size=new Size(24,24);BackColor=Theme.Panel;
+        MouseEnter+=(s,e)=>{if(!hover){hover=true;Invalidate();}};
+        MouseLeave+=(s,e)=>{if(hover||pressed){hover=false;pressed=false;Invalidate();}};
+        MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){pressed=true;Invalidate();}};
+        MouseCaptureChanged+=(s,e)=>{if(pressed){pressed=false;Invalidate();}};
+        MouseUp+=(s,e)=>{if(pressed){pressed=false;Invalidate();}};
+        Click+=(s,e)=>Trigger();
+    }
+    internal void Trigger() { if(Enabled&&openMenu!=null)openMenu(this); }
+    public void RefreshTheme() { Invalidate(); }
+    protected override bool IsInputKey(Keys keyData) { return (keyData&Keys.KeyCode)==Keys.Space||(keyData&Keys.KeyCode)==Keys.Enter||base.IsInputKey(keyData); }
+    protected override void OnKeyDown(KeyEventArgs e) {
+        base.OnKeyDown(e);
+        if(e.KeyCode==Keys.Space||e.KeyCode==Keys.Enter){e.Handled=true;e.SuppressKeyPress=true;Trigger();}
+    }
+    protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+    protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
+    protected override void OnPaintBackground(PaintEventArgs e) {
+        e.Graphics.Clear(BackColor);
+        if(Enabled&&!Theme.HighContrast&&(hover||pressed)){
+            e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var path=Drawing.Rounded(new Rectangle(1,1,Math.Max(1,Width-3),Math.Max(1,Height-3)),5))
+            using(var fill=new SolidBrush(pressed?Theme.Pressed:Theme.Hover))
+                e.Graphics.FillPath(fill,path);
+        }
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        Color dotColor=Theme.HighContrast?Theme.Text:(hover||pressed||Focused?Theme.Text:Theme.Muted);
+        float d=Math.Max(2.5F,Width*0.13F);
+        float gap=Math.Max(d+2F,Width*0.23F);
+        float cx=Width/2F,cy=Height/2F;
+        using(var brush=new SolidBrush(dotColor)){
+            for(int i=-1;i<=1;i++)
+                e.Graphics.FillEllipse(brush,cx+i*gap-d/2F,cy-d/2F,d,d);
+        }
+        if(Focused&&ShowFocusCues&&Width>4&&Height>4)
+            using(var pen=new Pen(Theme.Focus,1F))
+                e.Graphics.DrawRectangle(pen,1,1,Width-3,Height-3);
+    }
+}
+
 sealed class LibraryCard : BufferedPanel,IThemeAware {
     Image logo;readonly string imageOwner=GraphicsResources.Owner("library-logo");
     public Image Logo {get{return logo;}set{if(Object.ReferenceEquals(logo,value))return;var previous=logo;logo=value;GraphicsResources.Set(imageOwner,"visible-logos",GraphicsResources.ImageBytes(value));if(previous!=null)previous.Dispose();Invalidate();}}public string ReferenceIcon;
     readonly InspectorText title=new InspectorText(),subtitle=new InspectorText();
+    readonly CardMenuTrigger menuTrigger=new CardMenuTrigger("Действия машины");
     readonly ToolTip tooltip=Theme.ToolTip();
     readonly Color identity;
     Font titleFont,statusFont;
     float scale=1F;
     bool hover,pressed,arranging;
     bool Selected {get{return BackColor==Theme.Card;}}
+    public Action<Control> MenuRequested {get{return menuTrigger.OpenMenu;}set{menuTrigger.OpenMenu=value;ArrangeText();Invalidate();}}
     public string Status { get;private set; }
     public LibraryCard(string name,string label,Color identity) {
         Tag=name;this.identity=identity;Height=52;Width=222;Margin=new Padding(0,0,0,4);
@@ -421,24 +473,35 @@ sealed class LibraryCard : BufferedPanel,IThemeAware {
         AccessibleName=label+" / "+name;
         title.Text=label;subtitle.Text=name;
         foreach(var text in new[]{title,subtitle}) { text.AutoSize=false;text.BackColor=Color.Transparent;Controls.Add(text); }
+        Controls.Add(menuTrigger);
+        tooltip.SetToolTip(menuTrigger,"Управление машиной");
         foreach(Control part in new Control[]{this,title,subtitle}){
-            part.MouseEnter+=(s,e)=>{if(!hover){hover=true;Invalidate(true);}};
-            part.MouseLeave+=(s,e)=>{if(hover&&IsHandleCreated&&!ClientRectangle.Contains(PointToClient(Cursor.Position))){hover=false;Invalidate(true);}};
-            part.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){pressed=true;Invalidate(true);}};
-            part.MouseCaptureChanged+=(s,e)=>{if(pressed){pressed=false;Invalidate(true);}};
-            part.MouseUp+=(s,e)=>{if(pressed){pressed=false;Invalidate(true);}};
+            part.MouseEnter+=(s,e)=>{if(!hover){hover=true;UpdateMenuBackground();Invalidate(true);}};
+            part.MouseLeave+=(s,e)=>{if(hover&&IsHandleCreated&&!ClientRectangle.Contains(PointToClient(Cursor.Position))){hover=false;UpdateMenuBackground();Invalidate(true);}};
+            part.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){pressed=true;UpdateMenuBackground();Invalidate(true);}};
+            part.MouseCaptureChanged+=(s,e)=>{if(pressed){pressed=false;UpdateMenuBackground();Invalidate(true);}};
+            part.MouseUp+=(s,e)=>{if(pressed){pressed=false;UpdateMenuBackground();Invalidate(true);}};
         }
         SetScale(1F);RefreshTheme();
+    }
+    void UpdateMenuBackground(){
+        Color fill=Selected?Theme.Selected:Theme.Panel;
+        if(Enabled&&!Theme.HighContrast){
+            if(pressed)fill=Theme.Pressed;
+            else if(hover&&!Selected)fill=Theme.Hover;
+        }
+        if(menuTrigger.BackColor!=fill)menuTrigger.BackColor=fill;
     }
     public void SetStatus(string value) {
         if(value==Status) return;
         Status=value;AccessibleDescription=Theme.State(value);subtitle.Text=AccessibleDescription;
         string details=AccessibleName+" · "+AccessibleDescription;tooltip.SetToolTip(this,details);tooltip.SetToolTip(title,details);tooltip.SetToolTip(subtitle,details);
-        Invalidate(new Rectangle(Math.Max(0,Width-Px(20)),0,Px(20),Height));
+        Invalidate(new Rectangle(0,0,Px(5),Height));
+        Invalidate(new Rectangle(Math.Max(0,Width-Px(48)),0,Px(48),Height));
     }
     int Px(int units){return (int)Math.Round(units*scale);}
     internal static int MeasureHeight(string label,Font font,int width,float scale){
-        int available=Math.Max(1,width-(int)Math.Round(58*scale));
+        int available=Math.Max(1,width-(int)Math.Round(70*scale));
         int text=TextRenderer.MeasureText(label,font,new Size(available,Int32.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding).Height;
         return (int)Math.Round(36*scale)+Math.Max((int)Math.Round(21*scale),Math.Min(text+2,(int)Math.Round(40*scale)));
     }
@@ -461,6 +524,8 @@ sealed class LibraryCard : BufferedPanel,IThemeAware {
     public void RefreshTheme(){
         title.ForeColor=Selected?Theme.OnSelected:Theme.Text;
         subtitle.ForeColor=Selected&&Theme.HighContrast?Theme.OnSelected:Theme.Muted;
+        UpdateMenuBackground();
+        menuTrigger.RefreshTheme();
         Invalidate(true);
     }
     protected override void OnBackColorChanged(EventArgs e){
@@ -474,10 +539,12 @@ sealed class LibraryCard : BufferedPanel,IThemeAware {
         if(titleFont==null||arranging||Disposing||IsDisposed)return;
         arranging=true;
         try {
-            int width=Math.Max(1,Width-Px(58)),desired=MeasureHeight(title.Text,titleFont,Width,scale);
+            int width=Math.Max(1,Width-Px(70)),desired=MeasureHeight(title.Text,titleFont,Width,scale);
             int lines=desired-Px(36);title.Wrap=lines>Px(21);
             title.SetBounds(Px(36),Px(8),width,lines);
             subtitle.SetBounds(title.Left,title.Bottom+Px(1),width,Px(18));
+            int buttonSize=Px(24);
+            menuTrigger.SetBounds(Math.Max(0,Width-buttonSize-Px(6)),Math.Max(0,(desired-buttonSize)/2),buttonSize,buttonSize);
             if(Height!=desired)Height=desired;
         } finally {arranging=false;}
     }
@@ -491,7 +558,7 @@ sealed class LibraryCard : BufferedPanel,IThemeAware {
             else if(hover&&!Selected)fill=Theme.Hover;
         }
         e.Graphics.Clear(fill);
-        if(Selected)using(var accent=new SolidBrush(Theme.HighContrast?Theme.OnSelected:Theme.Focus))e.Graphics.FillRectangle(accent,0,0,Px(3),Height);
+        if(Selected)using(var accent=new SolidBrush(Theme.HighContrast?Theme.OnSelected:Theme.StateColor(Status)))e.Graphics.FillRectangle(accent,0,0,Px(4),Height);
     }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
@@ -505,7 +572,6 @@ sealed class LibraryCard : BufferedPanel,IThemeAware {
             icon.Inflate(-Px(4),-Px(4));
             using(var fill=new SolidBrush(identity))using(var outline=new Pen(Theme.Border)){e.Graphics.FillEllipse(fill,icon);e.Graphics.DrawEllipse(outline,icon);}
         }
-        using(var brush=new SolidBrush(Selected&&Theme.HighContrast?Theme.OnSelected:Theme.StateColor(Status)))e.Graphics.FillEllipse(brush,Width-Px(16),Px(15),Px(5),Px(5));
         if(Focused&&ShowFocusCues&&Width>8&&Height>8)using(var pen=new Pen(Selected&&Theme.HighContrast?Theme.OnSelected:Theme.Focus,scale))e.Graphics.DrawRectangle(pen,2,2,Width-5,Height-5);
     }
     protected override void Dispose(bool disposing) {
@@ -623,9 +689,10 @@ sealed class WorkspaceTabs : UserControl,IThemeAware {
         UpdateTabFont();Controls.Add(body);Controls.Add(navigation);Resize+=(sender,args)=>UpdateNavigationHeight();
     }
     static void StyleTab(Button button){
+        button.BackColor=Theme.Bg;
         button.FlatAppearance.BorderSize=0;
-        button.FlatAppearance.MouseOverBackColor=Theme.HighContrast?Theme.Bg:Theme.Hover;
-        button.FlatAppearance.MouseDownBackColor=Theme.HighContrast?Theme.Bg:Theme.Selected;
+        button.FlatAppearance.MouseOverBackColor=Theme.Bg;
+        button.FlatAppearance.MouseDownBackColor=Theme.Bg;
     }
     public void RefreshTheme(){
         foreach(var button in navigation.Controls.OfType<Button>())StyleTab(button);
@@ -653,6 +720,8 @@ sealed class WorkspaceTabs : UserControl,IThemeAware {
         int index=pages.Count;pages.Add(page);
         var button=new Button { Text=title,AutoSize=true,MinimumSize=new Size(0,32),FlatStyle=FlatStyle.Flat,BackColor=Theme.Bg,ForeColor=Theme.Muted,Padding=new Padding(0,0,0,11),Margin=new Padding(0,0,24,0),Cursor=Cursors.Hand };
         StyleTab(button);
+        button.MouseEnter+=(sender,args)=>{if(selected!=index)button.ForeColor=Theme.Text;};
+        button.MouseLeave+=(sender,args)=>{if(selected!=index)button.ForeColor=Theme.Muted;};
         button.Paint+=(sender,args)=>{if(selected==index)using(var pen=new Pen(MotionPaint.Mix(Theme.Bg,Theme.Focus,selectionMotion.Amount(button)),2*scale))args.Graphics.DrawLine(pen,0,button.Height-2*scale,button.Width,button.Height-2*scale);};
         button.Click+=(sender,args)=>SelectedIndex=index;buttons.Add(button);navigation.Controls.Add(button);
         UpdateNavigationHeight();

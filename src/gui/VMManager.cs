@@ -163,6 +163,7 @@ sealed partial class MainWindow : SmoothForm {
     readonly System.ComponentModel.IContainer uiComponents=new System.ComponentModel.Container();
     ToolTip actionTips;
     readonly ContextMenuStrip machineMenu;
+    ContextMenuStrip libraryActionMenu;
     public List<object> Rows { get { return rows; } }
     public MainWindow(string root,string python=null,bool demo=false,bool autoStart=true) {
         searchDebounce=new System.Windows.Forms.Timer(uiComponents){Interval=120};searchDebounce.Tick+=(s,e)=>{searchDebounce.Stop();RenderCards();};
@@ -183,12 +184,12 @@ sealed partial class MainWindow : SmoothForm {
         // writes must never resize the workspace while a dialog is opening.
         bottom.Visible=true;
         var content=new WorkspaceSplit { Dock=DockStyle.Fill,Size=new Size(1000,600),SplitterWidth=1,IsSplitterFixed=true,BackColor=Theme.Line,Panel1MinSize=195,Panel2MinSize=420 };
-        var left=new BufferedPanel { Dock=DockStyle.Fill,Padding=new Padding(14,25,14,20),BackColor=Theme.Panel };
-        var libraryHeader=new Panel { Dock=DockStyle.Top,Height=175,BackColor=Theme.Panel };libraryHeaderPanel=libraryHeader;
-        var category=Theme.Label("",8,Theme.Muted);category.Location=new Point(9,0);category.Visible=false;
-        var library=Theme.Label("Мои машины",20,null,true);library.Location=new Point(9,22);
-        libraryCount.Location=new Point(9,58);libraryCount.ForeColor=Theme.Muted;
-        search.Dock=DockStyle.None;search.SetBounds(9,80,208,40);search.AccessibleName="Поиск машин";
+        var left=new BufferedPanel { Dock=DockStyle.Fill,Padding=new Padding(18,10,18,16),BackColor=Theme.Panel };
+        var libraryHeader=new Panel { Dock=DockStyle.Top,Height=140,BackColor=Theme.Panel };libraryHeaderPanel=libraryHeader;
+        var category=Theme.Label("",8,Theme.Muted);category.Location=new Point(0,0);category.Visible=false;
+        var library=Theme.Label("Мои машины",20,null,true);library.Location=new Point(0,0);
+        libraryCount.Location=new Point(0,0);libraryCount.ForeColor=Theme.Muted;libraryCount.Visible=false;
+        search.Dock=DockStyle.None;search.SetBounds(0,80,208,40);search.AccessibleName="Поиск машин";
         search.TextChanged+=(sender,args)=>{searchDebounce.Stop();if(rows.Count<100&&stands.Count<100)RenderCards();else searchDebounce.Start();};
         search.Visible=true;searchOpen=true;searchButton=Theme.Button("Поиск",()=>SetSearchVisible(!searchOpen));searchButton.AccessibleName="Открыть или закрыть поиск";searchButton.AutoSize=false;searchButton.MinimumSize=Size.Empty;searchButton.SetBounds(132,0,90,32);searchButton.Padding=Padding.Empty;searchButton.BackColor=Theme.Panel;
         searchButton.Visible=false;KeyPreview=true;KeyDown+=(sender,args)=>{if(args.Control&&args.KeyCode==Keys.F){SetSearchVisible(true);args.Handled=true;args.SuppressKeyPress=true;}};
@@ -197,7 +198,7 @@ sealed partial class MainWindow : SmoothForm {
         cards.WrapContents=false;cards.BackColor=Theme.Panel;
         libraryScroll=new ScrollSurface(cards) { BackColor=Theme.Panel };
         cards.SizeChanged+=(sender,args)=>{foreach(Control card in cards.Controls){int width=Math.Max(1,cards.Width-card.Margin.Horizontal);if(standMode&&card is Button&&card.MaximumSize.Width!=width)card.MaximumSize=new Size(width,0);if(card.Width!=width)card.Width=width;}};
-        var tools=Theme.Flow(true);tools.Dock=DockStyle.Bottom;tools.BackColor=Theme.Panel;tools.Padding=new Padding(9,20,0,0);
+        var tools=Theme.Flow(true);tools.Dock=DockStyle.Bottom;tools.BackColor=Theme.Panel;tools.Padding=new Padding(0,20,0,0);
         var add=Theme.Button("Новая машина",()=>{if(!standMode)CreateVm();});add.AutoSize=false;add.Size=new Size(208,42);add.Padding=new Padding(8,5,8,5);add.Margin=Padding.Empty;tools.Controls.Add(add);
         left.Controls.Add(libraryScroll);left.Controls.Add(libraryHeader);left.Controls.Add(tools);
         detail.Dock=DockStyle.Fill;detail.Padding=new Padding(24,0,24,28);detail.BackColor=Theme.Bg;
@@ -260,15 +261,15 @@ sealed partial class MainWindow : SmoothForm {
         library.Disposed+=(s,e)=>libraryFace.Dispose();
         libraryMode.BackColor=Theme.Panel;libraryMode.Dock=DockStyle.None;libraryHeader.Controls.Add(libraryMode);
         Action fitLibrary=()=>{
-            int width=Math.Max(1,libraryHeader.ClientSize.Width-library.Left*2);
+            int width=Math.Max(1,libraryHeader.ClientSize.Width);
             if(width<100)return;
             int max=(int)Math.Round(20*layoutScale);
             int size=Math.Max(11,(int)Math.Min(max,Math.Floor(width/8.9)));
             UiTypography.SetGdi(library,ref libraryFace,size,700);
-            libraryCount.Top=library.Bottom+(int)Math.Round(5*layoutScale);
-            libraryMode.SetBounds(library.Left,libraryCount.Bottom+(int)Math.Round(10*layoutScale),width,(int)Math.Round(38*layoutScale));
-            search.SetBounds(library.Left,libraryMode.Bottom+(int)Math.Round(10*layoutScale),width,search.Height);
-            libraryHeader.Height=search.Bottom+(int)(18*layoutScale);
+            libraryMode.SetBounds(0,library.Bottom+(int)Math.Round(10*layoutScale),width,(int)Math.Round(38*layoutScale));
+            search.SetBounds(0,libraryMode.Bottom+(int)Math.Round(10*layoutScale),width,search.Height);
+            add.Width=width;
+            libraryHeader.Height=search.Bottom+(int)(14*layoutScale);
         };
         libraryHeader.SizeChanged+=(s,e)=>fitLibrary();library.TextChanged+=(s,e)=>fitLibrary();Shown+=(s,e)=>fitLibrary();
         var chrome=new BufferedPanel{Dock=DockStyle.Top,Height=91,Padding=new Padding(27,20,27,20),BackColor=Theme.Bg};
@@ -336,6 +337,23 @@ sealed partial class MainWindow : SmoothForm {
         bool fresh=demo||(!stateReadFailed&&lastStateUtc!=DateTime.MinValue&&(DateTime.UtcNow-lastStateUtc).TotalSeconds<=10);bool canControl=!Busy&&fresh&&new[]{"running","paused"}.Contains(State(selected));
         foreach(ToolStripItem item in machineMenu.Items)if(item.Text=="Перезагрузка"||item.Text=="Остановить QEMU")item.Enabled=canControl;
         machineMenu.Show(anchor,new Point(0,anchor.Height));
+    }
+    void ShowLibraryMenu(Control anchor,params object[] entries) {
+        if(anchor==null||anchor.IsDisposed)return;
+        if(libraryActionMenu!=null&&!libraryActionMenu.IsDisposed){libraryActionMenu.Close();libraryActionMenu.Dispose();}
+        libraryActionMenu=BuildMenu(entries);
+        libraryActionMenu.Show(anchor,new Point(0,anchor.Height));
+    }
+    void ShowVmCardMenu(string name,Control anchor,object stand=null) {
+        if(String.IsNullOrEmpty(name)||Row(name)==null)return;
+        Action focusTarget=()=>{if(stand!=null)SelectStandMember(name,stand);else SelectVm(name);};
+        ShowLibraryMenu(anchor,
+            "Параметры…",(Action)(()=>{focusTarget();EditVm(name);}),
+            "Сеть и адаптеры…",(Action)(()=>{focusTarget();EditVm(name,"network");}),
+            "Снимки",(Action)(()=>{focusTarget();Snapshots(name);}),
+            "События и логи",(Action)(()=>{focusTarget();if(selected==name)workspace.SelectedIndex=2;}),
+            "Диагностика VM",(Action)(()=>{focusTarget();RunDoctor(name);}),
+            "Удалить VM",(Action)(()=>{focusTarget();DeleteVm(name);}));
     }
     public void Post(Action action) { if(!IsDisposed && IsHandleCreated) { try { BeginInvoke(action); } catch(InvalidOperationException) {} } }
     readonly Dictionary<string,Task<object>> reads=new Dictionary<string,Task<object>>();
@@ -421,9 +439,10 @@ sealed partial class MainWindow : SmoothForm {
     LibraryCard MachineCard(object row){
         string name=J.S(row,"name"),label=J.S(J.V(row,"data"),"label",name);var card=new LibraryCard(name,label,Theme.VmColor(row)){Width=Math.Max(170,cards.Width),BackColor=name==selected?Theme.Card:Theme.Panel};
         try{string choice=Visuals.Choice(name);var distro=Visuals.Resolve(choice,J.V(row,"data"),name,false);card.Logo=Visuals.AcquireLogo(distro,Math.Max(24,24*DeviceDpi/96));if(choice=="auto")card.ReferenceIcon=distro!=null&&distro.Id=="kali"?"layers":distro!=null&&distro.Id=="tails"?"shield":"cpu";}catch{card.ReferenceIcon="cpu";}card.SetStatus(State(name));
+        card.MenuRequested=anchor=>ShowVmCardMenu(name,anchor);
         EventHandler select=(sender,args)=>{card.Focus();SelectVm(name);};card.Click+=select;card.DoubleClick+=select;
         card.KeyDown+=(sender,args)=>{if(args.KeyCode==Keys.Space){SelectVm(name);args.Handled=true;args.SuppressKeyPress=true;}};
-        foreach(Control control in card.Controls){control.Click+=select;control.DoubleClick+=select;}return card;
+        foreach(Control control in card.Controls){if(control is CardMenuTrigger)continue;control.Click+=select;control.DoubleClick+=select;}return card;
     }
     internal void SaveAppearanceAfterOperation(string name,string choice){
         try{Visuals.SaveChoice(name,choice);}catch(Exception error){
@@ -817,7 +836,22 @@ sealed class EditDialog : MotionDialog {
 
 sealed class CreateDialog : MotionDialog {
     readonly MainWindow main;readonly object[] templates;readonly FieldInput name=Theme.Input(),label=Theme.Input(),disk=Theme.Input(),iso=Theme.Input();
+    readonly Label nameHint=Theme.Label("Строчные английские буквы (a–z), цифры, «-» или «_», с буквы",9,Theme.Muted);
     readonly ThemedSelector template=Theme.Combo("Новые настройки"),mode=Theme.Combo("Установка ISO на новый диск","Существующий диск","Только Live ISO"),profile=LaunchProfiles.Selector();
+    static readonly HashSet<string> ReservedNames=new HashSet<string>(new[]{"add","list","show","edit","help","iso","disk","status","console","remove","delete","restore","doctor","con","prn","aux","nul"},StringComparer.Ordinal);
+    internal static string ValidateShortName(string raw) {
+        string value=(raw??"").Trim();
+        if(value.Length==0)return "Укажи короткое имя VM (строчные английские буквы a–z, цифры, «-» или «_», например: ubuntu-lab).";
+        if(value.Length>40)return "Короткое имя слишком длинное — максимум 40 символов.";
+        if(value.Any(Char.IsWhiteSpace))return "В коротком имени нельзя использовать пробелы — замени их на «-» или «_».";
+        if(value.Any(ch=>ch>='A'&&ch<='Z'))return "Используй только строчные английские буквы (a–z) — заглавные буквы не допускаются.";
+        if(value.Any(ch=>ch>127))return "Используй только английские строчные буквы (a–z), цифры, «-» и «_» — кириллица и другие символы не допускаются.";
+        char first=value[0];
+        if(first<'a'||first>'z')return "Короткое имя должно начинаться с английской строчной буквы (a–z).";
+        if(value.Any(ch=>!((ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch=='-'||ch=='_')))return "Допустимы только строчные английские буквы (a–z), цифры (0–9), «-» и «_» — остальные спецсимволы не допускаются.";
+        if(ReservedNames.Contains(value)||(value.Length==4&&(value.StartsWith("com")||value.StartsWith("lpt"))&&value[3]>='0'&&value[3]<='9'))return "Имя «"+value+"» зарезервировано системой. Выбери другое короткое имя.";
+        return null;
+    }
     readonly NumberInput ram=Theme.Number(4096,1,1048576),cores=Theme.Number(2,1,256),size=Theme.Number(60,1,65536);
     readonly Dictionary<string,string> replacements=new Dictionary<string,string>();
     string initialDraft;bool allowClose,jsonCurrent,syncingJson;readonly ThemedEditor raw=Theme.Editor();Dictionary<string,object> jsonDraft;
@@ -826,7 +860,16 @@ sealed class CreateDialog : MotionDialog {
         this.main=main;var profileField=LaunchProfiles.Field(profile,main.Backend,this);templates=J.A(saved);Text="Добавление виртуальной машины";Theme.Form(this,960,790);
         foreach(object item in templates)template.Items.Add(J.S(item,"backup_name",J.S(item,"id")));
         var sourceChoices=new ChoiceStrip(3,"Новый диск и ISO","Существующий диск","Загрузка с ISO");sourceChoices.Bind(mode);
-        var fields=Theme.Fields();Theme.Row(fields,"Параметры из копии",template,true);Theme.Row(fields,"Короткое имя VM",name);Theme.Row(fields,"Название",label);Theme.Row(fields,"Источник",sourceChoices,true);
+        var fields=Theme.Fields();name.Placeholder="Например: ubuntu-lab";
+        var nameGroup=new TableLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Dock=DockStyle.Top,ColumnCount=1,RowCount=2,Margin=Padding.Empty,Padding=Padding.Empty,BackColor=Color.Transparent};
+        nameGroup.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        nameGroup.RowStyles.Add(new RowStyle(SizeType.AutoSize));nameGroup.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        name.Dock=DockStyle.Top;name.Margin=Padding.Empty;
+        nameHint.Dock=DockStyle.Top;nameHint.Margin=new Padding(0,4,0,0);
+        nameGroup.SizeChanged+=(sender,args)=>{int w=Math.Max(120,nameGroup.ClientSize.Width);if(nameHint.MaximumSize.Width!=w)nameHint.MaximumSize=new Size(w,0);};
+        nameGroup.Controls.Add(name,0,0);nameGroup.Controls.Add(nameHint,0,1);
+        Theme.Row(fields,"Параметры из копии",template,true);Theme.Row(fields,"Короткое имя VM",nameGroup);Theme.Row(fields,"Название",label);Theme.Row(fields,"Источник",sourceChoices,true);
+        name.TextChanged+=(sender,args)=>UpdateNameHint();
         var diskPicker=Theme.BrowseNewDisk(disk,()=>mode.SelectedIndex==0,()=>name.Text);var isoPicker=Theme.Browse(iso,false,"ISO|*.iso|Все файлы|*.*");
         Theme.Row(fields,"Виртуальный диск",diskPicker);Theme.Row(fields,"ISO",isoPicker);Theme.Row(fields,"Размер диска, ГБ",size);
         Theme.Row(fields,"Память, МБ",ram);Theme.Row(fields,"Ядра CPU",cores);Theme.Row(fields,"Профиль запуска",profileField);
@@ -876,14 +919,25 @@ sealed class CreateDialog : MotionDialog {
             "launch_profile",LaunchProfiles.Value(profile));
         if(jsonDraft!=null){var merged=new Dictionary<string,object>(jsonDraft);foreach(var pair in data)merged[pair.Key]=pair.Value;data=merged;}LaunchProfiles.Apply(profile,data);return launchSettings.Merge(data);
     }
+    void UpdateNameHint() {
+        string value=name.Text.Trim();
+        if(value.Length==0){nameHint.Text="Строчные английские буквы (a–z), цифры, «-» или «_», с буквы";nameHint.ForeColor=Theme.Muted;return;}
+        string error=ValidateShortName(value);
+        if(error==null){nameHint.Text="Имя подходит";nameHint.ForeColor=Theme.Green;}
+        else{nameHint.Text=error;nameHint.ForeColor=Theme.Red;}
+    }
     void Create() {
-        try{var data=CreateData();
-        var args=J.O("name",name.Text.Trim(),"data",data,"new_disk",mode.SelectedIndex==0,"size_gb",(int)size.Value,"replacements",replacements);
+        try{
+        string createdName=name.Text.Trim();
+        string nameError=ValidateShortName(createdName);
+        if(nameError!=null){UpdateNameHint();tabs.SelectedIndex=0;name.Focus();throw new InvalidOperationException(nameError);}
+        var data=CreateData();
+        var args=J.O("name",createdName,"data",data,"new_disk",mode.SelectedIndex==0,"size_gb",(int)size.Value,"replacements",replacements);
         args["network_managed"]=true;
         if(template.SelectedIndex>0)args["template"]=J.S(templates[template.SelectedIndex-1],"id");
-        string createdName=name.Text.Trim(),choice=appearance.Choice;
+        string choice=appearance.Choice;
         RunWrite(main,"Создаю VM…",()=>main.Backend.Call("create",args),result=>{main.SaveAppearanceAfterOperation(createdName,choice);allowClose=true;Close();main.Reload();});
-        }catch(Exception error){if(Program.TestMode)main.TestError=error;else MessageBox.Show(this,error.Message,"Создание VM");}
+        }catch(Exception error){if(Program.TestMode)main.TestError=error;else MessageBox.Show(this,error.Message,"Создание VM",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     }
 }
 
@@ -951,11 +1005,12 @@ sealed class TemplatesWindow : MotionDialog {
 sealed class DeleteDialog : MotionDialog {
     readonly MainWindow main;readonly string vmName;object plan;readonly FieldInput backup=Theme.Input(),confirm=Theme.Input();
     readonly ThemedSelector mode=Theme.Combo("Убрать из списка · файлы сохранить","Удалить VM и её личные файлы");
-    readonly CheckBox saveBackup=new CheckBox{Text="Сохранить копию параметров",Checked=true,AutoSize=true,ForeColor=Theme.Text};
+    readonly CheckBox saveBackup=new CheckBox{Text="Сохранить копию параметров",Checked=false,AutoSize=true,ForeColor=Theme.Text};
     readonly ThemedEditor files=Theme.Editor();readonly Label note=Theme.Label("",10,Theme.Muted);readonly Button delete;bool planning;
     public DeleteDialog(MainWindow main,object plan) {
         this.main=main;this.plan=plan;vmName=J.S(plan,"name");Text="Удаление | "+vmName;Theme.Form(this,850,800);
         mode.SelectedIndex=J.D(plan).ContainsKey("remove_files")&&!J.B(plan,"remove_files")?0:1;
+        backup.Enabled=saveBackup.Checked;
         var fields=Theme.Fields();files.ReadOnly=true;files.Height=250;files.Font=UiTypography.Points(9F);
         var deleteChoices=new ChoiceStrip(2,"Только убрать из списка","Удалить личные файлы");deleteChoices.Bind(mode);
         var machine=new ReferenceDataCard();object data=J.V(main.Row(vmName),"data");machine.Present(new[]{"Machine","State","Диск","ISO"},new[]{J.S(data,"label",vmName),Theme.State(main.State(vmName)),Path.GetFileName(J.S(data,"disk_path")),String.IsNullOrEmpty(J.S(data,"iso_path"))?"Не подключён":Path.GetFileName(J.S(data,"iso_path"))});Theme.Row(fields,"",machine,true);Theme.Row(fields,"Действие",deleteChoices,true);Theme.Row(fields,"",saveBackup,true);

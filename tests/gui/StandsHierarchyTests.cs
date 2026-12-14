@@ -40,6 +40,20 @@ static class StandsHierarchyTests {
                 Check(shared[0].Selected&&shared[0].BackColor==Theme.Card&&Field<Label>(main,"breadcrumb").Text.Contains(J.S(folders.Single(b=>J.S(b.Tag,"id")==shared[0].StandId).Tag,"name")),"state refresh preserves membership highlight and stand breadcrumb");
                 int width=children[0].Width;split.SplitterDistance=440;Application.DoEvents();Check(children[0].Width>width,"nested rows stretch with the library");
                 foreach(var folder in folders){int textHeight=TextRenderer.MeasureText(folder.Text,folder.Font,new Size(Math.Max(1,folder.Width-folder.Padding.Horizontal-1),Int32.MaxValue),TextFormatFlags.WordBreak).Height;Check(folder.Height-folder.Padding.Vertical>=textHeight,"wrapped stand heading and counters are not vertically clipped");}
+                var folderTrigger=folders[0].Controls.OfType<CardMenuTrigger>().Single();
+                Check(folderTrigger.Visible,"stand folder exposes a three-dots menu trigger");
+                folderTrigger.Trigger();Application.DoEvents();
+                var standMenu=Field<ContextMenuStrip>(main,"libraryActionMenu");
+                var standItems=standMenu.Items.Cast<ToolStripItem>().Select(item=>item.Text).ToArray();
+                Check(standMenu.Visible&&standItems.Contains("Изменить состав и название…")&&standItems.Contains("Удалить папку стенда")&&standItems.All(text=>text.IndexOf("Запуст",StringComparison.OrdinalIgnoreCase)<0),"stand folder three-dots menu exposes management actions without launch");
+                standMenu.Close();Application.DoEvents();
+                var memberTrigger=children[0].Controls.OfType<CardMenuTrigger>().Single();
+                Check(memberTrigger.Visible,"stand member row exposes a three-dots menu trigger");
+                memberTrigger.Trigger();Application.DoEvents();
+                var memberMenu=Field<ContextMenuStrip>(main,"libraryActionMenu");
+                var memberItems=memberMenu.Items.Cast<ToolStripItem>().Select(item=>item.Text).ToArray();
+                Check(memberMenu.Visible&&memberItems.Contains("Параметры…")&&memberItems.Contains("Удалить VM")&&memberItems.All(text=>text.IndexOf("Запуст",StringComparison.OrdinalIgnoreCase)<0),"stand member three-dots menu exposes VM management actions without launch");
+                memberMenu.Close();Application.DoEvents();
                 using(var image=new Bitmap(main.Width,main.Height)){main.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(args[1],"stands-hierarchy.png"));}
                 main.Close();
             }

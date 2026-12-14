@@ -30,13 +30,20 @@ static class InputStyleTests {
                     create.Show();create.ClientSize=new Size(800,580);Application.DoEvents();
                     var common=Field<PageDeck>(create,"tabs").Pages.First();var scroll=All(common).OfType<ScrollSurface>().Single();
                     Check(scroll.ScrollBar.Visible&&!All(common).OfType<ScrollableControl>().Any(control=>control.AutoScroll),"creation form uses themed scrolling without white native scrollbars");
+                    var shortName=Field<FieldInput>(create,"name");var shortHint=Field<Label>(create,"nameHint");
+                    shortName.Text="Ubuntu";Application.DoEvents();Check(shortHint.ForeColor==Theme.Red&&shortHint.Text.Contains("заглавные"),"uppercase VM short name explains why it is invalid");
+                    shortName.Text="убунту";Application.DoEvents();Check(shortHint.ForeColor==Theme.Red&&shortHint.Text.Contains("кириллица"),"Cyrillic VM short name explains why it is invalid");
+                    shortName.Text="my vm";Application.DoEvents();Check(shortHint.ForeColor==Theme.Red&&shortHint.Text.Contains("пробелы"),"spaces in VM short name explain why it is invalid");
+                    shortName.Text="1ubuntu";Application.DoEvents();Check(shortHint.ForeColor==Theme.Red&&shortHint.Text.Contains("начинаться"),"leading digit in VM short name explains why it is invalid");
+                    shortName.Text="ubuntu-lab";Application.DoEvents();Check(shortHint.ForeColor==Theme.Green,"valid lowercase VM short name is confirmed");
                     scroll.ScrollOffset=scroll.ScrollBar.Maximum;Save(create,Path.Combine(args[0],"create-form-themed-scroll.png"));create.Close();
                 }
                 using(var deletion=new DeleteDialog(main,J.O("name","test","token","preview","remove_files",false,"files",new[]{"test.json"}))){
                     deletion.Show();var saveBackup=Field<CheckBox>(deletion,"saveBackup");var confirm=Field<FieldInput>(deletion,"confirm");var backup=Field<FieldInput>(deletion,"backup");var remove=Field<Button>(deletion,"delete");
-                    confirm.Text="test";Check(!remove.Enabled,"default backup still requires its name");saveBackup.Checked=false;
-                    Check(remove.Enabled&&!backup.Enabled&&remove.Text=="Убрать из списка","unregister can omit a backup while retaining exact confirmation");
-                    confirm.Text="tes";Check(!remove.Enabled,"unregister without backup still rejects a partial name");
+                    Check(!saveBackup.Checked&&!backup.Enabled,"parameter backup starts unchecked with its name input disabled");
+                    confirm.Text="test";Check(remove.Enabled&&remove.Text=="Убрать из списка","unregister without default backup enables confirmation on exact name");
+                    saveBackup.Checked=true;Check(backup.Enabled&&!remove.Enabled,"checking parameter backup enables and requires its name");
+                    saveBackup.Checked=false;confirm.Text="tes";Check(!remove.Enabled,"unregister without backup still rejects a partial name");
                     Save(deletion,Path.Combine(args[0],"unregister-options.png"));deletion.Close();
                 }
             }
