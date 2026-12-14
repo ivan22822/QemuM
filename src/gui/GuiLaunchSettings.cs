@@ -211,7 +211,7 @@ sealed class LaunchSettingsUi {
         result["extra_args"]=ArgText.Parse(Extra.Text);result["network_adapters"]=Adapters.ToArray();return result;
     }
     void Render(){
-        string nextHint="Изменения применятся при следующем запуске. Пустой список отключает автоматическую сеть.\r\nДля работающей ВМ открой «Стенды → Временная карта». Вне стенда горячее добавление недоступно.";
+        string nextHint="Постоянные адаптеры применяются при следующем запуске. Пустой список отключает автоматическую сеть.\r\nДля работающей ВМ открой «Стенды → Временная карта». Вне стенда горячее добавление недоступно.";
         if(warnings.Length>0)nextHint+=Environment.NewLine+String.Join(Environment.NewLine,warnings);
         bool hadFocus=List.Focused;
         int previous=List.SelectedIndex;

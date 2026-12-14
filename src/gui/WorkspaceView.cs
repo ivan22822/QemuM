@@ -881,9 +881,20 @@ sealed class ChoiceStrip : UserControl {
         var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=count,RowCount=rows,BackColor=Theme.Bg};
         for(int i=0;i<count;i++)table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100F/count));
         for(int i=0;i<rows;i++)table.RowStyles.Add(new RowStyle(SizeType.Percent,100F/rows));
+        Action balance=()=>{
+            int w=table.ClientSize.Width,h=table.ClientSize.Height;
+            if(w<count||h<rows)return;
+            table.SuspendLayout();
+            try{
+                int cw=w/count,crem=w%count,rh=h/rows;
+                for(int i=0;i<count;i++){table.ColumnStyles[i].SizeType=SizeType.Absolute;table.ColumnStyles[i].Width=cw+(i<crem?1:0);}
+                for(int i=0;i<rows;i++){table.RowStyles[i].SizeType=SizeType.Absolute;table.RowStyles[i].Height=rh;}
+            }finally{table.ResumeLayout(true);}
+        };
+        table.SizeChanged+=(s,e)=>balance();
         choices=new Button[labels.Length];
         for(int i=0;i<labels.Length;i++){int index=i;var button=Theme.Button(labels[i],()=>SelectedIndex=index);button.AutoSize=false;button.MinimumSize=System.Drawing.Size.Empty;button.Dock=DockStyle.Fill;button.Margin=new Padding(0,0,6,6);button.Font=UiTypography.Make(9,500);((PolarButton)button).CornerRadius=5;button.AccessibleName=labels[i];choices[i]=button;table.Controls.Add(button,i%count,i/count);}
-        Controls.Add(table);if(labels.Length>0)SelectedIndex=0;
+        Controls.Add(table);balance();if(labels.Length>0)SelectedIndex=0;
     }
     public void Bind(ThemedSelector selector){
         selector.Dock=DockStyle.None;selector.Size=new Size(1,1);selector.Visible=false;Controls.Add(selector);
