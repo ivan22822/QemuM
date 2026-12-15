@@ -52,8 +52,8 @@ The screenshots show the Russian-language interface.
 
 ## Windows 10 / 11 installation tips (WHPX)
 
-- **Recommended path:** Keep the disk controller on **VirtIO**, attach `virtio-win.iso` via **Диски и драйверы… → Драйверы Windows (virtio-win)…**, and load `viostor\w11\amd64` (or `viostor\w10\amd64`) in Windows Setup — or enable the opt-in **Автоподготовка драйверов Windows (`autounattend.xml`)** checkbox (not recommended for custom ISOs that ship their own `autounattend.xml`).
-- **SATA (Windows) under WHPX:** Standard `WHPX` (`kernel-irqchip=on`) can hang on Windows 11 with AHCI/SATA or USB xHCI. Select the built-in **WHPX · Windows (`kernel-irqchip=off` + Hyper-V)** profile and use `std` video during Windows Setup (switch to `virtio` after installing `virtio-win-guest-tools`).
+- **Recommended path:** Keep the disk controller on **VirtIO** with the standard **WHPX** profile and `std` video, attach `virtio-win.iso` via **Диски и драйверы… → Драйверы Windows (virtio-win)…**, and load `viostor\w11\amd64` (or `viostor\w10\amd64`) in Windows Setup — or enable the opt-in **Автоподготовка драйверов Windows (`autounattend.xml`)** checkbox (not recommended for custom ISOs that ship their own `autounattend.xml`).
+- **SATA (Windows) under WHPX:** Standard `WHPX` (`kernel-irqchip=on`) can hang on Windows 11 with AHCI/SATA or USB xHCI. Select **WHPX · Windows (`kernel-irqchip=off`)** (without KVM-only `hv_*` flags, which hang Windows under WHPX) and use `std` video during Windows Setup (switch to `virtio` after installing `virtio-win-guest-tools`).
 - **Guest reboots under WHPX:** QemuM intercepts guest resets under WHPX (`-no-reboot` + dedicated QMP event monitor) and performs a clean restart from the virtual disk (`order=c`) with loop protection, without affecting normal guest shutdowns.
 
 ## Alpha limitations

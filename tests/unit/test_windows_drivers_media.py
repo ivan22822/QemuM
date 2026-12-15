@@ -210,7 +210,7 @@ class WindowsDriversMediaTests(unittest.TestCase):
 
     def test_whpx_windows_profile_and_compatibility_warnings(self):
         args = vm_profiles.accelerator_args('whpx-windows')
-        self.assertEqual(args, ['-accel', 'whpx,kernel-irqchip=off', '-cpu', 'host,hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_time'])
+        self.assertEqual(args, ['-accel', 'whpx,kernel-irqchip=off', '-cpu', 'host'])
         warnings = vm_media.windows_compatibility_warnings(self.base_data(disk_bus='sata', launch_profile='whpx', vga='virtio'))
         self.assertTrue(any('kernel-irqchip=off' in w for w in warnings))
         self.assertTrue(any('virtio-vga' in w for w in warnings))

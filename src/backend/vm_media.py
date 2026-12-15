@@ -204,7 +204,7 @@ def windows_compatibility_warnings(data, items=None):
     if disk_bus == 'sata' and is_whpx and not irqchip_off:
         warnings.append(
             'SATA (Windows) с профилем WHPX (kernel-irqchip=on) может зависать при загрузке Windows 11. '
-            'Рекомендуется профиль «WHPX · Windows (kernel-irqchip=off + Hyper-V)» или контроллер VirtIO + virtio-win.iso.'
+            'Рекомендуется контроллер VirtIO + virtio-win.iso (со стандартным WHPX) или профиль «WHPX · Windows (kernel-irqchip=off)».'
         )
     if vga == 'virtio' and (disk_bus == 'sata' or data.get('windows_autounattend')):
         warnings.append(

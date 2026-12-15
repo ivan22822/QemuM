@@ -131,7 +131,7 @@ sealed class DisksAndDriversDialog : MotionDialog {
 
     public static string CompatibilityHint(string diskBus, string profileId, string vga) {
         if (diskBus == "sata" && (profileId == "whpx" || profileId == "auto" || profileId == "whpx-cpu-limited" || profileId == "whpx-qemu64")) {
-            return "Совет: для Windows на SATA под WHPX выбери профиль «WHPX · Windows (kernel-irqchip=off + Hyper-V)» или контроллер VirtIO + virtio-win.iso.";
+            return "Совет: для Windows на SATA под WHPX выбери контроллер VirtIO + virtio-win.iso (со стандартным WHPX) или профиль «WHPX · Windows (kernel-irqchip=off)».";
         }
         if (vga == "virtio" && diskBus == "sata") {
             return "Совет: на этапе установки Windows (WinPE) рекомендуется видеоадаптер std; переключите на virtio после установки драйверов.";
