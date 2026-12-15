@@ -347,7 +347,10 @@ def build_args(name, data, boot=None, accelerator=None):
     controller = data.get('vbox_controller')
     if controller is not None and (not isinstance(controller,list) or len(controller) != 3):
         raise ValueError('Проверь контроллер импортированной ВМ.')
-    machine = 'pc' if controller and controller[0] == 'ide' else 'q35'
+    disk_bus = data.get('disk_bus', 'virtio')
+    if disk_bus not in ('virtio', 'sata', 'ide'):
+        raise ValueError('Контроллер диска должен быть virtio, sata или ide.')
+    machine = 'pc' if (controller and controller[0] == 'ide') or (not controller and disk_bus == 'ide') else 'q35'
     args = ['-name', name] + accelerator_args(accelerator, data.get('launch_profile_settings')) + ['-machine', machine,
             '-smp', str(data['cores']), '-m', str(data['ram_mb']),
             '-qmp', 'tcp:127.0.0.1:{},server=on,wait=off'.format(port)]
@@ -359,6 +362,11 @@ def build_args(name, data, boot=None, accelerator=None):
         disk = data['disk_path'].replace(',', ',,')
         if controller:
             args += vbox_drive(data['disk_path'],disk_format(data),*controller,0)
+        elif disk_bus == 'sata':
+            args += ['-drive', 'file=' + disk + ',format=' + disk_format(data) + ',if=none,id=qemum-disk0',
+                     '-device', 'ide-hd,drive=qemum-disk0,bus=ide.0,unit=0']
+        elif disk_bus == 'ide':
+            args += ['-drive', 'file=' + disk + ',format=' + disk_format(data) + ',if=ide,index=0']
         else:
             args += ['-drive', 'file=' + disk + ',format=' + disk_format(data) + ',if=virtio']
     args += network_args(data)

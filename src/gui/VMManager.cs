@@ -784,7 +784,7 @@ sealed class LiveLogsView : UserControl,IToolVisibility {
 
 sealed class EditDialog : MotionDialog {
     readonly MainWindow main;readonly string name;readonly object original;readonly FieldInput label,disk,iso;readonly ThemedEditor raw;
-    readonly NumberInput ram,cores,width,height;readonly ThemedSelector vga,profile;readonly ChoiceStrip vgaChoices;readonly PageDeck tabs;
+    readonly NumberInput ram,cores,width,height;readonly ThemedSelector vga,profile,diskBus;readonly ChoiceStrip vgaChoices,diskBusChoices;readonly PageDeck tabs;
     internal readonly LaunchSettingsUi launchSettings;internal readonly AppearanceView appearance;readonly string initialFields,initialRaw,initialAppearance;bool jsonCurrent,syncingJson,allowClose;
     Dictionary<string,object> draft;
     public EditDialog(MainWindow main,string name,object original) {
@@ -793,9 +793,10 @@ sealed class EditDialog : MotionDialog {
         var fields=Theme.Fields();label=Theme.Input(J.S(data,"label",name));ram=Theme.Number(J.N(data,"ram_mb",4096),1,1048576);cores=Theme.Number(J.N(data,"cores",2),1,256);
         width=Theme.Number(J.N(data,"screen_width",1920),320,4095);height=Theme.Number(J.N(data,"screen_height",1080),200,4095);
         vga=Theme.Combo("std","virtio","qxl","cirrus","none");vga.SelectedItem=J.S(data,"vga","std");vgaChoices=new ChoiceStrip(3,"std","virtio","qxl","cirrus","none");vgaChoices.Bind(vga);vgaChoices.Width=430;profile=LaunchProfiles.Selector();var profileField=LaunchProfiles.Field(profile,main.Backend,this);LaunchProfiles.Load(profile,data);
+        diskBus=Theme.Combo("virtio","sata","ide");diskBus.SelectedItem=J.S(data,"disk_bus","virtio");diskBusChoices=new ChoiceStrip(3,"VirtIO","SATA (Windows)","IDE");diskBusChoices.Bind(diskBus);
         disk=Theme.Input(J.S(data,"disk_path"));iso=Theme.Input(J.S(data,"iso_path"));
         Theme.Row(fields,"Название",label,true);Theme.Row(fields,"Память, МБ",ram);Theme.Row(fields,"Ядра CPU",cores);Theme.Row(fields,"Ширина экрана",width);Theme.Row(fields,"Высота экрана",height);
-        Theme.Row(fields,"Видеоадаптер",vgaChoices);Theme.Row(fields,"Профиль запуска",profileField);Theme.Row(fields,"",new SettingsSeparator());Theme.Row(fields,"Диск",Theme.Browse(disk,false,"Диски qcow2 / VDI|*.qcow2;*.vdi|Все файлы|*.*"),true);Theme.Row(fields,"ISO",Theme.Browse(iso,false,"ISO|*.iso|Все файлы|*.*"),true);
+        Theme.Row(fields,"Видеоадаптер",vgaChoices);Theme.Row(fields,"Профиль запуска",profileField);Theme.Row(fields,"",new SettingsSeparator());Theme.Row(fields,"Диск",Theme.Browse(disk,false,"Диски qcow2 / VDI|*.qcow2;*.vdi|Все файлы|*.*"),true);Theme.Row(fields,"Контроллер диска",diskBusChoices,true);Theme.Row(fields,"ISO",Theme.Browse(iso,false,"ISO|*.iso|Все файлы|*.*"),true);
         var note=Theme.Label("Применится при следующем запуске.\r\nПеред сохранением создаётся копия параметров.",10,Theme.Muted);Theme.Row(fields,"",note);common.Controls.Add(Theme.FieldsView(fields));
         raw=Theme.Editor(J.S(original,"raw"));raw.Font=UiTypography.Points(10F);advanced.Padding=new Padding(24);advanced.Controls.Add(raw);tabs.Pages.Add(common);
         launchSettings=new LaunchSettingsUi(main,this,tabs,FieldsData,EnsureVisual);launchSettings.Load(data,J.V(original,"network_view"));
@@ -822,7 +823,7 @@ sealed class EditDialog : MotionDialog {
         draft=J.D(parsed);label.Text=J.S(draft,"label",name);disk.Text=J.S(draft,"disk_path",J.S(draft,"kind")=="disk"?J.S(draft,"path"):"");iso.Text=J.S(draft,"iso_path",J.S(draft,"kind")=="iso"?J.S(draft,"path"):"");
         ram.Value=Math.Max(ram.Minimum,Math.Min(ram.Maximum,J.N(draft,"ram_mb",4096)));cores.Value=Math.Max(cores.Minimum,Math.Min(cores.Maximum,J.N(draft,"cores",2)));
         width.Value=Math.Max(width.Minimum,Math.Min(width.Maximum,J.N(draft,"screen_width",1920)));height.Value=Math.Max(height.Minimum,Math.Min(height.Maximum,J.N(draft,"screen_height",1080)));
-        vga.SelectedItem=J.S(draft,"vga","std");LaunchProfiles.Load(profile,draft);
+        vga.SelectedItem=J.S(draft,"vga","std");diskBus.SelectedItem=J.S(draft,"disk_bus","virtio");LaunchProfiles.Load(profile,draft);
         launchSettings.Load(draft);jsonCurrent=false;
     }
     public void OpenPage(string page) {
@@ -833,7 +834,10 @@ sealed class EditDialog : MotionDialog {
         var updates=J.O("label",label.Text,"ram_mb",(int)ram.Value,"cores",(int)cores.Value,
             "screen_width",(int)width.Value,"screen_height",(int)height.Value,"vga",Convert.ToString(vga.SelectedItem),
             "launch_profile",LaunchProfiles.Value(profile),"disk_format",Path.GetExtension(disk.Text.Trim()).Equals(".vdi",StringComparison.OrdinalIgnoreCase)?"vdi":"qcow2","disk_path",disk.Text.Trim(),"iso_path",iso.Text.Trim());
-        var data=new Dictionary<string,object>(draft);foreach(var pair in updates)data[pair.Key]=pair.Value;LaunchProfiles.Apply(profile,data);return launchSettings.Merge(data);
+        var data=new Dictionary<string,object>(draft);foreach(var pair in updates)data[pair.Key]=pair.Value;
+        string busValue=Convert.ToString(diskBus.SelectedItem);
+        if(busValue!="virtio"||draft.ContainsKey("disk_bus"))data["disk_bus"]=busValue;
+        LaunchProfiles.Apply(profile,data);return launchSettings.Merge(data);
     }
     void Save() {
         try{
@@ -848,7 +852,7 @@ sealed class EditDialog : MotionDialog {
 sealed class CreateDialog : MotionDialog {
     readonly MainWindow main;readonly object[] templates;readonly FieldInput name=Theme.Input(),label=Theme.Input(),disk=Theme.Input(),iso=Theme.Input();
     readonly Label nameHint=Theme.Label("Строчные английские буквы (a–z), цифры, «-» или «_», с буквы",9,Theme.Muted);
-    readonly ThemedSelector template=Theme.Combo("Новые настройки"),mode=Theme.Combo("Установка ISO на новый диск","Существующий диск","Только Live ISO"),profile=LaunchProfiles.Selector();
+    readonly ThemedSelector template=Theme.Combo("Новые настройки"),mode=Theme.Combo("Установка ISO на новый диск","Существующий диск","Только Live ISO"),profile=LaunchProfiles.Selector(),diskBus=Theme.Combo("virtio","sata","ide");
     static readonly HashSet<string> ReservedNames=new HashSet<string>(new[]{"add","list","show","edit","help","iso","disk","status","console","remove","delete","restore","doctor","con","prn","aux","nul"},StringComparer.Ordinal);
     internal static string ValidateShortName(string raw) {
         string value=(raw??"").Trim();
@@ -881,8 +885,9 @@ sealed class CreateDialog : MotionDialog {
         nameGroup.Controls.Add(name,0,0);nameGroup.Controls.Add(nameHint,0,1);
         Theme.Row(fields,"Параметры из копии",template,true);Theme.Row(fields,"Короткое имя VM",nameGroup);Theme.Row(fields,"Название",label);Theme.Row(fields,"Источник",sourceChoices,true);
         name.TextChanged+=(sender,args)=>UpdateNameHint();
+        var diskBusChoices=new ChoiceStrip(3,"VirtIO","SATA (Windows)","IDE");diskBusChoices.Bind(diskBus);
         var diskPicker=Theme.BrowseNewDisk(disk,()=>mode.SelectedIndex==0,()=>name.Text);var isoPicker=Theme.Browse(iso,false,"ISO|*.iso|Все файлы|*.*");
-        Theme.Row(fields,"Виртуальный диск",diskPicker);Theme.Row(fields,"ISO",isoPicker);Theme.Row(fields,"Размер диска, ГБ",size);
+        Theme.Row(fields,"Виртуальный диск",diskPicker);Theme.Row(fields,"Контроллер диска",diskBusChoices,true);Theme.Row(fields,"ISO",isoPicker);Theme.Row(fields,"Размер диска, ГБ",size);
         Theme.Row(fields,"Память, МБ",ram);Theme.Row(fields,"Ядра CPU",cores);Theme.Row(fields,"Профиль запуска",profileField);
         var missing=Theme.Button("Заменить доп. файлы…",MissingFiles);Theme.Row(fields,"Файлы из копии",missing);
         Theme.Row(fields,"",Theme.Label("Копия переносит параметры, включая сеть.\r\nДиск и ISO выбираются отдельно.\r\nПосле создания VM появится в списке.",10,Theme.Muted));
@@ -895,7 +900,7 @@ sealed class CreateDialog : MotionDialog {
         raw.TextChanged+=(s,e)=>{if(!syncingJson)jsonCurrent=true;};
         tabs.Selecting+=(s,e)=>{try{if(e.Page==jsonPage){if(!jsonCurrent){syncingJson=true;try{raw.Text=J.Json().Serialize(CreateData());}finally{syncingJson=false;}jsonCurrent=true;}}else EnsureCreationVisual();}catch(Exception error){e.Cancel=true;if(Program.TestMode)main.TestError=error;else MessageBox.Show(this,error.Message,"Конфигурация JSON",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
         var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Создать VM",Create,true));buttons.Controls.Add(Theme.Button("Отмена",Close));Theme.SettingsDialog(this,tabs,buttons,"Новая машина","От образа системы до первого запуска.",true);
-        template.SelectedIndexChanged+=(sender,args)=>LoadTemplate();mode.SelectedIndexChanged+=(sender,args)=>{diskPicker.Enabled=mode.SelectedIndex!=2;isoPicker.Enabled=mode.SelectedIndex!=1;size.Enabled=mode.SelectedIndex==0;};
+        template.SelectedIndexChanged+=(sender,args)=>LoadTemplate();mode.SelectedIndexChanged+=(sender,args)=>{diskPicker.Enabled=mode.SelectedIndex!=2;diskBusChoices.Enabled=mode.SelectedIndex!=2;isoPicker.Enabled=mode.SelectedIndex!=1;size.Enabled=mode.SelectedIndex==0;};
         if(selectedTemplate!=null){int index=Array.FindIndex(templates,item=>J.S(item,"id")==selectedTemplate);if(index>=0)template.SelectedIndex=index+1;}
         else if(fromBackup && templates.Length>0)template.SelectedIndex=1;
         try{initialDraft=DraftFingerprint();}catch(Exception){initialDraft=null;}
@@ -905,6 +910,7 @@ sealed class CreateDialog : MotionDialog {
     void LoadTemplate() {
         replacements.Clear();if(template.SelectedIndex<1){launchSettings.Load(LaunchSettingsUi.Defaults());return;}object saved=templates[template.SelectedIndex-1];object data=J.V(saved,"parameters");
         name.Text=J.S(saved,"original_vm_name");label.Text=J.S(data,"label",name.Text);ram.Value=Math.Max(ram.Minimum,Math.Min(ram.Maximum,J.N(data,"ram_mb",4096)));cores.Value=Math.Max(cores.Minimum,Math.Min(cores.Maximum,J.N(data,"cores",2)));
+        diskBus.SelectedItem=J.S(data,"disk_bus","virtio");
         LaunchProfiles.Load(profile,data);
         launchSettings.Load(data,J.V(saved,"network_view"));
     }
@@ -921,13 +927,15 @@ sealed class CreateDialog : MotionDialog {
     void EnsureCreationVisual(){
         if(!jsonCurrent)return;object value=J.Json().DeserializeObject(raw.Text);if(!(value is Dictionary<string,object>))throw new InvalidOperationException("Конфигурация должна быть объектом JSON.");var data=J.D(value);
         int memory=J.N(data,"ram_mb",(int)ram.Value),cpu=J.N(data,"cores",(int)cores.Value);if(memory<ram.Minimum||memory>ram.Maximum||cpu<cores.Minimum||cpu>cores.Maximum)throw new InvalidOperationException("Проверь диапазоны памяти и числа ядер CPU в JSON.");
-        jsonCurrent=false;label.Text=J.S(data,"label",name.Text);disk.Text=J.S(data,"disk_path");iso.Text=J.S(data,"iso_path");ram.Value=memory;cores.Value=cpu;LaunchProfiles.Load(profile,data);launchSettings.Load(data);jsonDraft=new Dictionary<string,object>(data);
+        jsonCurrent=false;label.Text=J.S(data,"label",name.Text);disk.Text=J.S(data,"disk_path");iso.Text=J.S(data,"iso_path");ram.Value=memory;cores.Value=cpu;diskBus.SelectedItem=J.S(data,"disk_bus","virtio");LaunchProfiles.Load(profile,data);launchSettings.Load(data);jsonDraft=new Dictionary<string,object>(data);
     }
     Dictionary<string,object> CreateData(){
         EnsureCreationVisual();
         string diskValue=mode.SelectedIndex==2?"":disk.Text.Trim(),isoValue=mode.SelectedIndex==1?"":iso.Text.Trim();
         var data=J.O("label",String.IsNullOrWhiteSpace(label.Text)?name.Text:label.Text,"disk_format",Path.GetExtension(diskValue).Equals(".vdi",StringComparison.OrdinalIgnoreCase)?"vdi":"qcow2","disk_path",diskValue,"iso_path",isoValue,"ram_mb",(int)ram.Value,"cores",(int)cores.Value,
             "launch_profile",LaunchProfiles.Value(profile));
+        string busValue=Convert.ToString(diskBus.SelectedItem);
+        if(busValue!="virtio")data["disk_bus"]=busValue;
         if(jsonDraft!=null){var merged=new Dictionary<string,object>(jsonDraft);foreach(var pair in data)merged[pair.Key]=pair.Value;data=merged;}LaunchProfiles.Apply(profile,data);return launchSettings.Merge(data);
     }
     void UpdateNameHint() {

@@ -426,6 +426,18 @@ class BackendTests(unittest.TestCase):
         self.assertIn(str(iso), qemu_args)
         self.assertIn('order=cd', qemu_args)
 
+    def test_disk_bus_supports_sata_and_ide_for_windows(self):
+        disk = self.root / 'win.qcow2'
+        disk.write_bytes(b'never boot: mock Popen')
+        sata_args = backend.vm.build_args('win', dict(self.data, disk_path=str(disk), disk_bus='sata'), boot='disk', accelerator='tcg')
+        self.assertIn('q35', sata_args)
+        self.assertIn('ide-hd,drive=qemum-disk0,bus=ide.0,unit=0', sata_args)
+        ide_args = backend.vm.build_args('win', dict(self.data, disk_path=str(disk), disk_bus='ide'), boot='disk', accelerator='tcg')
+        self.assertIn('pc', ide_args)
+        self.assertTrue(any(',if=ide,index=0' in a for a in ide_args))
+        with self.assertRaises(ValueError):
+            backend.vm.build_args('win', dict(self.data, disk_path=str(disk), disk_bus='scsi'), boot='disk', accelerator='tcg')
+
     def test_known_qemu_exit_is_observed_without_waiting_for_cim_cache(self):
         process = Mock(returncode=0)
         process.poll.return_value = 0

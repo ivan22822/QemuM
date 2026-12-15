@@ -74,6 +74,8 @@ def normalized(data):
     validate_network(data)
     vm.validate_extra_args(data)
     disk_format(data)
+    if 'disk_bus' in data and data['disk_bus'] not in ('virtio', 'sata', 'ide'):
+        raise ValueError('Контроллер диска должен быть virtio, sata или ide.')
     return data
 
 
