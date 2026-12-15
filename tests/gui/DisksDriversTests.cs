@@ -111,7 +111,13 @@ static class DisksDriversTests {
                 }
                 Check(appliedMedia.Length == 4, "Original media array unchanged after Cancel");
 
-                // 5. Verify whpx-windows profile is present in LaunchProfileDialog
+                // 5. Verify whpx-windows profile is present in LaunchProfileDialog and Value() handles Items.Clear() (SelectedIndex == -1)
+                using (var sel = LaunchProfiles.Selector()) {
+                    string seenDuringClear = null;
+                    sel.SelectedIndexChanged += (s, e) => { seenDuringClear = LaunchProfiles.Value(sel); };
+                    sel.Items.Clear();
+                    Check(!String.IsNullOrEmpty(seenDuringClear), "LaunchProfiles.Value must not throw when SelectedIndex == -1");
+                }
                 using (var profDlg = new LaunchProfileDialog(backend, "whpx-windows")) {
                     profDlg.Show();
                     Application.DoEvents();

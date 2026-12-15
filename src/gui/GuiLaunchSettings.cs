@@ -22,7 +22,7 @@ static class LaunchProfiles {
         J.O("id","whpx-qemu64","label","WHPX · qemu64 + SSE4/POPCNT","settings",J.O("accelerator","whpx","cpu","qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt","options",""))};}
     public static ThemedSelector Selector(){
         var selector=Theme.Combo();var state=new State{Rows=Defaults().ToList()};selector.Tag=state;
-        Fill(selector,state.Rows);selector.SelectedIndexChanged+=(sender,args)=>{if(!state.Loading&&selector.SelectedIndex>=0)state.Current=state.Rows[selector.SelectedIndex];};return selector;
+        Fill(selector,state.Rows);state.Current=state.Rows.FirstOrDefault();selector.SelectedIndexChanged+=(sender,args)=>{if(!state.Loading&&selector.SelectedIndex>=0&&selector.SelectedIndex<state.Rows.Count)state.Current=state.Rows[selector.SelectedIndex];};return selector;
     }
     static void Fill(ThemedSelector selector,IEnumerable<object> rows){
         var state=(State)selector.Tag;state.Loading=true;state.Rows=rows.ToList();selector.Items.Clear();
@@ -35,9 +35,16 @@ static class LaunchProfiles {
         if(index<0){var rows=state.Rows.ToList();rows.Add(current);Fill(selector,rows);index=rows.Count-1;}
         state.Loading=true;selector.SelectedIndex=index;state.Current=current;state.Loading=false;
     }
-    public static string Value(ThemedSelector selector){return J.S(((State)selector.Tag).Current??((State)selector.Tag).Rows[selector.SelectedIndex],"id");}
+    static object CurrentRow(ThemedSelector selector){
+        var state=(State)selector.Tag;
+        if(state.Current!=null)return state.Current;
+        int index=selector.SelectedIndex;
+        if(index>=0&&index<state.Rows.Count)return state.Rows[index];
+        return state.Rows.FirstOrDefault();
+    }
+    public static string Value(ThemedSelector selector){return J.S(CurrentRow(selector),"id","whpx");}
     public static void Apply(ThemedSelector selector,Dictionary<string,object> data){
-        var state=(State)selector.Tag;object row=state.Current??state.Rows[selector.SelectedIndex];
+        object row=CurrentRow(selector);if(row==null)return;
         data["launch_profile"]=J.S(row,"id");data["launch_profile_settings"]=J.V(row,"settings");data["launch_profile_label"]=J.S(row,"label");
     }
     public static Control Field(ThemedSelector selector,Backend backend,Form owner){
@@ -58,7 +65,7 @@ static class LaunchProfiles {
             Action load=async()=>{if(loaded||owner.IsDisposed)return;loaded=true;try{
                 var result=await Task.Run(()=>Backend.WithReadCancellation(()=>backend.Call("profile_list",J.O()),token));
                 if(owner.IsDisposed||selector.IsDisposed||token.IsCancellationRequested)return;
-                var state=(State)selector.Tag;object current=state.Current??state.Rows[selector.SelectedIndex];
+                var state=(State)selector.Tag;object current=CurrentRow(selector);
                 var rows=J.A(J.V(result,"profiles")).ToList();if(!rows.Any(row=>J.S(row,"id")==J.S(current,"id")))rows.Add(current);
                 Fill(selector,rows);Load(selector,J.O("launch_profile",J.S(current,"id"),"launch_profile_label",J.S(current,"label"),"launch_profile_settings",J.V(current,"settings")));
             }catch(Exception){/* Built-in and currently selected profiles stay usable after a read failure. */}};
