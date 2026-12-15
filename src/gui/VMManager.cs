@@ -308,13 +308,15 @@ sealed partial class MainWindow : SmoothForm {
             body.Controls.Add(new ReferenceServiceTile("dialog:shield","Диагностика","QEMU, среда и возможности",()=>choose(()=>RunDoctor(null))),1,0);
             body.Controls.Add(new ReferenceServiceTile("dialog:folder","Копии параметров","Копии, импорт и экспорт JSON",()=>choose(()=>CreateVm(true))),0,1);
             body.Controls.Add(new ReferenceServiceTile("dialog:layers","Обновления","Версия и канал обновлений",()=>choose(()=>AlphaIntegration.Updates(this))),1,1);
-            var extras=Theme.Flow();extras.Margin=new Padding(0,12,0,0);
+            var extras=Theme.Flow();extras.Margin=new Padding(0,16,0,0);
             extras.Controls.Add(Theme.Button("Обновить список",()=>choose(()=>{if(standMode)LoadStands();else Reload();})));
+            var exportZip=Theme.Button("Экспортировать в ZIP · "+(vmName??"выбери VM"),()=>choose(()=>{if(vmName==null)return;Snapshots(vmName);var view=snapshotPage.Tool as SnapshotCatalogView;if(selected==vmName&&view!=null)view.ExportCurrent(vmName);}));exportZip.Enabled=vmName!=null;extras.Controls.Add(exportZip);
             extras.Controls.Add(Theme.Button("Восстановить ВМ из ZIP",()=>choose(OpenZipRestore)));
+            extras.Controls.Add(Theme.Button("Перенести из VirtualBox",()=>choose(OpenVBoxMove)));
             var doctorVm=Theme.Button("VM Doctor · "+(vmName??"выбери VM"),()=>choose(()=>RunDoctor(vmName)));doctorVm.Enabled=vmName!=null;extras.Controls.Add(doctorVm);
             extras.Controls.Add(Theme.Button("Помощь / отчёт",()=>choose(()=>{using(var window=new SupportWindow(this,vmName,true))window.ShowDialog(this);})));
             if(selectedStand!=null){string id=J.S(selectedStand,"id");extras.Controls.Add(Theme.Button("Отчёт стенда · "+J.S(selectedStand,"name"),()=>choose(()=>ExportStand(id))));}
-            extras.Controls.Add(Theme.Button("Перенести из VirtualBox",()=>choose(OpenVBoxMove)));
+            foreach(Control item in extras.Controls)item.Margin=new Padding(0,0,10,10);
             body.Controls.Add(extras,0,2);body.SetColumnSpan(extras,2);
             var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Закрыть",service.Close));Theme.Dialog(service,new ScrollSurface(body),buttons,"Сервис","Инструменты приложения","СЕРВИС");service.ShowDialog(this);
         }
