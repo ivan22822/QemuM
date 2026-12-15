@@ -163,7 +163,7 @@ class WindowsDriversMediaTests(unittest.TestCase):
         xml = vm_media.build_autounattend_xml()
         self.assertIn('Microsoft-Windows-PnpCustomizationsWinPE', xml)
         self.assertIn(r'viostor\w11\amd64', xml)
-        self.assertIn(r'viostor\w10\amd64', xml)
+        self.assertNotIn(r'viostor\w10\amd64', xml)
         self.assertIn('FirstLogonCommands', xml)
         self.assertIn('virtio-win-guest-tools.exe', xml)
         # Must NOT touch language, disk layout, or user accounts

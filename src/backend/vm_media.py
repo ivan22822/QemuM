@@ -234,14 +234,15 @@ def build_autounattend_xml():
     """
     driver_entries = []
     key_index = 1
-    for drive in ('D', 'E', 'F', 'G'):
-        for rel in (r'viostor\w11\amd64', r'viostor\w10\amd64'):
-            driver_entries.append(
-                '          <PathAndCredentials wcm:action="add" wcm:keyValue="{k}">\r\n'
-                '            <Path>{d}:\\{r}</Path>\r\n'
-                '          </PathAndCredentials>'.format(k=key_index, d=drive, r=rel)
-            )
-            key_index += 1
+    # Only include viostor\w11\amd64 (never both w11 and w10 together, which causes
+    # Windows 11 Setup 0x80070103 - 0x40031 ERROR_NO_MORE_ITEMS on duplicate viostor.inf).
+    for drive in ('C', 'D', 'E', 'F'):
+        driver_entries.append(
+            '          <PathAndCredentials wcm:action="add" wcm:keyValue="{k}">\r\n'
+            '            <Path>{d}:\\viostor\\w11\\amd64</Path>\r\n'
+            '          </PathAndCredentials>'.format(k=key_index, d=drive)
+        )
+        key_index += 1
     driver_xml = '\r\n'.join(driver_entries)
     cmd = (
         'cmd.exe /c for %d in (D E F G) do '
