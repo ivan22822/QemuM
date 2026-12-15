@@ -195,6 +195,13 @@ class WindowsDriversMediaTests(unittest.TestCase):
         self.assertIn(b'Microsoft-Windows-PnpCustomizationsWinPE', Path(runtime['autounattend']).read_bytes())
         self.assertIn(b'Signature="$Windows NT$"', Path(runtime['folders'][1]).read_bytes())
 
+        # Non-ASCII runtime_dir (e.g. "Документы") must fall back to ASCII temp path for UCRT64 QEMU
+        cyr_root = self.root / 'Документы' / 'QemuM'
+        cyr_root.mkdir(parents=True)
+        runtime_cyr = vm_media.prepare_runtime_media(cyr_root, 'win11', data)
+        self.assertTrue(all(ord(ch) < 128 for ch in runtime_cyr['autounattend']))
+        self.assertTrue(Path(runtime_cyr['autounattend']).is_file())
+
     def test_autounattend_requires_virtio_and_driver_media(self):
         with self.assertRaises(ValueError):
             vm_media.normalize_extra_media(self.base_data(disk_bus='sata', extra_media=[{'kind': 'iso', 'path': str(self.virtio)}], windows_autounattend=True))

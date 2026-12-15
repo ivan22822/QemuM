@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import tempfile
 
 MEDIA_KINDS = ('iso', 'floppy', 'disk', 'folder')
 DISK_BUSES = ('virtio', 'sata', 'ide')
@@ -33,8 +34,26 @@ def _file_key(value):
         return os.path.normcase(str(value))
 
 
+def _ascii_only(value):
+    return all(ord(ch) < 128 for ch in str(value))
+
+
+def _windows_short_path(path_str):
+    if os.name != 'nt' or _ascii_only(path_str):
+        return path_str
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetShortPathNameW(str(path_str), buf, len(buf))
+        if n > 0 and _ascii_only(buf.value):
+            return buf.value
+    except Exception:
+        pass
+    return path_str
+
+
 def escape_qemu_value(value):
-    return str(value).replace(',', ',,')
+    return str(_windows_short_path(value)).replace(',', ',,')
 
 
 def detect_disk_format(path, explicit=None):
@@ -649,9 +668,12 @@ def prepare_runtime_media(runtime_dir, vm_name, data):
     need_dir = any(m['kind'] == 'folder' for m in items) or bool(data.get('windows_autounattend'))
     if not need_dir:
         return out
-    # Use ASCII-safe runtime directory name to avoid QEMU Windows non-ASCII -drive issues.
+    # Use ASCII-safe runtime directory to avoid QEMU Windows non-ASCII -drive issues
+    # (e.g. when QemuM runs from a folder under "Документы" or a Cyrillic user profile).
     safe_vm = re.sub(r'[^A-Za-z0-9_-]', '_', vm_name) or 'vm'
     media_dir = Path(runtime_dir) / 'runtime' / 'media' / safe_vm
+    if not _ascii_only(media_dir):
+        media_dir = Path(tempfile.gettempdir()) / 'qemum-media' / safe_vm
     media_dir.mkdir(parents=True, exist_ok=True)
     for idx, item in enumerate(items):
         if item['kind'] == 'folder':
