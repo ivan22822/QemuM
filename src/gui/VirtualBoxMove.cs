@@ -139,6 +139,8 @@ sealed class VBoxMoveDialog : MotionDialog {
     }
     internal async Task Restore(){
         if(running||!apply.Enabled)return;
+        if(!(System.Threading.SynchronizationContext.Current is WindowsFormsSynchronizationContext))
+            System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         var main=Owner as MainWindow;
         running=true;requested=false;preview.Enabled=apply.Enabled=cancel.Enabled=false;
         LockInputs(true);
@@ -149,7 +151,9 @@ sealed class VBoxMoveDialog : MotionDialog {
             feedback.Message("Запуск проверки…");
             await call("vbox_transfer",Args("start"));
             for(;;){
+                if(IsDisposed)return;
                 var status=await call("vbox_transfer_status",Args("status"));
+                if(IsDisposed)return;
                 if(J.B(status,"done")){
                     if(J.S(status,"error").Length>0)throw new InvalidOperationException(J.S(status,"error"));
                     completed=J.S(J.V(status,"result"),"name");
@@ -163,12 +167,15 @@ sealed class VBoxMoveDialog : MotionDialog {
                 if(follow)view.ScrollOffset=view.ScrollBar.Maximum;
                 await Task.Delay(300);
             }
-        }catch(Exception error){feedback.Message(error.Message);ShowResult();}
+        }catch(Exception error){if(!IsDisposed){feedback.Message(error.Message);ShowResult();}}
         finally{
             if(main!=null)main.TrackMove(-1);
-            running=false;operation=null;preview.Enabled=cancel.Enabled=true;
-            LockInputs(false);
+            running=false;operation=null;
+            if(!IsDisposed){
+                preview.Enabled=cancel.Enabled=true;
+                LockInputs(false);
+            }
         }
-        if(completed!=null){Close();restored(completed);}
+        if(completed!=null){if(!IsDisposed)Close();restored(completed);}
     }
 }

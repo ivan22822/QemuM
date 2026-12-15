@@ -701,6 +701,8 @@ sealed class ZipRestoreDialog : MotionDialog {
     }
     internal async Task Restore(){
         if(running||!apply.Enabled)return;
+        if(!(System.Threading.SynchronizationContext.Current is WindowsFormsSynchronizationContext))
+            System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         var main=Owner as MainWindow;
         running=true;requested=false;preview.Enabled=apply.Enabled=cancel.Enabled=false;
         foreach(Control block in fields.Controls)
@@ -712,7 +714,9 @@ sealed class ZipRestoreDialog : MotionDialog {
             feedback.Message("Запуск проверки…");
             await call("snapshot_job_start",Args());
             for(;;){
+                if(IsDisposed)return;
                 var status=await call("snapshot_job_status",Args());
+                if(IsDisposed)return;
                 if(J.B(status,"done")){
                     if(J.S(status,"error").Length>0)throw new InvalidOperationException(J.S(status,"error"));
                     completed=J.S(J.V(status,"result"),"name");
@@ -726,12 +730,15 @@ sealed class ZipRestoreDialog : MotionDialog {
                 if(follow)view.ScrollOffset=view.ScrollBar.Maximum;
                 await Task.Delay(300);
             }
-        }catch(Exception error){feedback.Message(error.Message);ShowResult();}
+        }catch(Exception error){if(!IsDisposed){feedback.Message(error.Message);ShowResult();}}
         finally{
             if(main!=null)main.TrackRestore(-1);
-            running=false;operation=null;preview.Enabled=cancel.Enabled=true;
-            foreach(Control block in fields.Controls)block.Enabled=true;
+            running=false;operation=null;
+            if(!IsDisposed){
+                preview.Enabled=cancel.Enabled=true;
+                foreach(Control block in fields.Controls)block.Enabled=true;
+            }
         }
-        if(completed!=null){Close();restored(completed);}
+        if(completed!=null){if(!IsDisposed)Close();restored(completed);}
     }
 }
