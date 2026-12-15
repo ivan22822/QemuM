@@ -82,6 +82,26 @@ static class SnapshotUiTests {
             }
             var protectedEntry=new SnapshotUiEntry(J.O("name","checkpoint","protected",true));
             using(var dialog=new SnapshotOperationDialog(service,"delete",protectedEntry,catalog))Check(dialog.ValidateOptions()!=null,"protected point cannot be deleted");
+            using(var dialog=new SnapshotOperationDialog(service,"delete",entry,catalog)){
+                var fields=Field<Dictionary<string,Control>>(dialog,"fields");
+                Check(!fields.ContainsKey("confirm")&&dialog.ValidateOptions()==null,"snapshot deletion does not require typing its name");
+                dialog.Show();Application.DoEvents();
+                bool cancelled=false,confirmed=false;
+                using(var timer=new System.Windows.Forms.Timer{Interval=25}){
+                    timer.Tick+=(s,e)=>{
+                        var popup=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Text=="Подтверждение удаления");
+                        if(popup==null)return;
+                        if(!cancelled){cancelled=true;All(popup).OfType<Button>().Single(b=>b.Text=="Отмена").PerformClick();}
+                        else{confirmed=true;timer.Stop();All(popup).OfType<Button>().Single(b=>b.Text=="Удалить").PerformClick();}
+                    };
+                    timer.Start();
+                    Field<Button>(dialog,"apply").PerformClick();
+                    Check(cancelled&&dialog.Request==null,"cancelling confirmation popup keeps delete dialog open without request");
+                    Field<Button>(dialog,"apply").PerformClick();
+                    timer.Stop();
+                }
+                Check(confirmed&&dialog.DialogResult==DialogResult.OK&&dialog.Request!=null&&dialog.Request.Action=="delete","confirming popup completes snapshot delete request");
+            }
             using(var window=new SnapshotsWindow(service,"test",catalog)){
                 Capture(window,Path.Combine(args[0],"snapshots-catalog.png"));
                 var list=Field<SnapshotUiList>(window,"list");Check(list.Items.Count==2,"catalog rows");

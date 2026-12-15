@@ -12,7 +12,7 @@ static class StandLaunchLayout {
         out Button standConfirmPlan,out Button standDiscardPlan){
         var page=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=Theme.Bg,ColumnCount=1,RowCount=5,Margin=Padding.Empty,Padding=Padding.Empty};
         page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.Percent,100));page.RowStyles.Add(new RowStyle(SizeType.Absolute,64));
+        page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.AutoSize));page.RowStyles.Add(new RowStyle(SizeType.Percent,100));page.RowStyles.Add(new RowStyle(SizeType.Absolute,50));
         var heading=Theme.Label("",10,Theme.Muted);heading.Visible=false;
         heading.Dock=DockStyle.Top;page.Controls.Add(heading,0,0);
         var includeBox=standIncludeExisting=new CheckBox{Text="Выключать и ранее запущенные VM",AutoSize=false,Size=new Size(340,32),Padding=new Padding(2,0,2,0),Margin=new Padding(0,0,0,8),Font=UiTypography.Make(10),ForeColor=Theme.Text,BackColor=Theme.Bg,Cursor=Cursors.Hand,Dock=DockStyle.None,Anchor=AnchorStyles.Top|AnchorStyles.Left,AccessibleName="Включить ранее работавшие машины в план выключения"};
@@ -26,12 +26,12 @@ static class StandLaunchLayout {
         summary.Add("");
         summary.Add("Выбери действие выше, чтобы сформировать пошаговый план перед выполнением.");
         standPlanText=Theme.Editor();standPlanText.Font=UiTypography.Make(10.5F);standPlanText.ReadOnly=true;standPlanText.Margin=new Padding(0,2,0,0);standPlanText.AccessibleName="Предпросмотр плана стенда";standPlanText.Dock=DockStyle.Fill;standPlanText.Text=String.Join("\r\n",summary);page.Controls.Add(standPlanText,0,3);
-        var footerBar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,BackColor=Theme.Bg,Margin=Padding.Empty,Padding=new Padding(0,12,0,0)};
+        var footerBar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,BackColor=Theme.Bg,Margin=Padding.Empty,Padding=new Padding(0,8,0,0)};
         footerBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));footerBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         footerBar.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-        footerBar.Paint+=(s,e)=>{using(var pen=new Pen(Theme.Line))e.Graphics.DrawLine(pen,0,4,footerBar.Width,4);};
+        footerBar.Paint+=(s,e)=>{using(var pen=new Pen(Theme.Line))e.Graphics.DrawLine(pen,0,2,footerBar.Width,2);};
         var planHint=Theme.Label("Сначала выбери действие выше",9,Theme.Muted);planHint.Dock=DockStyle.Fill;planHint.AutoSize=false;planHint.TextAlign=ContentAlignment.MiddleLeft;
-        var buttons=Theme.Flow();buttons.Dock=DockStyle.Fill;buttons.WrapContents=false;buttons.AutoSize=true;buttons.Margin=Padding.Empty;buttons.Padding=new Padding(8,2,0,0);
+        var buttons=Theme.Flow();buttons.Dock=DockStyle.Fill;buttons.WrapContents=false;buttons.AutoSize=true;buttons.Margin=Padding.Empty;buttons.Padding=new Padding(8,0,0,0);
         var confirmBtn=standConfirmPlan=Theme.Button("Подтвердить план",confirm,true);confirmBtn.Enabled=false;confirmBtn.Margin=new Padding(8,0,0,0);
         var discardBtn=standDiscardPlan=Theme.Button("Отменить план",discard);discardBtn.Enabled=false;discardBtn.Margin=Padding.Empty;
         confirmBtn.EnabledChanged+=(s,e)=>{
@@ -387,9 +387,9 @@ sealed partial class MainWindow {
         var previousLayout=standDetail.Controls.Cast<Control>().ToArray();
         standDetail.Controls.Clear();
         foreach(var child in previousLayout)RetireStandControl(child);
-        var stack=Theme.Flow(true);stack.Dock=DockStyle.Top;
-        var title=Theme.Label(J.S(selectedStand,"name"),18,null,true);title.MaximumSize=new Size(Math.Max(260,detail.Width-80),0);stack.Controls.Add(title);
-        string standDescription=J.S(selectedStand,"description");if(!String.IsNullOrWhiteSpace(standDescription))stack.Controls.Add(Theme.Label(standDescription,10,Theme.Muted));
+        var stack=Theme.Flow(true);stack.Dock=DockStyle.Top;stack.Margin=Padding.Empty;
+        var title=Theme.Label(J.S(selectedStand,"name"),18,null,true);title.Margin=new Padding(0,0,0,2);title.MaximumSize=new Size(Math.Max(260,detail.Width-80),0);stack.Controls.Add(title);
+        string standDescription=J.S(selectedStand,"description");if(!String.IsNullOrWhiteSpace(standDescription)){var desc=Theme.Label(standDescription,10,Theme.Muted);desc.Margin=new Padding(0,0,0,2);desc.MaximumSize=new Size(Math.Max(260,detail.Width-80),0);stack.Controls.Add(desc);}
         var configure=Theme.Flow();configure.MaximumSize=new Size(Math.Max(260,detail.ClientSize.Width-80),0);
         configure.Controls.Add(Theme.Button("Изменить состав и название",()=>EditStand(selectedStand)));
         configure.Controls.Add(Theme.Button("Сеть и соединения",()=>OpenNetworkWorkspace(selectedStand)));
@@ -402,6 +402,7 @@ sealed partial class MainWindow {
         operations.Controls.Add(Theme.Button("Выключить стенд",()=>PlanStand(standId,"stop")));
         operations.Controls.Add(Theme.Button("Остановить QEMU стенда",()=>PlanStand(standId,"stop",true),false,true));
         var operationStatusButton=Theme.Button("Состояние операции",()=>ReadStandOperation(standId));
+        operationStatusButton.Margin=new Padding(0,16,0,16);
         Action reconcile=()=>{
             if(MessageBox.Show(this,"Сверить QMP, процессы и журнал? Автоматического запуска и выключения не будет.","Сверка стенда",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             Run("Сверяю стенд…",()=>Backend.Call("stand_reconcile",J.O("id",standId,"revision",J.N(selectedStand,"revision"),"confirm",standId)),result=>{
@@ -457,7 +458,18 @@ sealed partial class MainWindow {
         standInspector.Value("Память назначена",membersForSummary.Sum(n=>(long)J.N(J.V(Row(n),"data"),"ram_mb"))+" МБ");
         standInspector.Value("CPU назначено",membersForSummary.Sum(n=>J.N(J.V(Row(n),"data"),"cores"))+" CPU");
         standInspector.Value("Отсутствуют",membersForSummary.Count(n=>Row(n)==null).ToString());
-        layout.Padding=Padding.Empty;layout.RowStyles[0].SizeType=SizeType.Absolute;layout.RowStyles[0].Height=(detail.Width<650*layoutScale?110:80)*layoutScale;layout.Controls.Add(new SelectionHeader(stack,standInspector){Dock=DockStyle.Fill},0,0);
+        var header=new SelectionHeader(stack,standInspector){Dock=DockStyle.Fill};
+        Action fitHeader=()=>{
+            if(layout.IsDisposed||header.IsDisposed)return;
+            int w=Math.Max(260,detail.ClientSize.Width-detail.Padding.Horizontal);
+            int h=header.GetPreferredSize(new Size(w,0)).Height;
+            if(Math.Abs(layout.RowStyles[0].Height-h)>1){layout.RowStyles[0].SizeType=SizeType.Absolute;layout.RowStyles[0].Height=h;}
+        };
+        layout.Padding=Padding.Empty;layout.RowStyles[0].SizeType=SizeType.Absolute;layout.Controls.Add(header,0,0);
+        fitHeader();
+        stack.SizeChanged+=(s,e)=>fitHeader();
+        standPhase.VisibleChanged+=(s,e)=>fitHeader();
+        detail.Resize+=(s,e)=>fitHeader();
         layout.Controls.Add(new InspectorWorkspace(tabs,null){Dock=DockStyle.Fill},0,1);tabs.Dock=DockStyle.None;
         RefreshNicCard(standId);
         standDetail.Controls.Add(layout);foreach(Control sibling in detail.Controls)sibling.Visible=Object.ReferenceEquals(sibling,standDetail);standDetail.BringToFront();
@@ -851,9 +863,9 @@ sealed class StandOperationPanel : Panel {
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer{Interval=1800};readonly Button cancel;string operation;bool pending;
     public StandOperationPanel(Backend backend,Action loadLatest=null){
         this.backend=backend;this.loadLatest=loadLatest;BackColor=Theme.Bg;Padding=new Padding(0,8,0,0);
-        status.Dock=DockStyle.Top;status.AutoSize=false;status.Height=36;status.TextAlign=ContentAlignment.MiddleLeft;
-        log.Visible=false;log.Dock=DockStyle.Top;log.Height=108;log.ReadOnly=true;log.AccessibleName="Журнал операции стенда";log.Text="Операций стенда пока нет.";
-        var buttons=Theme.Flow();buttons.Dock=DockStyle.Top;buttons.AutoSize=false;buttons.Height=52;
+        status.Dock=DockStyle.Top;status.AutoSize=false;status.Height=40;status.Padding=new Padding(0,0,0,8);status.TextAlign=ContentAlignment.MiddleLeft;
+        log.Visible=false;log.Dock=DockStyle.Top;log.Height=120;log.ReadOnly=true;log.AccessibleName="Журнал операции стенда";log.Text="Операций стенда пока нет.";
+        var buttons=Theme.Flow();buttons.Dock=DockStyle.Top;buttons.AutoSize=false;buttons.Height=64;buttons.Padding=new Padding(0,12,0,0);
         cancel=Theme.Button("Отменить будущие этапы",()=>{if(MessageBox.Show(FindForm(),"Остановить будущие этапы? Запущенные VM останутся работать.","Отмена",MessageBoxButtons.YesNo)==DialogResult.Yes)Request(true);});cancel.Enabled=false;cancel.Visible=false;
         buttons.Controls.Add(cancel);buttons.Controls.Add(Theme.Button("Обновить журнал",()=>{if(String.IsNullOrEmpty(operation)){if(this.loadLatest!=null)this.loadLatest();}else Request(false);}));
         Controls.Add(buttons);Controls.Add(log);Controls.Add(status);

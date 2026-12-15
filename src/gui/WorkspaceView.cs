@@ -703,6 +703,7 @@ sealed class WorkspaceTabs : UserControl,IThemeAware {
     }
     public void NetworkPresentation(){navigationLineHeight=46;tabSize=10;UpdateTabFont();body.Padding=new Padding(0,17,0,0);foreach(var button in buttons){button.Margin=new Padding(0,0,(int)(12*scale),0);button.Padding=new Padding((int)(3*scale),0,(int)(3*scale),(int)(4*scale));}UpdateNavigationHeight();}
     public void FitAuxiliaryNavigation(){tabSize=9.5F;UpdateTabFont();foreach(var button in buttons){button.Margin=new Padding(0,0,(int)(16*scale),0);button.Padding=new Padding(0,0,0,(int)(11*scale));}UpdateNavigationHeight();}
+    public void CompactLogsPresentation(){body.Padding=new Padding(0,6,0,0);navigation.Padding=new Padding((int)(14*scale),0,(int)(14*scale),0);UpdateNavigationHeight();}
     public void Add(string title,Control page) {
         Register(title,new Page{Content=page});
         AttachPage(page);

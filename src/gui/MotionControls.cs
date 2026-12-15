@@ -871,10 +871,21 @@ sealed class SelectionHeader : BufferedPanel {
         this.heading=heading;configuration=new ConfigurationDisclosure(inspector);Controls.Add(heading);Controls.Add(configuration);BackColor=Theme.Bg;
     }
     protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);}
+    public override Size GetPreferredSize(Size proposedSize){
+        int w=proposedSize.Width>0?proposedSize.Width:Width;
+        bool narrow=w<550*scale;int inspW=narrow?w:(int)(205*scale);
+        int headW=Math.Max(1,w-(narrow?0:inspW+(int)(20*scale)));
+        int headH=heading==null?0:heading.GetPreferredSize(new Size(headW,0)).Height;
+        int minH=(int)((narrow?110:80)*scale);
+        return new Size(w,Math.Max(minH,headH+(narrow?(int)(46*scale):(int)(8*scale))));
+    }
     protected override void OnLayout(LayoutEventArgs e){
         base.OnLayout(e);if(heading==null)return;
         bool narrow=Width<550*scale;int width=narrow?Width:(int)(205*scale);
-        int top=narrow?(int)(65*scale):0;heading.SetBounds(0,0,Math.Max(1,Width-(narrow?0:width+(int)(20*scale))),Math.Min(Height,(int)(66*scale)));
+        int headW=Math.Max(1,Width-(narrow?0:width+(int)(20*scale)));
+        int headH=Math.Max((int)(66*scale),heading.GetPreferredSize(new Size(headW,0)).Height);
+        int top=narrow?Math.Max((int)(65*scale),headH+(int)(4*scale)):0;
+        heading.SetBounds(0,0,headW,Math.Min(Height,headH));
         configuration.SetBounds(Math.Max(0,Width-width),top,width,(int)(40*scale));configuration.PerformLayout();configuration.BringToFront();
     }
 }

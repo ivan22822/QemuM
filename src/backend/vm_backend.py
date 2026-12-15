@@ -559,8 +559,11 @@ class Service:
                     raise ValueError('Сначала выключи VM для восстановления снимка.')
                 return dict(attached=True)
             self.stopped(name, data)
-            boot = args.get('boot', 'disk' if data['disk_path'] else 'iso')
-            if boot not in ('disk', 'iso') or not data.get(boot + '_path'):
+            default_boot = 'disk' if data['disk_path'] else 'iso'
+            if stand_data is not None and 'boot' not in args and data.get('disk_path') and data.get('iso_path') and Path(data['iso_path']).is_file():
+                default_boot = 'auto'
+            boot = args.get('boot', default_boot)
+            if boot not in ('disk', 'iso', 'auto') or (boot != 'auto' and not data.get(boot + '_path')):
                 raise ValueError('Этот источник загрузки не настроен.')
             for path, kind in media(data):
                 if boot == 'disk' and kind == 'iso' and str(path) == data.get('iso_path'):

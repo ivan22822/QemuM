@@ -408,6 +408,24 @@ class BackendTests(unittest.TestCase):
             self.service.start(dict(name='test', boot='disk'))
         self.assertNotIn('-cdrom', start.call_args.args[0])
 
+    def test_stand_start_attaches_existing_iso_with_cd_boot_fallback(self):
+        disk = self.root / 'empty.qcow2'
+        disk.write_bytes(b'never boot: mock Popen')
+        iso = self.root / 'installer.iso'
+        iso.write_bytes(b'never boot: mock Popen')
+        self.path.write_text(json.dumps(dict(self.data, disk_path=str(disk), iso_path=str(iso))), encoding='utf-8')
+        expected = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        process = Mock(pid=1234)
+        process.poll.return_value = None
+        with patch.object(self.service, 'query', side_effect=TimeoutError()), patch.object(self.service, 'stopped'), \
+                patch.object(backend, 'choose', return_value=('tcg', {'detail': 'ok'})), \
+                patch.object(backend.subprocess, 'Popen', return_value=process) as start:
+            self.service.start(dict(name='test'), stand_data=dict(), expected_hash=expected)
+        qemu_args = start.call_args.args[0]
+        self.assertIn('-cdrom', qemu_args)
+        self.assertIn(str(iso), qemu_args)
+        self.assertIn('order=cd', qemu_args)
+
     def test_known_qemu_exit_is_observed_without_waiting_for_cim_cache(self):
         process = Mock(returncode=0)
         process.poll.return_value = 0

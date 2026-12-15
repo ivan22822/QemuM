@@ -329,7 +329,10 @@ def build_args(name, data, boot=None, accelerator=None):
     validate_profile(data)
     accelerator = accelerator or initial_accelerator(data)
     boot = boot or ('disk' if data['disk_path'] else 'iso')
-    if not data.get(boot + '_path'):
+    if boot == 'auto':
+        if not data.get('disk_path') and not data.get('iso_path'):
+            raise ValueError('No boot source configured.')
+    elif not data.get(boot + '_path'):
         raise ValueError('No ' + boot + ' configured.')
     port = checked_qmp_port(name, data)
     args = ['-name', name] + accelerator_args(accelerator, data.get('launch_profile_settings')) + ['-machine', 'q35',
@@ -354,6 +357,8 @@ def build_args(name, data, boot=None, accelerator=None):
                '-device','virtserialport,bus=qemum-qga-bus.0,chardev=qemum-qga,name=org.qemu.guest_agent.0']
     if boot == 'iso':
         args += ['-cdrom', data['iso_path'], '-boot', 'order=c,once=d' if data['disk_path'] else 'order=d']
+    elif boot == 'auto' and data.get('iso_path'):
+        args += ['-cdrom', data['iso_path'], '-boot', 'order=cd' if data['disk_path'] else 'order=d']
     else:
         args += ['-boot', 'order=c']
     return args + data.get('extra_args', [])

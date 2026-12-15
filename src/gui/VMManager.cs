@@ -201,7 +201,7 @@ sealed partial class MainWindow : SmoothForm {
         var tools=Theme.Flow(true);tools.Dock=DockStyle.Bottom;tools.BackColor=Theme.Panel;tools.Padding=new Padding(0,20,0,0);
         var add=Theme.Button("Новая машина",()=>{if(!standMode)CreateVm();});add.AutoSize=false;add.Size=new Size(208,42);add.Padding=new Padding(8,5,8,5);add.Margin=Padding.Empty;tools.Controls.Add(add);
         left.Controls.Add(libraryScroll);left.Controls.Add(libraryHeader);left.Controls.Add(tools);
-        detail.Dock=DockStyle.Fill;detail.Padding=new Padding(24,0,24,28);detail.BackColor=Theme.Bg;
+        detail.Dock=DockStyle.Fill;detail.Padding=new Padding(24,0,24,12);detail.BackColor=Theme.Bg;
 
         breadcrumb.Visible=false;breadcrumb.Margin=Padding.Empty;
         var hero=new TableLayoutPanel {AutoSize=true,Dock=DockStyle.Top,ColumnCount=2,RowCount=2,Padding=new Padding(0,0,0,18),Margin=Padding.Empty};
@@ -733,12 +733,13 @@ sealed class LiveLogsView : UserControl,IToolVisibility {
         var tabs=new WorkspaceTabs { Dock=DockStyle.Fill };var qemuTab=new PageView("Вывод QEMU") { BackColor=Theme.Panel };var eventsTab=new PageView("События менеджера") { BackColor=Theme.Panel };
         foreach(var text in new[]{qemu,events}){text.ReadOnly=true;text.Font=UiTypography.Points(10F);}
         qemuTab.Controls.Add(qemu);eventsTab.Controls.Add(events);tabs.Add("События менеджера",eventsTab);tabs.Add("Вывод QEMU",qemuTab);
-        foreach(var text in new[]{qemu,events}){text.BackColor=Theme.Field;text.BorderStyle=BorderStyle.None;}
-        qemuTab.BackColor=eventsTab.BackColor=Theme.Bg;qemuTab.Padding=eventsTab.Padding=new Padding(0,4,0,0);
+        foreach(var text in new[]{qemu,events}){text.BackColor=Theme.Field;text.BorderStyle=BorderStyle.None;text.BorderVisible=false;text.Padding=new Padding(14,10,14,10);}
+        qemuTab.BackColor=eventsTab.BackColor=Theme.Field;qemuTab.Padding=eventsTab.Padding=Padding.Empty;
+        tabs.CompactLogsPresentation();
         foreach(var pair in new[]{new{Page=qemuTab,Editor=qemu,Hint="Вывод QEMU появится после запуска машины."},new{Page=eventsTab,Editor=events,Hint="Событий пока нет. Здесь появятся сообщения менеджера."}}){
             var hint=Theme.Label(pair.Hint,10,Theme.Muted);hint.AutoSize=false;hint.Dock=DockStyle.Fill;hint.TextAlign=ContentAlignment.MiddleCenter;hint.BackColor=Theme.Field;hint.Padding=new Padding(24);pair.Page.Controls.Add(hint);hint.BringToFront();var editor=pair.Editor;editor.TextChanged+=(sender,eventArgs)=>hint.Visible=editor.TextLength==0;hint.Visible=editor.TextLength==0;
         }
-        var bottom=new Panel { Dock=DockStyle.Bottom,Height=36,Padding=new Padding(16,8,16,0) };info.AutoEllipsis=true;info.AutoSize=false;info.Dock=DockStyle.Fill;bottom.Controls.Add(info);var journalCard=new RoundedZone{Dock=DockStyle.Fill,BackColor=Theme.Bg,Padding=new Padding(16)};journalCard.Controls.Add(tabs);Controls.Add(journalCard);Controls.Add(top);Controls.Add(bottom);
+        var bottom=new Panel { Dock=DockStyle.Bottom,Height=24,Padding=new Padding(2,4,2,0) };info.AutoEllipsis=true;info.AutoSize=false;info.Dock=DockStyle.Fill;bottom.Controls.Add(info);var journalCard=new RoundedZone{Dock=DockStyle.Fill,BackColor=Theme.Bg,Padding=new Padding(1,10,1,1)};journalCard.Controls.Add(tabs);Controls.Add(journalCard);Controls.Add(top);Controls.Add(bottom);
         timer.Tick+=(sender,args)=>Read();VisibleChanged+=VisibilityChanged;Resize+=VisibilityChanged;main.Resize+=VisibilityChanged;main.VisibleChanged+=VisibilityChanged;pause.CheckedChanged+=VisibilityChanged;
         if(demo){qemu.Text="QEMU запущен с WHPX\r\nЖурнал обновляется во время работы VM.\r\n";events.Text="12:00:01  Выбрано ускорение WHPX\r\n12:00:02  Запущен QEMU\r\n";info.Text="Демонстрация окна логов";}
 

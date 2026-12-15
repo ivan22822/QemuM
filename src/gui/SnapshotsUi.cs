@@ -246,7 +246,6 @@ sealed class SnapshotOperationDialog : MotionDialog {
         }else if(action=="delete"){
             TextView(SnapshotUiText.Details(entry,catalog),180);
             Note("Удаляется выбранная точка восстановления, а не сама VM. Точное освобождение места заранее не гарантируется: блоки могут использоваться другими снимками.\r\nЗащищённые и страховочные точки требуют отдельного снятия защиты.");
-            Input("confirm","Для подтверждения введи название снимка");
         }else if(action=="export"){
             var scope=Select("export_scope","Источник копии","Выбранный снимок","Текущее состояние дисков");if(entry==null)scope.SelectedIndex=1;
             var path=Theme.Input();fields["path"]=path;Theme.Row(form,"Новый ZIP · независимые образы и manifest",Theme.Browse(path,true,"Независимая копия ZIP|*.zip"),true);
@@ -304,7 +303,6 @@ sealed class SnapshotOperationDialog : MotionDialog {
             if(entry.Kind=="external"&&(missing=Disabled("restore_external","Восстановление внешней цепочки"))!=null)return missing;
         }else if(action=="delete"){
             if(entry==null)return "Сначала выбери снимок.";if(entry.Protected)return "Точка защищена. Сначала нужно проверить зависимости и снять защиту.";
-            if(TextOf("confirm")!=entry.Name)return "Введи точное название выбранного снимка.";
             return Disabled("delete","Удаление снимков");
         }else if(action=="export"){
             if(TextOf("path").Length==0)return "Выбери новый файл для копии.";
@@ -322,8 +320,28 @@ sealed class SnapshotOperationDialog : MotionDialog {
         return null;
     }
     void ValidateRequest(){if(apply==null)return;string message=ValidateOptions();apply.Enabled=message==null;reason.ForeColor=message==null?Theme.Muted:Theme.Yellow;reason.Text=message??"Настройки проверены. Действие начнётся только после подтверждения.";}
+    bool ConfirmDelete(){
+        using(var confirm=new MotionDialog()){
+            confirm.Text="Подтверждение удаления";Theme.Form(confirm,520,250);confirm.MinimumSize=new Size(420,220);
+            var body=Theme.Flow(true);
+            var warning=Theme.Label("Удалить снимок «"+entry.Name+"»?",12,null,true);
+            var detail=Theme.Label("Будет удалена только выбранная точка восстановления. Сама VM сохраняется.",10,Theme.Muted);
+            body.SizeChanged+=(s,e)=>{int w=Math.Max(180,body.ClientSize.Width);warning.MaximumSize=detail.MaximumSize=new Size(w,0);};
+            body.Controls.Add(warning);body.Controls.Add(detail);
+            var buttons=Theme.Flow();
+            var cancel=Theme.Button("Отмена",()=>{confirm.DialogResult=DialogResult.Cancel;confirm.Close();});
+            var proceed=Theme.Button("Удалить",()=>{confirm.DialogResult=DialogResult.OK;confirm.Close();},false,true);
+            buttons.Controls.Add(cancel);buttons.Controls.Add(proceed);
+            confirm.AcceptButton=proceed;confirm.CancelButton=cancel;
+            Theme.AuxiliaryDialog(confirm,body,buttons,"Удалить снимок?",entry.Name,"ПОДТВЕРЖДЕНИЕ");
+            confirm.Shown+=(s,e)=>cancel.Focus();
+            return confirm.ShowDialog(this)==DialogResult.OK;
+        }
+    }
     void Accept(){
-        ValidateRequest();if(!apply.Enabled)return;var options=J.O();foreach(var pair in fields){var check=pair.Value as CheckBox;var number=pair.Value as NumberInput;var selector=pair.Value as ThemedSelector;options[pair.Key]=check!=null?(object)check.Checked:number!=null?(object)(int)number.Value:selector!=null?(object)SelectionValue(pair.Key,selector.SelectedIndex):pair.Key=="description"?pair.Value.Text:pair.Value.Text.Trim();}
+        ValidateRequest();if(!apply.Enabled)return;
+        if(action=="delete"&&!ConfirmDelete())return;
+        var options=J.O();foreach(var pair in fields){var check=pair.Value as CheckBox;var number=pair.Value as NumberInput;var selector=pair.Value as ThemedSelector;options[pair.Key]=check!=null?(object)check.Checked:number!=null?(object)(int)number.Value:selector!=null?(object)SelectionValue(pair.Key,selector.SelectedIndex):pair.Key=="description"?pair.Value.Text:pair.Value.Text.Trim();}
         string operation=action=="restore"?(Checked("start_after")?"restore_start":"restore"):action;
         Request=new SnapshotUiRequest(operation,entry==null?null:entry.Raw,options);DialogResult=DialogResult.OK;Close();
     }
