@@ -24,7 +24,8 @@ When reopening a running lab, check the selected network in the overview. Open *
 
 | Area | What you can do |
 | --- | --- |
-| **Virtual machines** | Configure CPU, memory, disks, ISO images, and QEMU arguments. Start, pause, and shut down VMs through QMP. |
+| **Virtual machines** | Configure CPU, memory, disks, ISO images, extra media/drivers, and QEMU arguments. Start, pause, and shut down VMs through QMP. |
+| **Disks and Windows drivers** | Open **Диски и драйверы…** in VM creation or settings to attach extra ISO images, floppy images (`.img`/`.flp`), extra virtual disks (RO/RW, VirtIO/SATA/IDE), or driver folders (auto-packaged into a read-only ISO9660/Joliet image). Save a reusable `virtio-win.iso` path in application settings and optionally enable minimal `autounattend.xml` VirtIO driver preloading. |
 | **Labs** | Group VMs into a lab, define boot order and delays, and inspect the execution plan and operation log. |
 | **Networking** | Connect adapters through a local L2 switch, TCP links, or multicast. The topology shows lab members and QEMU connection status. |
 | **[VirtualBox migration](docs/VIRTUALBOX-MOVE.md)** | Preview a powered-off machine, standalone VDI or supported OVF/OVA export and create independent QCOW2 disks. |
@@ -48,6 +49,12 @@ The screenshots show the Russian-language interface.
 | ![CPU, memory, display, and launch profile](docs/screenshots/machine-settings.png) | ![Snapshot list and disk snapshot details](docs/screenshots/snapshots.png) |
 
 ![Lab network topology and connection status](docs/screenshots/stand-network.png)
+
+## Windows 10 / 11 installation tips (WHPX)
+
+- **Recommended path:** Keep the disk controller on **VirtIO**, attach `virtio-win.iso` via **Диски и драйверы… → Драйверы Windows (virtio-win)…**, and load `viostor\w11\amd64` (or `viostor\w10\amd64`) in Windows Setup — or enable the opt-in **Автоподготовка драйверов Windows (`autounattend.xml`)** checkbox (not recommended for custom ISOs that ship their own `autounattend.xml`).
+- **SATA (Windows) under WHPX:** Standard `WHPX` (`kernel-irqchip=on`) can hang on Windows 11 with AHCI/SATA or USB xHCI. Select the built-in **WHPX · Windows (`kernel-irqchip=off` + Hyper-V)** profile and use `std` video during Windows Setup (switch to `virtio` after installing `virtio-win-guest-tools`).
+- **Guest reboots under WHPX:** QemuM intercepts guest resets under WHPX (`-no-reboot` + dedicated QMP event monitor) and performs a clean restart from the virtual disk (`order=c`) with loop protection, without affecting normal guest shutdowns.
 
 ## Alpha limitations
 

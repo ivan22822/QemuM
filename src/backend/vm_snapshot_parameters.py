@@ -5,7 +5,8 @@ from pathlib import Path
 import re
 from vm_storage import media, safe_file
 
-FIELDS={'ram_mb','cores','screen_width','screen_height','vga','disk_path','disk_format','iso_path',
+FIELDS={'ram_mb','cores','screen_width','screen_height','vga','disk_path','disk_format','disk_bus','iso_path',
+        'extra_media','windows_autounattend','whpx_safe_reboot',
         'launch_profile','launch_profile_settings','launch_profile_label','network_adapters','extra_args'}
 SENSITIVE=re.compile(r'(?i)(password|passwd|secret|token|private.key|key-secret|keyval|BEGIN .*PRIVATE KEY)')
 
@@ -29,8 +30,11 @@ def restore(saved,current):
     updated.update(deepcopy(saved['launch']))
     # Existing appearance, registration identity and QMP endpoint remain local.
     for path,kind in media(updated):
-        safe_file(path)
-        if not path.is_file():raise ValueError('Сохранённый внешний ресурс отсутствует: '+str(path))
+        if kind == 'folder':
+            if not path.is_dir():raise ValueError('Сохранённая папка драйверов отсутствует: '+str(path))
+        else:
+            safe_file(path)
+            if not path.is_file():raise ValueError('Сохранённый внешний ресурс отсутствует: '+str(path))
     for key in ('ram_mb','cores'):
         if type(updated.get(key)) is not int or updated[key]<1:raise ValueError('Некорректное значение '+key)
     from vm_profiles import profile,validate_settings

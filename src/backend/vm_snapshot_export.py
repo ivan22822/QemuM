@@ -87,9 +87,12 @@ class Export:
                 if parameters is None:raise ValueError('У этой точки не сохранены параметры. Отключи их включение в копию.')
                 # The snapshot was accepted earlier; still validate no secrets at export.
                 capture(parameters['launch'])
+            extra_ro = [m['path'] for m in (self.service.load().get('extra_media') or [])
+                        if isinstance(m, dict) and (m.get('kind') in ('iso', 'folder') or m.get('readonly', m.get('kind') == 'floppy'))]
             return dict(id=str(uuid.uuid4()),name=self.service.name,action='export',created=now,expires=now+TTL,
                         disks=rows,roots=roots,graph=bool(graph),target=str(target),format=fmt,verify=options.get('verify',False),
                         parameters=parameters,group_id=(selected or {}).get('id'),required_bytes=required,
+                        excluded_media=extra_ro,
                         config_hash=self.service.config_hash(),peer_hashes=self.service.peer_hashes(),catalog_hash=digest(catalog))
 
     def execute(self,plan,progress=lambda phase,done=None,total=None:None,cancelled=lambda:False):

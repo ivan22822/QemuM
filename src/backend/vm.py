@@ -13,6 +13,7 @@ import time
 import tempfile
 from vm_runtime import vm_lock
 from vm_disk import disk_format, new_disk_format
+from vm_media import build_extra_media_args, normalize_extra_media, prepare_runtime_media
 from vm_network import network_args, validate as validate_network
 from vm_ui import ask, choose_machine, notice, options, present
 from vm_profiles import accelerator_args, choose, initial_accelerator, profile, validate as validate_profile
@@ -312,6 +313,9 @@ def load(name):
             cleaned.append(extras[index])
             index += 1
     data['extra_args'] = cleaned
+    normalize_extra_media(data)
+    if 'whpx_safe_reboot' in data and type(data['whpx_safe_reboot']) is not bool:
+        raise ValueError('whpx_safe_reboot должен быть логическим значением.')
     validate_network(data)
     return data
 
@@ -333,7 +337,7 @@ def vbox_drive(path, fmt, bus, port, unit, index):
             '-device','ide-hd,drive='+identifier+',bus=ide.'+str(port)+',unit='+str(unit)]
 
 
-def build_args(name, data, boot=None, accelerator=None):
+def build_args(name, data, boot=None, accelerator=None, runtime_media=None):
     validate_extra_args(data)
     validate_profile(data)
     accelerator = accelerator or initial_accelerator(data)
@@ -379,12 +383,18 @@ def build_args(name, data, boot=None, accelerator=None):
         args+=['-chardev','socket,id=qemum-qga,host=127.0.0.1,port='+str(agent_port)+',server=on,wait=off',
                '-device','virtio-serial-pci,id=qemum-qga-bus',
                '-device','virtserialport,bus=qemum-qga-bus.0,chardev=qemum-qga,name=org.qemu.guest_agent.0']
+    has_primary_iso = False
     if boot == 'iso':
+        has_primary_iso = True
         args += ['-cdrom', data['iso_path'], '-boot', 'order=c,once=d' if data['disk_path'] else 'order=d']
     elif boot == 'auto' and data.get('iso_path'):
+        has_primary_iso = True
         args += ['-cdrom', data['iso_path'], '-boot', 'order=cd' if data['disk_path'] else 'order=d']
     else:
         args += ['-boot', 'order=c']
+    args += build_extra_media_args(
+        data, machine, bool(data['disk_path']), has_primary_iso, disk_bus,
+        vbox_controller=controller, runtime_media=runtime_media)
     return args + data.get('extra_args', [])
 
 def qemu_executable():
@@ -453,7 +463,8 @@ def _launch(name, boot=None, iso_override=None, prepared_data=None):
     if backup:
         notice('Недоступный QMP-порт заменён на {}. Копия: {}'.format(port, backup))
     data['_runtime_accelerator'] = accelerator
-    command = [exe] + build_args(name, data, boot, accelerator=accelerator)
+    runtime_media = prepare_runtime_media(ROOT.parent, name, data)
+    command = [exe] + build_args(name, data, boot, accelerator=accelerator, runtime_media=runtime_media)
     return VMConsole(name, data, port, qmp_command, query_qmp_status).run(command)
 
 def expand_path(value):

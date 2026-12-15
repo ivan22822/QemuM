@@ -56,6 +56,19 @@ def media(data):
         result.append((local_path(disk), 'disk'))
     if iso:
         result.append((local_path(iso), 'iso'))
+    for item in data.get('extra_media') or []:
+        if not isinstance(item, dict) or not isinstance(item.get('path'), str) or not item['path'].strip():
+            continue
+        item_kind = item.get('kind', 'disk')
+        item_path = local_path(item['path'].strip())
+        if item_kind == 'iso':
+            result.append((item_path, 'iso'))
+        elif item_kind == 'folder':
+            result.append((item_path, 'folder'))
+        elif item.get('readonly', item_kind == 'floppy'):
+            result.append((item_path, 'resource'))
+        else:
+            result.append((item_path, 'disk'))
     extras = data.get('extra_args', [])
     for index, flag in enumerate(extras):
         if flag in ('-drive', '-blockdev'):
@@ -128,7 +141,7 @@ def assert_stopped(name, references, query_status, processes):
         guest = (match.group(1) or match.group(2)).split(',')[0] if match else None
         if guest and guest.startswith('guest='):
             guest = guest[6:]
-        if guest == name.casefold() or any(str(path).replace('/', '\\').casefold() in command for path, kind in references):
+        if guest == name.casefold() or any(kind == 'disk' and str(path).replace('/', '\\').casefold() in command for path, kind in references):
             raise ValueError('Файлы VM используются процессом QEMU. Сначала выключи VM: ' + name)
         if not guest:
             raise ValueError('Не удалось определить имя одного из процессов QEMU. Удаление отменено.')
@@ -199,8 +212,8 @@ def deletion_plan(root, name, data, image_exe, query_status, processes=None, ins
             missing.append(str(path))
             continue
         key = file_key(path)
-        if kind in ('iso', 'resource') or path.suffix.lower() == '.iso':
-            kept.append((str(path), 'ISO или общий ресурс'))
+        if kind in ('iso', 'resource', 'folder') or path.suffix.lower() == '.iso':
+            kept.append((str(path), 'ISO, папка или общий ресурс'))
         elif key in peer_refs or key in own_backings:
             kept.append((str(path), 'используется другой VM или является базовым образом'))
         elif any(folder.resolve() == path.resolve() or folder.resolve() in path.resolve().parents for folder in protected):

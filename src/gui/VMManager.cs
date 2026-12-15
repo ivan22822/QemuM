@@ -89,7 +89,7 @@ sealed class Backend : IDisposable {
     }
     internal static int ReadTimeoutMilliseconds=15000,WriteTimeoutMilliseconds=120000,QueueTimeoutMilliseconds=15000;
     Task<string> pendingReply;int pendingId;bool pendingWrite;
-    internal static bool ReadOnlyCommand(string command){return new[]{"vbox_transfer_preview","vbox_transfer_status","zip_restore_preview","ping","list","states","logs","snapshots","stand_list","stand_activity","stand_overview","stand_status","snapshot_job_status","doctor","snapshot_history","get","template_list","network_validate","stand_report_preview","delete_plan"}.Contains(command);}
+    internal static bool ReadOnlyCommand(string command){return new[]{"vbox_transfer_preview","vbox_transfer_status","zip_restore_preview","ping","list","states","logs","snapshots","stand_list","stand_activity","stand_overview","stand_status","snapshot_job_status","doctor","snapshot_history","get","template_list","network_validate","media_settings_get","media_validate","stand_report_preview","delete_plan"}.Contains(command);}
     object Receive(int timeout){
         if(!pendingReply.Wait(timeout))throw new TimeoutException(pendingWrite?"Служба не подтвердила результат операции. Перед повтором проверь журнал и обнови состояние; операция может продолжаться.":"Служба не ответила за отведённое время. Повтори чтение; работающие машины продолжают работу.");
         string line=pendingReply.GetAwaiter().GetResult();pendingReply=null;
@@ -786,17 +786,31 @@ sealed class EditDialog : MotionDialog {
     readonly MainWindow main;readonly string name;readonly object original;readonly FieldInput label,disk,iso;readonly ThemedEditor raw;
     readonly NumberInput ram,cores,width,height;readonly ThemedSelector vga,profile,diskBus;readonly ChoiceStrip vgaChoices,diskBusChoices;readonly PageDeck tabs;
     internal readonly LaunchSettingsUi launchSettings;internal readonly AppearanceView appearance;readonly string initialFields,initialRaw,initialAppearance;bool jsonCurrent,syncingJson,allowClose;
+    internal readonly Label extraMediaSummary,windowsCompatHint;internal readonly Button extraMediaButton;
+    object[] extraMedia=new object[0];bool windowsAutounattend;
     Dictionary<string,object> draft;
     public EditDialog(MainWindow main,string name,object original) {
         this.main=main;this.name=name;this.original=original;object data=J.V(original,"data");draft=new Dictionary<string,object>(J.D(data));Text="Параметры | "+name;Theme.Form(this,960,790,iconColor:Theme.VmColor(main.Row(name)));
+        extraMedia=J.A(J.V(data,"extra_media"));windowsAutounattend=J.B(data,"windows_autounattend");
         tabs=new PageDeck { Dock=DockStyle.Fill,Padding=new Padding(0) };var common=new PageView("Параметры VM") { BackColor=Theme.Panel };var advanced=new PageView("Конфигурация JSON") { BackColor=Theme.Panel };
         var fields=Theme.Fields();label=Theme.Input(J.S(data,"label",name));ram=Theme.Number(J.N(data,"ram_mb",4096),1,1048576);cores=Theme.Number(J.N(data,"cores",2),1,256);
         width=Theme.Number(J.N(data,"screen_width",1920),320,4095);height=Theme.Number(J.N(data,"screen_height",1080),200,4095);
         vga=Theme.Combo("std","virtio","qxl","cirrus","none");vga.SelectedItem=J.S(data,"vga","std");vgaChoices=new ChoiceStrip(3,"std","virtio","qxl","cirrus","none");vgaChoices.Bind(vga);vgaChoices.Width=430;profile=LaunchProfiles.Selector();var profileField=LaunchProfiles.Field(profile,main.Backend,this);LaunchProfiles.Load(profile,data);
         diskBus=Theme.Combo("virtio","sata","ide");diskBus.SelectedItem=J.S(data,"disk_bus","virtio");diskBusChoices=new ChoiceStrip(3,"VirtIO","SATA (Windows)","IDE");diskBusChoices.Bind(diskBus);
         disk=Theme.Input(J.S(data,"disk_path"));iso=Theme.Input(J.S(data,"iso_path"));
+        extraMediaSummary=Theme.Label("",9,Theme.Muted);extraMediaSummary.AutoEllipsis=true;
+        extraMediaButton=Theme.Button("Диски и драйверы…",OpenExtraMedia);extraMediaButton.MinimumSize=Size.Empty;extraMediaButton.AutoSize=true;extraMediaButton.Padding=new Padding(12,0,12,0);
+        var mediaRow=new TableLayoutPanel{Dock=DockStyle.Top,Height=40,ColumnCount=2,Margin=Padding.Empty,BackColor=Color.Transparent};
+        mediaRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));mediaRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        extraMediaSummary.Dock=DockStyle.Fill;extraMediaSummary.TextAlign=ContentAlignment.MiddleLeft;
+        extraMediaButton.Dock=DockStyle.Fill;extraMediaButton.Margin=new Padding(10,0,0,0);
+        mediaRow.Controls.Add(extraMediaSummary,0,0);mediaRow.Controls.Add(extraMediaButton,1,0);
+        windowsCompatHint=Theme.Label("",9,Theme.Yellow);windowsCompatHint.Visible=false;
         Theme.Row(fields,"Название",label,true);Theme.Row(fields,"Память, МБ",ram);Theme.Row(fields,"Ядра CPU",cores);Theme.Row(fields,"Ширина экрана",width);Theme.Row(fields,"Высота экрана",height);
         Theme.Row(fields,"Видеоадаптер",vgaChoices);Theme.Row(fields,"Профиль запуска",profileField);Theme.Row(fields,"",new SettingsSeparator());Theme.Row(fields,"Диск",Theme.Browse(disk,false,"Диски qcow2 / VDI|*.qcow2;*.vdi|Все файлы|*.*"),true);Theme.Row(fields,"Контроллер диска",diskBusChoices,true);Theme.Row(fields,"ISO",Theme.Browse(iso,false,"ISO|*.iso|Все файлы|*.*"),true);
+        Theme.Row(fields,"Доп. носители",mediaRow,true);Theme.Row(fields,"",windowsCompatHint,true);
+        diskBus.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();profile.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();vga.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();
+        RefreshMediaSummary();
         var note=Theme.Label("Применится при следующем запуске.\r\nПеред сохранением создаётся копия параметров.",10,Theme.Muted);Theme.Row(fields,"",note);common.Controls.Add(Theme.FieldsView(fields));
         raw=Theme.Editor(J.S(original,"raw"));raw.Font=UiTypography.Points(10F);advanced.Padding=new Padding(24);advanced.Controls.Add(raw);tabs.Pages.Add(common);
         launchSettings=new LaunchSettingsUi(main,this,tabs,FieldsData,EnsureVisual);launchSettings.Load(data,J.V(original,"network_view"));
@@ -824,7 +838,25 @@ sealed class EditDialog : MotionDialog {
         ram.Value=Math.Max(ram.Minimum,Math.Min(ram.Maximum,J.N(draft,"ram_mb",4096)));cores.Value=Math.Max(cores.Minimum,Math.Min(cores.Maximum,J.N(draft,"cores",2)));
         width.Value=Math.Max(width.Minimum,Math.Min(width.Maximum,J.N(draft,"screen_width",1920)));height.Value=Math.Max(height.Minimum,Math.Min(height.Maximum,J.N(draft,"screen_height",1080)));
         vga.SelectedItem=J.S(draft,"vga","std");diskBus.SelectedItem=J.S(draft,"disk_bus","virtio");LaunchProfiles.Load(profile,draft);
+        extraMedia=J.A(J.V(draft,"extra_media"));windowsAutounattend=J.B(draft,"windows_autounattend");RefreshMediaSummary();
         launchSettings.Load(draft);jsonCurrent=false;
+    }
+    void RefreshMediaSummary(){
+        extraMediaSummary.Text=DisksAndDriversDialog.SummaryText(extraMedia,windowsAutounattend);
+        string hint=DisksAndDriversDialog.CompatibilityHint(Convert.ToString(diskBus.SelectedItem),LaunchProfiles.Value(profile),Convert.ToString(vga.SelectedItem));
+        windowsCompatHint.Text=hint;windowsCompatHint.Visible=!String.IsNullOrEmpty(hint);
+    }
+    internal void OpenExtraMedia(){
+        try{
+            EnsureVisual();
+            using(var dialog=new DisksAndDriversDialog(main.Backend,FieldsData(),extraMedia,windowsAutounattend)){
+                if(dialog.ShowDialog(this)==DialogResult.OK){
+                    extraMedia=dialog.ResultMedia??new object[0];
+                    windowsAutounattend=dialog.ResultAutounattend;
+                    RefreshMediaSummary();
+                }
+            }
+        }catch(Exception error){MessageBox.Show(this,error.Message,"Диски и драйверы",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     }
     public void OpenPage(string page) {
         if(page=="network")tabs.SelectedPage=launchSettings.NetworkPage;
@@ -837,6 +869,8 @@ sealed class EditDialog : MotionDialog {
         var data=new Dictionary<string,object>(draft);foreach(var pair in updates)data[pair.Key]=pair.Value;
         string busValue=Convert.ToString(diskBus.SelectedItem);
         if(busValue!="virtio"||draft.ContainsKey("disk_bus"))data["disk_bus"]=busValue;
+        if(extraMedia.Length>0||draft.ContainsKey("extra_media"))data["extra_media"]=extraMedia;
+        if(windowsAutounattend||draft.ContainsKey("windows_autounattend"))data["windows_autounattend"]=windowsAutounattend;
         LaunchProfiles.Apply(profile,data);return launchSettings.Merge(data);
     }
     void Save() {
@@ -870,6 +904,8 @@ sealed class CreateDialog : MotionDialog {
     readonly NumberInput ram=Theme.Number(4096,1,1048576),cores=Theme.Number(2,1,256),size=Theme.Number(60,1,65536);
     readonly Dictionary<string,string> replacements=new Dictionary<string,string>();
     string initialDraft;bool allowClose,jsonCurrent,syncingJson;readonly ThemedEditor raw=Theme.Editor();Dictionary<string,object> jsonDraft;
+    internal readonly Label extraMediaSummary,windowsCompatHint;internal readonly Button extraMediaButton;
+    object[] extraMedia=new object[0];bool windowsAutounattend;
     internal readonly LaunchSettingsUi launchSettings;internal readonly AppearanceView appearance;readonly PageDeck tabs;
     public CreateDialog(MainWindow main,object saved,bool fromBackup=false,string selectedTemplate=null) {
         this.main=main;var profileField=LaunchProfiles.Field(profile,main.Backend,this);templates=J.A(saved);Text="Добавление виртуальной машины";Theme.Form(this,960,790);
@@ -887,7 +923,17 @@ sealed class CreateDialog : MotionDialog {
         name.TextChanged+=(sender,args)=>UpdateNameHint();
         var diskBusChoices=new ChoiceStrip(3,"VirtIO","SATA (Windows)","IDE");diskBusChoices.Bind(diskBus);
         var diskPicker=Theme.BrowseNewDisk(disk,()=>mode.SelectedIndex==0,()=>name.Text);var isoPicker=Theme.Browse(iso,false,"ISO|*.iso|Все файлы|*.*");
-        Theme.Row(fields,"Виртуальный диск",diskPicker);Theme.Row(fields,"Контроллер диска",diskBusChoices,true);Theme.Row(fields,"ISO",isoPicker);Theme.Row(fields,"Размер диска, ГБ",size);
+        extraMediaSummary=Theme.Label("",9,Theme.Muted);extraMediaSummary.AutoEllipsis=true;
+        extraMediaButton=Theme.Button("Диски и драйверы…",OpenExtraMedia);extraMediaButton.MinimumSize=Size.Empty;extraMediaButton.AutoSize=true;extraMediaButton.Padding=new Padding(12,0,12,0);
+        var mediaRow=new TableLayoutPanel{Dock=DockStyle.Top,Height=40,ColumnCount=2,Margin=Padding.Empty,BackColor=Color.Transparent};
+        mediaRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));mediaRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        extraMediaSummary.Dock=DockStyle.Fill;extraMediaSummary.TextAlign=ContentAlignment.MiddleLeft;
+        extraMediaButton.Dock=DockStyle.Fill;extraMediaButton.Margin=new Padding(10,0,0,0);
+        mediaRow.Controls.Add(extraMediaSummary,0,0);mediaRow.Controls.Add(extraMediaButton,1,0);
+        windowsCompatHint=Theme.Label("",9,Theme.Yellow);windowsCompatHint.Visible=false;
+        Theme.Row(fields,"Виртуальный диск",diskPicker);Theme.Row(fields,"Контроллер диска",diskBusChoices,true);Theme.Row(fields,"ISO",isoPicker);Theme.Row(fields,"Доп. носители",mediaRow,true);Theme.Row(fields,"",windowsCompatHint,true);Theme.Row(fields,"Размер диска, ГБ",size);
+        diskBus.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();profile.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();
+        RefreshMediaSummary();
         Theme.Row(fields,"Память, МБ",ram);Theme.Row(fields,"Ядра CPU",cores);Theme.Row(fields,"Профиль запуска",profileField);
         var missing=Theme.Button("Заменить доп. файлы…",MissingFiles);Theme.Row(fields,"Файлы из копии",missing);
         Theme.Row(fields,"",Theme.Label("Копия переносит параметры, включая сеть.\r\nДиск и ISO выбираются отдельно.\r\nПосле создания VM появится в списке.",10,Theme.Muted));
@@ -911,6 +957,7 @@ sealed class CreateDialog : MotionDialog {
         replacements.Clear();if(template.SelectedIndex<1){launchSettings.Load(LaunchSettingsUi.Defaults());return;}object saved=templates[template.SelectedIndex-1];object data=J.V(saved,"parameters");
         name.Text=J.S(saved,"original_vm_name");label.Text=J.S(data,"label",name.Text);ram.Value=Math.Max(ram.Minimum,Math.Min(ram.Maximum,J.N(data,"ram_mb",4096)));cores.Value=Math.Max(cores.Minimum,Math.Min(cores.Maximum,J.N(data,"cores",2)));
         diskBus.SelectedItem=J.S(data,"disk_bus","virtio");
+        extraMedia=J.A(J.V(data,"extra_media"));windowsAutounattend=J.B(data,"windows_autounattend");RefreshMediaSummary();
         LaunchProfiles.Load(profile,data);
         launchSettings.Load(data,J.V(saved,"network_view"));
     }
@@ -927,7 +974,23 @@ sealed class CreateDialog : MotionDialog {
     void EnsureCreationVisual(){
         if(!jsonCurrent)return;object value=J.Json().DeserializeObject(raw.Text);if(!(value is Dictionary<string,object>))throw new InvalidOperationException("Конфигурация должна быть объектом JSON.");var data=J.D(value);
         int memory=J.N(data,"ram_mb",(int)ram.Value),cpu=J.N(data,"cores",(int)cores.Value);if(memory<ram.Minimum||memory>ram.Maximum||cpu<cores.Minimum||cpu>cores.Maximum)throw new InvalidOperationException("Проверь диапазоны памяти и числа ядер CPU в JSON.");
-        jsonCurrent=false;label.Text=J.S(data,"label",name.Text);disk.Text=J.S(data,"disk_path");iso.Text=J.S(data,"iso_path");ram.Value=memory;cores.Value=cpu;diskBus.SelectedItem=J.S(data,"disk_bus","virtio");LaunchProfiles.Load(profile,data);launchSettings.Load(data);jsonDraft=new Dictionary<string,object>(data);
+        jsonCurrent=false;label.Text=J.S(data,"label",name.Text);disk.Text=J.S(data,"disk_path");iso.Text=J.S(data,"iso_path");ram.Value=memory;cores.Value=cpu;diskBus.SelectedItem=J.S(data,"disk_bus","virtio");extraMedia=J.A(J.V(data,"extra_media"));windowsAutounattend=J.B(data,"windows_autounattend");RefreshMediaSummary();LaunchProfiles.Load(profile,data);launchSettings.Load(data);jsonDraft=new Dictionary<string,object>(data);
+    }
+    void RefreshMediaSummary(){
+        extraMediaSummary.Text=DisksAndDriversDialog.SummaryText(extraMedia,windowsAutounattend);
+        string hint=DisksAndDriversDialog.CompatibilityHint(Convert.ToString(diskBus.SelectedItem),LaunchProfiles.Value(profile),"std");
+        windowsCompatHint.Text=hint;windowsCompatHint.Visible=!String.IsNullOrEmpty(hint);
+    }
+    internal void OpenExtraMedia(){
+        try{
+            using(var dialog=new DisksAndDriversDialog(main.Backend,CreateData(),extraMedia,windowsAutounattend)){
+                if(dialog.ShowDialog(this)==DialogResult.OK){
+                    extraMedia=dialog.ResultMedia??new object[0];
+                    windowsAutounattend=dialog.ResultAutounattend;
+                    RefreshMediaSummary();
+                }
+            }
+        }catch(Exception error){MessageBox.Show(this,error.Message,"Диски и драйверы",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     }
     Dictionary<string,object> CreateData(){
         EnsureCreationVisual();
@@ -936,6 +999,8 @@ sealed class CreateDialog : MotionDialog {
             "launch_profile",LaunchProfiles.Value(profile));
         string busValue=Convert.ToString(diskBus.SelectedItem);
         if(busValue!="virtio")data["disk_bus"]=busValue;
+        if(extraMedia.Length>0)data["extra_media"]=extraMedia;
+        if(windowsAutounattend)data["windows_autounattend"]=true;
         if(jsonDraft!=null){var merged=new Dictionary<string,object>(jsonDraft);foreach(var pair in data)merged[pair.Key]=pair.Value;data=merged;}LaunchProfiles.Apply(profile,data);return launchSettings.Merge(data);
     }
     void UpdateNameHint() {

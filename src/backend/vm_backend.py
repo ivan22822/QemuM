@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,8 @@ import vm
 from vm_network import import_legacy, network_args, validate as validate_network
 from vm_editor import save_parameters
 from vm_disk import disk_format, new_disk_format
+from vm_media import (VIRTIO_WIN_DOWNLOAD_URL, normalize_extra_media, prepare_runtime_media,
+                      windows_compatibility_warnings)
 from vm_library import process_state
 from vm_profiles import choose, profile, validate as validate_profile
 from vm_runtime import vm_lock
@@ -76,6 +79,9 @@ def normalized(data):
     disk_format(data)
     if 'disk_bus' in data and data['disk_bus'] not in ('virtio', 'sata', 'ide'):
         raise ValueError('Контроллер диска должен быть virtio, sata или ide.')
+    normalize_extra_media(data)
+    if 'whpx_safe_reboot' in data and type(data['whpx_safe_reboot']) is not bool:
+        raise ValueError('whpx_safe_reboot должен быть логическим значением.')
     return data
 
 
@@ -510,7 +516,10 @@ class Service:
             for path, kind in media(data):
                 if new and disk is not None and path == disk:
                     continue
-                if not path.is_file():
+                if kind == 'folder':
+                    if not path.is_dir():
+                        raise ValueError('Не найдена папка с драйверами: ' + str(path))
+                elif not path.is_file():
                     raise ValueError('Не найден подключаемый файл: ' + str(path))
             colored = vm.assign_color(vm.ROOT, name, data)
             vm.ROOT.mkdir(parents=True, exist_ok=True)
@@ -572,7 +581,10 @@ class Service:
             for path, kind in media(data):
                 if boot == 'disk' and kind == 'iso' and str(path) == data.get('iso_path'):
                     continue
-                if not path.is_file():
+                if kind == 'folder':
+                    if not path.is_dir():
+                        raise ValueError('Папка с драйверами не найдена: ' + str(path))
+                elif not path.is_file():
                     raise ValueError('Файл не найден: ' + str(path))
             exe = vm.qemu_executable()
             accelerator, checked = choose(exe, data)
@@ -632,8 +644,21 @@ class Service:
                 self.stopped(name, data)
                 if vm.config_path(name).read_bytes() != before:
                     raise ValueError('Параметры изменились перед запуском. VM не запущена.')
-                command = [exe] + vm.build_args(name, data, boot, accelerator=accelerator)
+                runtime_media = prepare_runtime_media(self.root, name, data)
+                command = [exe] + vm.build_args(name, data, boot, accelerator=accelerator, runtime_media=runtime_media)
                 if args.get('paused') is True:command+=['-S']
+                event_port = None
+                use_safe_reboot = (
+                    stand_data is None
+                    and args.get('paused') is not True
+                    and accelerator != 'tcg'
+                    and data.get('whpx_safe_reboot', True) is not False
+                    and '-no-reboot' not in data.get('extra_args', [])
+                )
+                if use_safe_reboot:
+                    event_port = self._ephemeral_local_port()
+                    if event_port is not None:
+                        command += ['-no-reboot', '-qmp', 'tcp:127.0.0.1:{},server=on,wait=off'.format(event_port)]
                 logs = self.root / 'logs';logs.mkdir(exist_ok=True)
                 path = logs / ('{}-{}-{}.log'.format(name, datetime.now().strftime('%Y%m%d-%H%M%S'), uuid.uuid4().hex[:6]))
                 with path.open('xb') as stream:
@@ -643,6 +668,13 @@ class Service:
                 if checkpoint:raise ValueError('Диски восстановлены; следующий запуск не подтверждён: '+str(error)+'. Страховочная точка: '+checkpoint+'. Автоматического повторного отката нет.') from error
                 raise
             self.sessions[name] = dict(process=process, log=path, accelerator=accelerator)
+            if event_port is not None:
+                threading.Thread(
+                    target=self._watch_whpx_reboot,
+                    args=(name, process, event_port, exe, accelerator, boot),
+                    name='whpx-reboot-' + name,
+                    daemon=True,
+                ).start()
             self.event(name, 'Запущен QEMU, PID ' + str(process.pid))
             # No retry with another accelerator after a real guest process starts.
             return dict(pid=process.pid, accelerator=accelerator, log=str(path), detail=checked['detail'], checkpoint=checkpoint)
@@ -789,8 +821,11 @@ class Service:
         name=self.name(args)
         plan=Export(manager_service(vm.ROOT,name)).plan(args.get('group_id'),args.get('options'))
         self.snapshot_plans[plan['id']]=plan
+        excluded_media = plan.get('excluded_media') or []
+        extra_note = ' Внешние read-only носители ({}) не включаются в ZIP.'.format(len(excluded_media)) if excluded_media else ''
         return dict(operation_id=plan['id'],disks=plan['disks'],required_bytes=plan['required_bytes'],expires=plan['expires'],
-                    detail='Новый независимый ZIP: '+plan['target']+'. VM должна оставаться выключенной. RAM и runtime исключены.')
+                    excluded_media=excluded_media,
+                    detail='Новый независимый ZIP: '+plan['target']+'. VM должна оставаться выключенной. RAM и runtime исключены.'+extra_note)
 
     def snapshot_job_start(self,args):return self.snapshot_jobs.start(args)
     def snapshot_job_status(self,args):return self.snapshot_jobs.status(args)
@@ -969,11 +1004,196 @@ class Service:
             watcher.close()
         self.watchers.clear()
 
+    def _ephemeral_local_port(self):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind(('127.0.0.1', 0))
+                return probe.getsockname()[1]
+        except OSError:
+            return None
+
+    def _watch_whpx_reboot(self, name, process, event_port, exe, accelerator, initial_boot,
+                           max_restarts=5, window_seconds=180.0):
+        """Intercept guest-reset under WHPX (-no-reboot) and cleanly respawn from disk."""
+        history = []
+        current_proc = process
+        current_port = event_port
+        current_boot = initial_boot
+        while not self.schedule_stop.is_set():
+            shutdown_reason = None
+            sock = None
+            try:
+                deadline = time.monotonic() + 8.0
+                while time.monotonic() < deadline and current_proc.poll() is None and not self.schedule_stop.is_set():
+                    try:
+                        sock = socket.create_connection(('127.0.0.1', current_port), timeout=1.0)
+                        break
+                    except OSError:
+                        time.sleep(0.1)
+                if sock is None:
+                    return
+                sock.settimeout(2.0)
+                pending = bytearray()
+                capabilities_sent = False
+                while not self.schedule_stop.is_set():
+                    try:
+                        chunk = sock.recv(4096)
+                    except socket.timeout:
+                        if current_proc.poll() is not None:
+                            break
+                        continue
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    pending.extend(chunk)
+                    while b'\n' in pending:
+                        nl = pending.find(b'\n')
+                        line = bytes(pending[:nl]).strip()
+                        del pending[:nl + 1]
+                        if not line:
+                            continue
+                        try:
+                            msg = json.loads(line.decode('utf-8', errors='replace'))
+                        except ValueError:
+                            continue
+                        if not isinstance(msg, dict):
+                            continue
+                        if 'QMP' in msg and not capabilities_sent:
+                            capabilities_sent = True
+                            try:
+                                sock.sendall(b'{"execute":"qmp_capabilities"}\r\n')
+                            except OSError:
+                                break
+                        elif msg.get('event') == 'SHUTDOWN':
+                            data_ev = msg.get('data') or {}
+                            shutdown_reason = data_ev.get('reason')
+            finally:
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+            try:
+                rc = current_proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                return
+            if self.schedule_stop.is_set():
+                return
+            if rc != 0 or shutdown_reason not in ('guest-reset', 'host-qmp-system-reset'):
+                return
+            session = self.sessions.get(name)
+            if not session or session.get('process') is not current_proc:
+                return
+            now = time.monotonic()
+            history = [ts for ts in history if now - ts <= window_seconds]
+            if len(history) >= max_restarts:
+                self.event(
+                    name,
+                    'Превышен лимит автоперезапусков после гостевого сброса ({} за {} с) — VM остановлена для защиты от цикла.'.format(
+                        max_restarts, int(window_seconds)
+                    ),
+                )
+                return
+            history.append(now)
+            time.sleep(0.4)
+            try:
+                with vm_lock(vm.ROOT, name):
+                    if not vm.config_path(name).is_file():
+                        return
+                    data = vm.load(name)
+                    next_boot = 'disk' if data.get('disk_path') else current_boot
+                    runtime_media = prepare_runtime_media(self.root, name, data)
+                    command = [exe] + vm.build_args(name, data, next_boot, accelerator=accelerator, runtime_media=runtime_media)
+                    next_port = self._ephemeral_local_port()
+                    if next_port is not None:
+                        command += ['-no-reboot', '-qmp', 'tcp:127.0.0.1:{},server=on,wait=off'.format(next_port)]
+                    logs = self.root / 'logs'
+                    logs.mkdir(exist_ok=True)
+                    log_path = logs / ('{}-{}-{}.log'.format(name, datetime.now().strftime('%Y%m%d-%H%M%S'), uuid.uuid4().hex[:6]))
+                    with log_path.open('xb') as stream:
+                        next_proc = subprocess.Popen(
+                            command, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+                            shell=False, creationflags=HIDDEN | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+                        )
+                    self.sessions[name] = dict(process=next_proc, log=log_path, accelerator=accelerator)
+                    self.event(
+                        name,
+                        'Гостевая перезагрузка под WHPX перехвачена — выполнен чистый перезапуск с диска (PID {}, цикл #{})'.format(
+                            next_proc.pid, len(history)
+                        ),
+                    )
+                    current_proc = next_proc
+                    current_port = next_port
+                    current_boot = next_boot
+                    if current_port is None:
+                        return
+            except Exception as error:
+                self.event(name, 'Автоперезапуск после гостевого сброса не выполнен: ' + str(error))
+                return
+
+    def media_settings_get(self, args):
+        settings = vm.manager_settings()
+        virtio_path = settings.get('virtio_win_iso', '')
+        if not isinstance(virtio_path, str):
+            virtio_path = ''
+        exists = bool(virtio_path) and Path(virtio_path).is_file()
+        return dict(
+            virtio_win_iso=virtio_path,
+            exists=exists,
+            download_url=VIRTIO_WIN_DOWNLOAD_URL,
+        )
+
+    def media_settings_set(self, args):
+        virtio_path = args.get('virtio_win_iso', '')
+        if not isinstance(virtio_path, str):
+            raise ValueError('Путь к virtio-win.iso должен быть строкой.')
+        virtio_path = virtio_path.strip()
+        if virtio_path:
+            p = Path(virtio_path)
+            if not p.is_absolute() or p.suffix.lower() != '.iso' or not p.is_file():
+                raise ValueError('Укажи существующий локальный файл virtio-win.iso.')
+        data = vm.manager_settings()
+        data['virtio_win_iso'] = virtio_path
+        self.root.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=self.root, prefix='gui-settings-', suffix='.tmp',
+                                         mode='w', encoding='utf-8', delete=False) as stream:
+            path = Path(stream.name)
+            json.dump(data, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.replace(path, self.root / 'manager-settings.json')
+        finally:
+            if path.exists():
+                path.unlink()
+        return dict(
+            virtio_win_iso=virtio_path,
+            exists=bool(virtio_path) and Path(virtio_path).is_file(),
+            download_url=VIRTIO_WIN_DOWNLOAD_URL,
+        )
+
+    def media_validate(self, args):
+        data = args.get('data')
+        if not isinstance(data, dict):
+            raise ValueError('Ожидаются параметры VM для проверки носителей.')
+        items = normalize_extra_media(data)
+        from vm_media import check_extra_args_conflicts, build_extra_media_args
+        check_extra_args_conflicts(data, items)
+        disk_bus = data.get('disk_bus', 'virtio')
+        controller = data.get('vbox_controller')
+        machine = 'pc' if (controller and controller[0] == 'ide') or (not controller and disk_bus == 'ide') else 'q35'
+        preview = build_extra_media_args(
+            data, machine, bool(data.get('disk_path')), bool(data.get('iso_path')), disk_bus, vbox_controller=controller
+        )
+        warnings = windows_compatibility_warnings(data, items)
+        return dict(ok=True, count=len(items), warnings=warnings, args=preview)
+
     def ping(self, args):
         return dict(protocol=1, python=sys.version.split()[0], pid=os.getpid(), root=str(self.root))
 
 
-COMMANDS = {'zip_restore_preview','snapshot_export_plan','snapshot_job_start','snapshot_job_status','snapshot_cancel','profile_list', 'profile_save', 'profile_delete', 'ping', 'list', 'states', 'get', 'save', 'template_list', 'network_import', 'network_validate', 'config_import', 'config_export', 'create', 'start', 'control',
+COMMANDS = {'zip_restore_preview','snapshot_export_plan','snapshot_job_start','snapshot_job_status','snapshot_cancel','profile_list', 'profile_save', 'profile_delete', 'ping', 'list', 'states', 'get', 'save', 'template_list', 'network_import', 'network_validate', 'media_settings_get', 'media_settings_set', 'media_validate', 'config_import', 'config_export', 'create', 'start', 'control',
             'snapshots', 'snapshot_plan', 'snapshot_offline_plan', 'snapshot_operation_plan', 'snapshot_execute', 'snapshot_recover', 'snapshot_adopt', 'snapshot_metadata', 'snapshot_schedule', 'snapshot_chain_plan', 'snapshot_ram_restore', 'delete_plan', 'delete', 'mode', 'doctor', 'report_save', 'logs', 'support_export'}
 
 
