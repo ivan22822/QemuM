@@ -20,15 +20,24 @@ class Jobs:
                 if len(self.rows)<16:break
                 if self.rows[key]['done']:del self.rows[key]
             event=threading.Event()
-            row=dict(name=name,operation_id=operation_id,done=False,phase='Проверка принятого плана',can_cancel=plan['action'].startswith('offline-') or plan['action']=='export',event=event)
+            row=dict(name=name,operation_id=operation_id,done=False,phase='Проверка принятого плана',can_cancel=plan['action'].startswith('offline-') or plan['action'] in ('export','zip-restore'),event=event)
             self.rows[operation_id]=row
         def progress(phase,done=None,total=None):
             with self.lock:row.update(phase=phase,completed=done,total=total)
         def cancelled():
             return event.is_set()
+        def commit():
+            with self.lock:
+                if cancelled():
+                    raise InterruptedError('Восстановление отменено.')
+                row.update(can_cancel=False, phase='Регистрация новой ВМ', completed=None, total=None)
         def work():
             try:
-                result=self.service.snapshot_execute(dict(name=name,operation_id=operation_id),progress,cancelled)
+                if plan['action'] == 'zip-restore':
+                    from vm_zip_restore import execute
+                    result = execute(plan, progress, cancelled, commit)
+                else:
+                    result=self.service.snapshot_execute(dict(name=name,operation_id=operation_id),progress,cancelled)
                 with self.lock:row.update(result=result,done=True,can_cancel=False,phase='Операция завершена')
             except Exception as error:
                 from vm_snapshot_errors import describe
@@ -54,5 +63,9 @@ class Jobs:
     def cancel(self,args):
         value=self.status(args)
         if not value['can_cancel']:raise ValueError('Отмена на этом этапе недоступна. Дождись завершения или сверки.')
-        with self.lock:self.rows[value['operation_id']]['event'].set()
+        with self.lock:
+            row = self.rows[value['operation_id']]
+            if not row['can_cancel']:
+                raise ValueError('Операция уже завершается.')
+            row['event'].set()
         return dict(operation_id=value['operation_id'],requested=True)

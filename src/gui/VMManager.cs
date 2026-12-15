@@ -89,7 +89,7 @@ sealed class Backend : IDisposable {
     }
     internal static int ReadTimeoutMilliseconds=15000,WriteTimeoutMilliseconds=120000,QueueTimeoutMilliseconds=15000;
     Task<string> pendingReply;int pendingId;bool pendingWrite;
-    static bool ReadOnlyCommand(string command){return new[]{"ping","list","states","logs","snapshots","stand_list","stand_activity","stand_overview","stand_status","snapshot_job_status","doctor","snapshot_history","get","template_list","network_validate","stand_report_preview","delete_plan"}.Contains(command);}
+    internal static bool ReadOnlyCommand(string command){return new[]{"zip_restore_preview","ping","list","states","logs","snapshots","stand_list","stand_activity","stand_overview","stand_status","snapshot_job_status","doctor","snapshot_history","get","template_list","network_validate","stand_report_preview","delete_plan"}.Contains(command);}
     object Receive(int timeout){
         if(!pendingReply.Wait(timeout))throw new TimeoutException(pendingWrite?"Служба не подтвердила результат операции. Перед повтором проверь журнал и обнови состояние; операция может продолжаться.":"Служба не ответила за отведённое время. Повтори чтение; работающие машины продолжают работу.");
         string line=pendingReply.GetAwaiter().GetResult();pendingReply=null;
@@ -310,6 +310,7 @@ sealed partial class MainWindow : SmoothForm {
             body.Controls.Add(new ReferenceServiceTile("dialog:layers","Обновления","Версия и канал обновлений",()=>choose(()=>AlphaIntegration.Updates(this))),1,1);
             var extras=Theme.Flow();extras.Margin=new Padding(0,12,0,0);
             extras.Controls.Add(Theme.Button("Обновить список",()=>choose(()=>{if(standMode)LoadStands();else Reload();})));
+            extras.Controls.Add(Theme.Button("Восстановить ВМ из ZIP",()=>choose(OpenZipRestore)));
             var doctorVm=Theme.Button("VM Doctor · "+(vmName??"выбери VM"),()=>choose(()=>RunDoctor(vmName)));doctorVm.Enabled=vmName!=null;extras.Controls.Add(doctorVm);
             extras.Controls.Add(Theme.Button("Помощь / отчёт",()=>choose(()=>{using(var window=new SupportWindow(this,vmName,true))window.ShowDialog(this);})));
             if(selectedStand!=null){string id=J.S(selectedStand,"id");extras.Controls.Add(Theme.Button("Отчёт стенда · "+J.S(selectedStand,"name"),()=>choose(()=>ExportStand(id))));}
@@ -351,6 +352,12 @@ sealed partial class MainWindow : SmoothForm {
             "Параметры…",(Action)(()=>{focusTarget();EditVm(name);}),
             "Сеть и адаптеры…",(Action)(()=>{focusTarget();EditVm(name,"network");}),
             "Снимки",(Action)(()=>{focusTarget();Snapshots(name);}),
+            "Восстановить ВМ из ZIP",(Action)OpenZipRestore,
+            "Экспортировать ВМ в ZIP",(Action)(()=>{
+                focusTarget();Snapshots(name);
+                var view=snapshotPage.Tool as SnapshotCatalogView;
+                if(selected==name&&view!=null)view.ExportCurrent(name);
+            }),
             "События и логи",(Action)(()=>{focusTarget();if(selected==name)workspace.SelectedIndex=2;}),
             "Диагностика VM",(Action)(()=>{focusTarget();RunDoctor(name);}),
             "Удалить VM",(Action)(()=>{focusTarget();DeleteVm(name);}));
@@ -672,7 +679,7 @@ sealed partial class MainWindow : SmoothForm {
         if(Backend==null)return;
         DialogLaunch.Open(this,async active=>{var result=await ReadAsync("create/templates",()=>Backend.Call("template_list"));if(!active())return;
             if(fromBackup){
-                var library=new TemplatesWindow(result,id=>new CreateDialog(this,result,false,id).Show(this),ImportVmConfigs,ExportVmConfigs);
+                var library=new TemplatesWindow(result,id=>new CreateDialog(this,result,false,id).Show(this),ImportVmConfigs,ExportVmConfigs,OpenZipRestore);
                 library.Show(this);
             }else new CreateDialog(this,result).Show(this);
         });
@@ -951,7 +958,7 @@ sealed class TemplatesWindow : MotionDialog {
     readonly Action<string> use;
     readonly Button create;
 
-    public TemplatesWindow(object saved,Action<string> use,Action import=null,Action export=null) {
+    public TemplatesWindow(object saved,Action<string> use,Action import=null,Action export=null,Action restoreZip=null) {
         this.use=use;
         templates=J.A(saved);
         Text="Копии параметров";
@@ -963,6 +970,10 @@ sealed class TemplatesWindow : MotionDialog {
         foreach(object item in templates)list.Items.Add(J.S(item,"backup_name",J.S(item,"id")));
         list.BackColor=Theme.Panel;
         library.Controls.Add(list);
+        if(restoreZip!=null){
+            var restore=Theme.Button("Восстановить ВМ из ZIP",()=>ContinueWith(restoreZip));
+            restore.Dock=DockStyle.Bottom;library.Controls.Add(restore);
+        }
         var details=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(24)};
         details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         details.RowStyles.Add(new RowStyle(SizeType.AutoSize));

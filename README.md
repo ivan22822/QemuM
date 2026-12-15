@@ -19,7 +19,7 @@ Run individual virtual machines or complete multi-VM labs, manage their networks
 | **Virtual machines** | Configure CPU, memory, disks, ISO images, and QEMU arguments. Start, pause, and shut down VMs through QMP. |
 | **Labs** | Group VMs into a lab, define boot order and delays, and inspect the execution plan and operation log. |
 | **Networking** | Connect adapters through a local L2 switch, TCP links, or multicast. The topology shows lab members and QEMU connection status. |
-| **Snapshots** | Create and restore disk snapshots, or export an independent ZIP copy. Full state with RAM is available for tested TCG configurations. |
+| **Snapshots** | Create and restore disk snapshots, or export an independent ZIP copy or restore one through the Service menu. Full state with RAM is available for tested TCG configurations. |
 | **Configuration transfer** | Starting with build 7, use Service → Configuration Copies to import or export JSON for one VM or the whole library. Configs retain references to disks and ISOs. |
 
 ## Quick start

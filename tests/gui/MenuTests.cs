@@ -15,6 +15,9 @@ static class MenuTests {
         if(!condition) throw new InvalidOperationException(name);
         checks.Add(name);
     }
+    static IEnumerable<Control> AllControls(Control form){
+        foreach(Control item in form.Controls){yield return item;foreach(var child in AllControls(item))yield return child;}
+    }
     static void Show(ContextMenuStrip menu,Form owner) {
         menu.Show(owner,new Point(10,10));
         menu.Location=owner.Location;
@@ -34,6 +37,14 @@ static class MenuTests {
         Program.TestMode=true;
         ContextMenuStrip popup=null;
         try {
+            bool opened=false;
+            using(var copies=new TemplatesWindow(new object[0],null,null,null,()=>opened=true)){
+                copies.Show();Application.DoEvents();
+                var restore=AllControls(copies).OfType<Button>().Single(b=>b.Text=="Восстановить ВМ из ZIP");
+                Check(restore.Visible&&restore.Enabled&&restore.Width>=restore.PreferredSize.Width,"ZIP entry fits empty template library");
+                restore.PerformClick();Application.DoEvents();
+                Check(opened,"ZIP entry calls wizard");
+            }
             using(var main=new MainWindow(Path.GetFullPath(args[1]),null,true,false)) {
                 main.Show();main.Demo();Application.DoEvents();
                 int clicks=0;

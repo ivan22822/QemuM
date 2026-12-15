@@ -251,6 +251,11 @@ sealed class ThemeProgressBar : ProgressBar {
     }
     protected override void OnPaint(PaintEventArgs e){
         e.Graphics.Clear(Theme.Line);
+        if(Style!=ProgressBarStyle.Marquee){
+            using(var fill=new SolidBrush(Theme.Accent))
+                e.Graphics.FillRectangle(fill,0,0,Width*Value/Math.Max(1,Maximum),Height);
+            return;
+        }
         int size=Math.Max(1,Width/4);
         using(var fill=new SolidBrush(Theme.Accent))e.Graphics.FillRectangle(fill,(Width+size)*offset-size,0,size,Height);
     }

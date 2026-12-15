@@ -756,6 +756,18 @@ class Service:
         return dict(operation_id=plan['id'],disks=plan['disks'],expires=plan['expires'],excluded=[],config_diff=plan.get('config_diff',[]),
                     detail='VM останется выключенной. Проверенные рабочие копии заменят образы; прежние образы сохранятся для восстановления.')
 
+    def zip_restore_preview(self, args):
+        from vm_zip_restore import preview
+        plan, result = preview(self.name(args), args)
+        if result['operation_id']:
+            for key, old in list(self.snapshot_plans.items()):
+                if old['expires'] < time.time():
+                    self.snapshot_plans.pop(key, None)
+            if len(self.snapshot_plans) >= 100:
+                raise ValueError('Слишком много планов. Дождись истечения срока их действия.')
+            self.snapshot_plans[plan['id']] = plan
+        return result
+
     def snapshot_export_plan(self,args):
         from vm_snapshot_export import Export
         from vm_snapshot_service import manager_service
@@ -781,6 +793,8 @@ class Service:
         if not plan or plan['name'] != name:
             raise ValueError('План не найден. Сформируй новый план снимка.')
         progress=progress or (lambda text,*counts:self.event(name,text))
+        if plan['action'] == 'zip-restore':
+            raise ValueError('Запусти восстановление через snapshot_job_start.')
         if plan['action']=='export':
             from vm_snapshot_export import Export
             return Export(snapshots).execute(plan,progress,cancelled)
@@ -944,7 +958,7 @@ class Service:
         return dict(protocol=1, python=sys.version.split()[0], pid=os.getpid(), root=str(self.root))
 
 
-COMMANDS = {'snapshot_export_plan','snapshot_job_start','snapshot_job_status','snapshot_cancel','profile_list', 'profile_save', 'profile_delete', 'ping', 'list', 'states', 'get', 'save', 'template_list', 'network_import', 'network_validate', 'config_import', 'config_export', 'create', 'start', 'control',
+COMMANDS = {'zip_restore_preview','snapshot_export_plan','snapshot_job_start','snapshot_job_status','snapshot_cancel','profile_list', 'profile_save', 'profile_delete', 'ping', 'list', 'states', 'get', 'save', 'template_list', 'network_import', 'network_validate', 'config_import', 'config_export', 'create', 'start', 'control',
             'snapshots', 'snapshot_plan', 'snapshot_offline_plan', 'snapshot_operation_plan', 'snapshot_execute', 'snapshot_recover', 'snapshot_adopt', 'snapshot_metadata', 'snapshot_schedule', 'snapshot_chain_plan', 'snapshot_ram_restore', 'delete_plan', 'delete', 'mode', 'doctor', 'report_save', 'logs', 'support_export'}
 
 

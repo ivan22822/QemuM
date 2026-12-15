@@ -247,7 +247,7 @@ sealed class SnapshotOperationDialog : MotionDialog {
             TextView(SnapshotUiText.Details(entry,catalog),180);
             Note("Удаляется выбранная точка восстановления, а не сама VM. Точное освобождение места заранее не гарантируется: блоки могут использоваться другими снимками.\r\nЗащищённые и страховочные точки требуют отдельного снятия защиты.");
         }else if(action=="export"){
-            var scope=Select("export_scope","Источник копии","Выбранный снимок","Текущее состояние дисков");if(entry==null)scope.SelectedIndex=1;
+            var scope=Select("export_scope","Источник копии","Выбранный снимок","Текущее состояние дисков");if(entry==null){scope.SelectedIndex=1;scope.Enabled=false;}
             var path=Theme.Input();fields["path"]=path;Theme.Row(form,"Новый ZIP · независимые образы и manifest",Theme.Browse(path,true,"Независимая копия ZIP|*.zip"),true);
             Select("format","Формат копии","qcow2","raw");Check("include_config","Добавить параметры VM",true);Check("verify","Проверить результат экспорта",true);
             Note("Независимая копия создаётся отдельно от внутренних снимков. Наличие и размер результата должна подтвердить служба снимков; выбор пути ничего не записывает. RAM в обычную копию не включается.");
@@ -431,7 +431,7 @@ sealed class SnapshotCatalogView : UserControl,IToolVisibility,IToolNavigationGu
     internal bool CanClose(){if(!WriteBusy)return true;note.Text="Дождись завершения операции. Закрытие окна не должно прерывать запись дисков.";return false;}
     public void SetHostVisible(bool visible){
         if(hostVisible==visible||IsDisposed)return;hostVisible=visible;
-        if(!visible){if(loading){readGeneration++;if(pendingRead!=null)pendingRead.Cancel();var lifetime=service as ISnapshotReadLifetime;if(lifetime!=null)lifetime.CancelLoad();busy=loading=false;UpdateActions();}return;}
+        if(!visible){pendingExport=false;if(loading){readGeneration++;if(pendingRead!=null)pendingRead.Cancel();var lifetime=service as ISnapshotReadLifetime;if(lifetime!=null)lifetime.CancelLoad();busy=loading=false;UpdateActions();}return;}
         bool refresh=activated||catalog==null||refreshOnFirstActivation;activated=true;if(refresh&&!busy)ObserveLateRead(Reload());
     }
     protected override bool ProcessCmdKey(ref Message message,Keys keyData){if(keyData==Keys.F5&&!busy){refresh.PerformClick();return true;}if(keyData==Keys.Escape&&!busy&&CloseRequested!=null){CloseRequested();return true;}return base.ProcessCmdKey(ref message,keyData);}
@@ -475,7 +475,7 @@ sealed class SnapshotCatalogView : UserControl,IToolVisibility,IToolNavigationGu
             if(await Task.WhenAny(load,deadline)!=load){ObserveLateRead(load);if(generation!=readGeneration||closing||IsDisposed)return;var lifetime=service as ISnapshotReadLifetime;if(lifetime!=null)lifetime.CancelLoad();throw new TimeoutException("Служба не ответила за отведённое время. Повтори чтение каталога.");}var result=await load;if(!closing&&!IsDisposed&&generation==readGeneration)Fill(result);}
         catch(OperationCanceledException){}
         catch(Exception error){if(!closing&&!IsDisposed&&generation==readGeneration){failed=true;note.ForeColor=Theme.Red;note.Text="Не удалось прочитать снимки: "+error.Message;if(catalog==null){state.Text="Список недоступен";list.Visible=false;empty.Visible=true;empty.Text="Список снимков недоступен.\r\nНажми «Обновить», чтобы повторить чтение.";detail.Text="Ни один снимок не изменён этим запросом. Повтори чтение после проверки доступности VM и дисков.";}}}
-        finally{if(Object.ReferenceEquals(pendingRead,delays))pendingRead=null;delays.Cancel();delays.Dispose();if(!IsDisposed&&generation==readGeneration){busy=loading=false;UpdateActions();}}
+        finally{if(Object.ReferenceEquals(pendingRead,delays))pendingRead=null;delays.Cancel();delays.Dispose();if(!IsDisposed&&generation==readGeneration){busy=loading=false;UpdateActions();if(pendingExport){pendingExport=false;ExportCurrent(name);}}}
     }
     internal async Task Perform(SnapshotUiRequest request){
         if(busy)return;busy=true;operationId=null;note.ForeColor=Theme.Muted;note.Text="Ожидаю подтверждённый результат операции…";UpdateActions();
@@ -490,6 +490,18 @@ sealed class SnapshotCatalogView : UserControl,IToolVisibility,IToolNavigationGu
         finally{if(operationView!=null&&!operationView.IsDisposed)operationView.Finish(confirmed?"completed":cancelled?"cancelled":"error",note.Text);if(!IsDisposed){busy=false;cancel.Visible=false;UpdateActionsAfterOperation();}}
     }
     void UpdateActionsAfterOperation(){string message=note.Text;Color color=note.ForeColor;UpdateActions();note.Text=message;note.ForeColor=color;}
+    bool pendingExport;
+    internal async void ExportCurrent(string machine){
+        if(name!=machine||WriteBusy||IsDisposed)return;
+        if(loading){pendingExport=true;return;}
+        if(failed||catalog==null)return;
+        if(!SnapshotUiText.IsStopped(catalog)){
+            note.Text="Для экспорта в ZIP полностью выключи ВМ. Паузы недостаточно.";return;
+        }
+        using(var dialog=new SnapshotOperationDialog(service,"export",null,catalog)){
+            if(dialog.ShowDialog(this)==DialogResult.OK)await Perform(dialog.Request);
+        }
+    }
     async void OpenOperation(string action){
         if(busy)return;if(action!="create"&&action!="schedule"&&action!="recover"&&action!="export"&&selected==null)return;
         using(var dialog=new SnapshotOperationDialog(service,action,selected,catalog)){if(dialog.ShowDialog(this)==DialogResult.OK)await Perform(dialog.Request);}
@@ -523,4 +535,203 @@ sealed class SnapshotInformationDialog : MotionDialog {
     }
     static string History(object catalog){var history=J.A(J.V(catalog,"history"));if(history.Length==0)return J.D(catalog).ContainsKey("history")?"История операций пока пуста.":"История ещё не передаётся backend. Действия не подменяются демонстрационными записями.";return String.Join("\r\n\r\n",history.Select(item=>J.S(item,"date")+" · "+J.S(item,"action")+" · "+J.S(item,"state")+"\r\n"+J.S(item,"detail")+"\r\nID: "+J.S(item,"id")));}
     static string Pretty(object value){return String.Join(Environment.NewLine,J.D(value).Select(pair=>pair.Key+": "+J.Json().Serialize(pair.Value)));}
+}
+
+sealed partial class MainWindow {
+    ZipRestoreDialog zipRestore;
+    void OpenZipRestore(){
+        if(Backend==null)return;
+        if(zipRestore!=null&&!zipRestore.IsDisposed){zipRestore.Activate();return;}
+        zipRestore=new ZipRestoreDialog((command,args)=>Backend.CallAsync(command,args),ZipRestored);
+        zipRestore.Show(this);
+    }
+    void ZipRestored(string name){
+        CancelRead("library");
+        Read("Обновляю библиотеку…",()=>Backend.Call("list"),result=>{
+            if(standMode)libraryMode.Checked=false;
+            search.Text="";
+            Fill(result);
+            SelectVm(name);
+            footer.Text="Восстановлена ВМ "+name+".";
+            if(selected==name&&Row(name)!=null&&MessageBox.Show(this,
+                "Запустить новую ВМ "+name+" с диска? Исходная ВМ останется без изменений.",
+                "Восстановление завершено",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2)==DialogResult.Yes)StartVm(name,quick:true);
+        },error=>footer.Text="ВМ "+name+" создана. Не удалось обновить библиотеку: "+error.Message,"library");
+    }
+    internal void TrackRestore(int delta){SnapshotJobs+=delta;}
+}
+
+sealed class TransferFeedback {
+    internal readonly ReferenceDataCard Summary=new ReferenceDataCard();
+    Control summaryBlock;
+    internal void AddSummary(TableLayoutPanel fields){
+        summaryBlock=Theme.Row(fields,"",Summary,true);
+        Clear();
+    }
+    internal void Clear(){
+        summaryBlock.Visible=false;
+        Message("");
+    }
+    internal void Present(object plan,string name,string target){
+        var disks=J.L(plan,"disk_count",J.A(J.V(plan,"disks")).Length);
+        var required=J.L(plan,"required_bytes");
+        var free=J.L(plan,"free_bytes");
+        Summary.Present(new[]{"Новая ВМ","Диски","Место на диске","Папка"},
+            new[]{name,disks+" · "+J.S(plan,"controller","VirtIO")+" · QCOW2",
+                Size(required)+" нужно · "+Size(free)+" свободно",target});
+        summaryBlock.Visible=true;
+        Message(J.A(J.V(plan,"conflicts")).Length==0?"Можно продолжить":"Проверь замечания в составе копии");
+    }
+    internal readonly Label Hint=Theme.Label("",9,Theme.Muted);
+    internal readonly Label Status=Theme.Label("",10,Theme.Text);
+    internal readonly ThemeProgressBar Bar=new ThemeProgressBar {Height=7,Dock=DockStyle.Top,Visible=false};
+    internal void Name(TableLayoutPanel fields,FieldInput input){
+        var block=(TableLayoutPanel)Theme.Row(fields,"Короткое имя ВМ",input,true);
+        Hint.Margin=new Padding(0,4,0,0);Hint.Dock=DockStyle.Top;
+        block.Controls.Add(Hint,0,2);
+        Hint.Text="Начни с буквы · a–z, цифры, _ и -";
+        input.TextChanged+=(s,e)=>Validate(input);
+    }
+    internal bool Validate(FieldInput input){
+        var error=CreateDialog.ValidateShortName(input.Text);
+        Hint.Text=error??"Имя подходит";
+        Hint.ForeColor=error==null?Theme.Green:Theme.Red;
+        return error==null;
+    }
+    internal void Attach(TableLayoutPanel fields){
+        var block=(TableLayoutPanel)Theme.Row(fields,"",Status,true);
+        Bar.Margin=new Padding(0,6,0,0);
+        block.Controls.Add(Bar,0,1);
+    }
+    internal void Message(string text){
+        Status.Text=text;Bar.Visible=false;
+    }
+    static string Size(long bytes){
+        return bytes>=1073741824L?(bytes/1073741824d).ToString("0.##")+" ГБ":(bytes/1048576d).ToString("0.##")+" МБ";
+    }
+    internal void Update(object row,bool cancelling){
+        var phase=J.S(row,"phase");
+        long total=J.L(row,"total"),done=Math.Max(0,Math.Min(total,J.L(row,"completed")));
+        string text=cancelling?"Отмена запрошена · "+phase:phase;
+        Bar.Style=total>0?ProgressBarStyle.Continuous:ProgressBarStyle.Marquee;
+        if(total>0){
+            Bar.Value=(int)(100d*done/total);
+            text+=" · "+(J.S(row,"unit")=="disks"?done+" из "+total:Size(done)+" из "+Size(total))+" · "+Bar.Value+"%";
+        }
+        Status.Text=text;Bar.Visible=true;Bar.Invalidate();
+    }
+}
+
+
+sealed class ZipRestoreDialog : MotionDialog {
+    readonly Func<string,object,Task<object>> call;
+    readonly Action<string> restored;
+    readonly FieldInput source=Theme.Input(),machine=Theme.Input(),target=Theme.Input();
+    internal readonly TransferFeedback feedback=new TransferFeedback();
+    readonly ThemedEditor details=Theme.Editor();
+    readonly Button preview,apply,cancel;
+    readonly TableLayoutPanel fields=Theme.Fields();
+    readonly ScrollSurface view;
+    string operation;
+    bool running,checking,requested;
+    public ZipRestoreDialog(Func<string,object,Task<object>> rpc,Action<string> success){
+        call=rpc;restored=success;Text="Восстановить ВМ из ZIP";Theme.Form(this,880,730);
+        Theme.Row(fields,"Архив QemuM",Theme.Browse(source,false,"Копия QemuM|*.zip"),true);
+        feedback.Name(fields,machine);
+        Theme.Row(fields,"Новая папка дисков",Theme.Browse(target,false,"",PickFolder),true);
+        feedback.AddSummary(fields);
+        details.ReadOnly=true;details.Height=156;
+        Theme.Row(fields,"Состав копии",details,true);
+        feedback.Attach(fields);
+        var buttons=Theme.Flow();
+        preview=Theme.Button("Предпросмотр",async()=>await Preview());
+        apply=Theme.Button("Восстановить",async()=>await Restore(),true);
+        cancel=Theme.Button("Отмена",async()=>await CancelJob());
+        buttons.Controls.Add(preview);buttons.Controls.Add(apply);buttons.Controls.Add(cancel);
+        foreach(var input in new[]{source,machine,target})input.TextChanged+=(s,e)=>InvalidatePreview();
+        InvalidatePreview();
+        FormClosing+=(s,e)=>{if(running)e.Cancel=true;};
+        view=new ScrollSurface(fields);
+        feedback.Hint.SizeChanged+=(s,e)=>{if(!view.IsDisposed)view.PerformLayout();};
+        Theme.AuxiliaryDialog(this,view,buttons,Text,
+            "Выбери родительскую папку. Новая папка появится после проверки дисков.");
+    }
+    string PickFolder(){
+        using(var picker=new FolderBrowserDialog()){
+            picker.Description="Родительская папка дисков";picker.ShowNewFolderButton=false;
+            if(picker.ShowDialog(this)!=DialogResult.OK)return null;
+            return Path.Combine(picker.SelectedPath,machine.Text.Trim().Length==0?"vm-copy":machine.Text.Trim());
+        }
+    }
+    void ShowResult(){
+        view.PerformLayout();
+        view.ScrollOffset=view.ScrollBar.Maximum;
+    }
+    void InvalidatePreview(){
+        operation=null;apply.Enabled=false;feedback.Clear();details.Text="Проверь архив и место назначения перед восстановлением.";
+    }
+    internal async Task Preview(){
+        if(checking||running)return;
+        InvalidatePreview();
+        if(!feedback.Validate(machine)){view.PerformLayout();view.ScrollOffset=0;machine.Focus();return;}
+        feedback.Message("Проверяю параметры…");checking=true;preview.Enabled=fields.Enabled=false;
+        try{
+            var plan=await call("zip_restore_preview",J.O("path",source.Text.Trim(),"target",target.Text.Trim(),"name",machine.Text.Trim()));
+            if(IsDisposed)return;
+            feedback.Present(plan,machine.Text.Trim(),target.Text.Trim());
+            details.Text=J.S(plan,"detail");operation=J.S(plan,"operation_id");
+            apply.Enabled=operation.Length>0&&J.A(J.V(plan,"conflicts")).Length==0;
+        }catch(Exception error){if(!IsDisposed)feedback.Message(error.Message);}
+        finally{
+            checking=false;
+            if(!IsDisposed){
+                preview.Enabled=fields.Enabled=true;
+                ShowResult();
+            }
+        }
+    }
+    object Args(){return J.O("name",machine.Text.Trim(),"operation_id",operation);}
+    internal async Task CancelJob(){
+        if(!running){Close();return;}
+        if(!cancel.Enabled||requested)return;
+        requested=true;cancel.Enabled=false;
+        try{await call("snapshot_cancel",Args());}
+        catch(Exception error){if(!IsDisposed){requested=false;feedback.Message(error.Message);}}
+    }
+    internal async Task Restore(){
+        if(running||!apply.Enabled)return;
+        var main=Owner as MainWindow;
+        running=true;requested=false;preview.Enabled=apply.Enabled=cancel.Enabled=false;
+        foreach(Control block in fields.Controls)
+            if(!block.Contains(feedback.Summary)&&!block.Contains(details)&&!block.Contains(feedback.Status))block.Enabled=false;
+        ShowResult();
+        if(main!=null)main.TrackRestore(1);
+        string completed=null;
+        try{
+            feedback.Message("Запуск проверки…");
+            await call("snapshot_job_start",Args());
+            for(;;){
+                var status=await call("snapshot_job_status",Args());
+                if(J.B(status,"done")){
+                    if(J.S(status,"error").Length>0)throw new InvalidOperationException(J.S(status,"error"));
+                    completed=J.S(J.V(status,"result"),"name");
+                    if(completed!=machine.Text.Trim()){completed=null;throw new InvalidOperationException("Не подтверждено имя новой ВМ.");}
+                    feedback.Message("Восстановлена ВМ "+completed);break;
+                }
+                cancel.Enabled=!requested&&J.B(status,"can_cancel");
+                bool follow=view.ScrollOffset==view.ScrollBar.Maximum;
+                feedback.Update(status,requested);
+                view.PerformLayout();
+                if(follow)view.ScrollOffset=view.ScrollBar.Maximum;
+                await Task.Delay(300);
+            }
+        }catch(Exception error){feedback.Message(error.Message);ShowResult();}
+        finally{
+            if(main!=null)main.TrackRestore(-1);
+            running=false;operation=null;preview.Enabled=cancel.Enabled=true;
+            foreach(Control block in fields.Controls)block.Enabled=true;
+        }
+        if(completed!=null){Close();restored(completed);}
+    }
 }

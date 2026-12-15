@@ -20,9 +20,57 @@ static class SnapshotUiTests {
     static IEnumerable<Control> All(Control root){foreach(Control child in root.Controls){yield return child;foreach(var nested in All(child))yield return nested;}}
     static void Check(bool value,string message){if(!value)throw new Exception(message);}
     static void Capture(Form form,string path){form.Show();Application.DoEvents();using(var image=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(image,new Rectangle(0,0,form.Width,form.Height));image.Save(path);} }
+    static void CheckZipRestore(){
+        var calls=new List<string>();
+        bool conflict=true;
+        int polls=0;
+        string selected=null;
+        Func<string,object,Task<object>> rpc=(command,arguments)=>{
+            calls.Add(command);
+            if(command=="zip_restore_preview")return Task.FromResult<object>(
+                J.O("detail",conflict?"Имя занято":"disk-0.qcow2","operation_id",conflict?"":"op",
+                    "conflicts",conflict?new object[]{"Имя занято"}:new object[0]));
+            if(command=="snapshot_job_status"){
+                if(polls++==0)return Task.FromResult<object>(J.O("phase","Проверка","completed",2097152,"total",4194304,"can_cancel",true));
+                return Task.FromResult<object>(J.O("done",true,"result",J.O("name","copy")));
+            }
+            return Task.FromResult<object>(J.O());
+        };
+        using(var dialog=new ZipRestoreDialog(rpc,value=>selected=value)){
+            dialog.Show();Application.DoEvents();
+            Field<FieldInput>(dialog,"machine").Text="Bad Name";
+            dialog.Preview().GetAwaiter().GetResult();
+            Check(calls.Count==0&&dialog.feedback.Hint.ForeColor==Theme.Red,"ZIP inline validation");
+            Field<FieldInput>(dialog,"machine").Text="copy";
+            dialog.Preview().GetAwaiter().GetResult();
+            var view=Field<ScrollSurface>(dialog,"view");
+            Check(view.ScrollOffset==view.ScrollBar.Maximum,"ZIP preview result visible");
+            Check(!Field<Button>(dialog,"apply").Enabled&&Field<ThemedEditor>(dialog,"details").Text.Contains("занято"),"ZIP conflict");
+            dialog.CancelJob().GetAwaiter().GetResult();
+            Check(calls.SequenceEqual(new[]{"zip_restore_preview"})&&selected==null,"ZIP cancel before write");
+        }
+        conflict=false;
+        using(var dialog=new ZipRestoreDialog(rpc,value=>selected=value)){
+            dialog.Show();Application.DoEvents();
+            Field<FieldInput>(dialog,"machine").Text="copy";
+            dialog.Preview().GetAwaiter().GetResult();
+            Check(Field<Button>(dialog,"apply").Enabled&&Field<ThemedEditor>(dialog,"details").Text.Contains("disk-0"),"ZIP preview");
+            Field<FieldInput>(dialog,"target").Text="changed";
+            var view=Field<ScrollSurface>(dialog,"view");
+            Check(view.ScrollOffset==view.ScrollBar.Maximum,"ZIP preview result visible");
+            Check(!Field<Button>(dialog,"apply").Enabled&&!dialog.feedback.Summary.Visible,"ZIP stale plan");
+            dialog.Preview().GetAwaiter().GetResult();
+            var job=dialog.Restore();
+            Check(!job.IsCompleted&&dialog.feedback.Bar.Value==50&&dialog.feedback.Status.Text.Contains("2 МБ из 4 МБ")&&Field<ThemedEditor>(dialog,"details").Text.Contains("disk-0"),"ZIP progress");
+            var limit=DateTime.UtcNow.AddSeconds(5);
+            while(!job.IsCompleted&&DateTime.UtcNow<limit){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+            Check(job.Status==TaskStatus.RanToCompletion&&selected=="copy","ZIP result");
+        }
+    }
     [STAThread]static int Main(string[] args){
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Program.TestMode=true;
         try{
+            CheckZipRestore();
             var entry=new SnapshotUiEntry(J.O("id","one","name","Точка до обновления","date",1700000000));
             var catalog=J.O("online",false,"vm_state","stopped","rows",new object[]{entry.Raw,J.O("id","two","name","RAM · длинное название виртуальной машины для проверки переноса","kind","ram","date",1700000001)},"operations",new object[]{J.O("id","op1","phase","Проверка дисков")});
             var service=new Service{Catalog=catalog};
