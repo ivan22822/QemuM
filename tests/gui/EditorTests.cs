@@ -14,6 +14,28 @@ static class EditorTests {
     [STAThread]static int Main(string[] args){
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Program.TestMode=true;
         try{
+            int moveCalls=0;
+            using(var wizard=new VBoxMoveDialog((command,request)=>{
+                Check(command=="vbox_transfer_preview","VirtualBox preview only");
+                Check(!J.B(request,"offline")&&!J.B(request,"qga"),"VirtualBox explicit consent");
+                moveCalls++;
+                return System.Threading.Tasks.Task.FromResult<object>(J.O("detail","Нужна проверка","conflicts",new[]{"Сеть"},"operation_id",""));
+            },value=>{throw new Exception("Unexpected import");})){
+                wizard.Show();Application.DoEvents();
+                var input=(FieldInput)typeof(VBoxMoveDialog).GetField("machine",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(wizard);
+                input.Text="Bad Name";wizard.Preview().GetAwaiter().GetResult();
+                Check(moveCalls==0&&wizard.feedback.Hint.ForeColor==Theme.Red,"VirtualBox inline validation");
+                input.Text="copy";wizard.Preview().GetAwaiter().GetResult();
+                Check(Backend.ReadOnlyCommand("vbox_transfer_preview")&&Backend.ReadOnlyCommand("vbox_transfer_status")&&!Backend.ReadOnlyCommand("vbox_transfer"),"VirtualBox queue classification");
+                var view=(ScrollSurface)typeof(VBoxMoveDialog).GetField("view",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(wizard);
+                Check(view.ScrollOffset==view.ScrollBar.Maximum,"VirtualBox preview result visible");
+                var field=typeof(VBoxMoveDialog).GetField("apply",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+                Check(!((Button)field.GetValue(wizard)).Enabled,"VirtualBox conflicts block import");
+                var offline=(CheckBox)typeof(VBoxMoveDialog).GetField("offline",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(wizard);
+                Check(offline.Enabled&&offline.AutoCheck&&offline.TabStop,"VirtualBox unlocks after preview");
+                wizard.CancelJob().GetAwaiter().GetResult();
+                Check(moveCalls==1,"VirtualBox cancellation before writes");
+            }
             using(var form=new Form())using(var editor=Theme.Editor()){
                 Theme.Form(form,450,250);form.Controls.Add(editor);form.Show();Application.DoEvents();
                 string text=String.Join("\r\n",Enumerable.Range(0,2500).Select(index=>index+" · Кириллица, путь с пробелами C:\\VM Logs\\file.txt"));

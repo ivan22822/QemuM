@@ -89,7 +89,7 @@ sealed class Backend : IDisposable {
     }
     internal static int ReadTimeoutMilliseconds=15000,WriteTimeoutMilliseconds=120000,QueueTimeoutMilliseconds=15000;
     Task<string> pendingReply;int pendingId;bool pendingWrite;
-    internal static bool ReadOnlyCommand(string command){return new[]{"zip_restore_preview","ping","list","states","logs","snapshots","stand_list","stand_activity","stand_overview","stand_status","snapshot_job_status","doctor","snapshot_history","get","template_list","network_validate","stand_report_preview","delete_plan"}.Contains(command);}
+    internal static bool ReadOnlyCommand(string command){return new[]{"vbox_transfer_preview","vbox_transfer_status","zip_restore_preview","ping","list","states","logs","snapshots","stand_list","stand_activity","stand_overview","stand_status","snapshot_job_status","doctor","snapshot_history","get","template_list","network_validate","stand_report_preview","delete_plan"}.Contains(command);}
     object Receive(int timeout){
         if(!pendingReply.Wait(timeout))throw new TimeoutException(pendingWrite?"Служба не подтвердила результат операции. Перед повтором проверь журнал и обнови состояние; операция может продолжаться.":"Служба не ответила за отведённое время. Повтори чтение; работающие машины продолжают работу.");
         string line=pendingReply.GetAwaiter().GetResult();pendingReply=null;
@@ -314,6 +314,7 @@ sealed partial class MainWindow : SmoothForm {
             var doctorVm=Theme.Button("VM Doctor · "+(vmName??"выбери VM"),()=>choose(()=>RunDoctor(vmName)));doctorVm.Enabled=vmName!=null;extras.Controls.Add(doctorVm);
             extras.Controls.Add(Theme.Button("Помощь / отчёт",()=>choose(()=>{using(var window=new SupportWindow(this,vmName,true))window.ShowDialog(this);})));
             if(selectedStand!=null){string id=J.S(selectedStand,"id");extras.Controls.Add(Theme.Button("Отчёт стенда · "+J.S(selectedStand,"name"),()=>choose(()=>ExportStand(id))));}
+            extras.Controls.Add(Theme.Button("Перенести из VirtualBox",()=>choose(OpenVBoxMove)));
             body.Controls.Add(extras,0,2);body.SetColumnSpan(extras,2);
             var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Закрыть",service.Close));Theme.Dialog(service,new ScrollSurface(body),buttons,"Сервис","Инструменты приложения","СЕРВИС");service.ShowDialog(this);
         }

@@ -324,6 +324,15 @@ def validate_extra_args(data):
     if sum(arg.split('=', 1)[0] == '-display' for arg in data.get('extra_args', [])) > 1:
         raise ValueError('В Extra args должен быть только один параметр -display.')
 
+def vbox_drive(path, fmt, bus, port, unit, index):
+    if (bus not in ('sata','ide') or type(port) is not int or type(unit) is not int
+            or not 0 <= port < (6 if bus == 'sata' else 2) or not 0 <= unit <= (0 if bus == 'sata' else 1)):
+        raise ValueError('Недопустимый контроллер импортированного диска.')
+    identifier = 'vboxdisk'+str(index)
+    return ['-drive','file='+path.replace(',',',,')+',format='+fmt+',if=none,id='+identifier,
+            '-device','ide-hd,drive='+identifier+',bus=ide.'+str(port)+',unit='+str(unit)]
+
+
 def build_args(name, data, boot=None, accelerator=None):
     validate_extra_args(data)
     validate_profile(data)
@@ -335,7 +344,11 @@ def build_args(name, data, boot=None, accelerator=None):
     elif not data.get(boot + '_path'):
         raise ValueError('No ' + boot + ' configured.')
     port = checked_qmp_port(name, data)
-    args = ['-name', name] + accelerator_args(accelerator, data.get('launch_profile_settings')) + ['-machine', 'q35',
+    controller = data.get('vbox_controller')
+    if controller is not None and (not isinstance(controller,list) or len(controller) != 3):
+        raise ValueError('Проверь контроллер импортированной ВМ.')
+    machine = 'pc' if controller and controller[0] == 'ide' else 'q35'
+    args = ['-name', name] + accelerator_args(accelerator, data.get('launch_profile_settings')) + ['-machine', machine,
             '-smp', str(data['cores']), '-m', str(data['ram_mb']),
             '-qmp', 'tcp:127.0.0.1:{},server=on,wait=off'.format(port)]
     if not any(arg.split('=', 1)[0] == '-display' for arg in data.get('extra_args', [])):
@@ -344,7 +357,10 @@ def build_args(name, data, boot=None, accelerator=None):
     if data['disk_path']:
         # QEMU uses commas as option separators; double literal commas.
         disk = data['disk_path'].replace(',', ',,')
-        args += ['-drive', 'file=' + disk + ',format=' + disk_format(data) + ',if=virtio']
+        if controller:
+            args += vbox_drive(data['disk_path'],disk_format(data),*controller,0)
+        else:
+            args += ['-drive', 'file=' + disk + ',format=' + disk_format(data) + ',if=virtio']
     args += network_args(data)
     if data.get('guest_agent_enabled'):
         agent_port=data.get('guest_agent_port')

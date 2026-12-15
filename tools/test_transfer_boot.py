@@ -3,11 +3,14 @@ import hashlib
 import json
 from pathlib import Path
 import secrets
+import uuid
 import struct
 import subprocess
 import tempfile
+import sys
 
 from test_zip_roundtrip import ROOT, vm, Export, SnapshotService, stopped, image_command
+import vm_vbox_move as move
 import vm_zip_restore as restore
 from transfer_lifecycle import check_pair
 from vm_snapshots import image_tool
@@ -64,12 +67,62 @@ def main():
         vm.ROOT.mkdir()
         exe = image_tool(vm.qemu_executable)
         raw = root/'start.raw'
+        value = medium(raw, 1)
+        vdi = root/'start.vdi'
+        image_command(exe, ['convert','-f','raw','-O','vdi',str(raw),str(vdi)])
+        before = digest([vdi])
+        for bus in ('sata','ide'):
+            plan, view = move.preview(bus, dict(path=str(vdi),target=str(root/bus),network='off',
+                                                offline=True,driver=True,standalone='bios-'+bus))
+            assert not view['conflicts'], view
+            move.execute(plan, lambda *a:None, lambda:False, lambda:None)
+            boot(bus, value)
+            assert digest([vdi]) == before
         expected = b''
         disks = []
         for n in range(2):
             expected += medium(raw, 2)
             disks.append(root/('%d.qcow2'%n))
             image_command(exe, ['convert','-f','raw','-O','qcow2',str(raw),str(disks[-1])])
+        from vm_vbox import header
+        registry, devices, copies = [], [], []
+        for port,disk in enumerate(disks):
+            copy = disk.with_suffix('.vdi')
+            image_command(exe,['convert','-f','qcow2','-O','vdi',str(disk),str(copy)])
+            copies.append(copy)
+            ident = header(copy)['id']
+            registry.append(f'<HardDisk uuid="{ident}" location="{copy.name}" format="VDI"/>')
+            devices.append(f'<AttachedDevice type="HardDisk" port="{port}"><Image uuid="{ident}"/></AttachedDevice>')
+        xml = root/'demo.vbox'
+        xml.write_text(f'<VirtualBox><Machine uuid="{uuid.uuid4()}" OSType="Linux"><Hardware>'
+                       '<CPU count="1"/><Memory RAMSize="256"/></Hardware><MediaRegistry>'
+                       f'<HardDisks>{"".join(registry)}</HardDisks></MediaRegistry>'
+                       '<StorageControllers><StorageController type="AHCI" name="SATA">'
+                       f'{"".join(reversed(devices))}</StorageController></StorageControllers></Machine></VirtualBox>')
+        before = digest(copies+[xml])
+        plan,view = move.preview('vbox',dict(path=str(xml),target=str(root/'vbox'),network='off',offline=True))
+        assert not view['conflicts'],view
+        cancel_and_retry(move,plan,'vbox',root)
+        check_pair(root,'vbox',exe,ROOT/'build/transfer-plans')
+        boot('vbox',expected)
+        assert before == digest(copies+[xml])
+        sys.path.insert(0,str(ROOT/'tests/unit'))
+        from test_ovf_transfer import package
+        vmdks = []
+        for disk in disks:
+            vmdks.append(disk.with_suffix('.vmdk'))
+            image_command(exe,['convert','-f','qcow2','-O','vmdk','-o','subformat=streamOptimized',
+                               str(disk),str(vmdks[-1])])
+        for source in package(root,vmdks):
+            name = source.suffix[1:]
+            originals = [source,root/'demo.mf',*vmdks]
+            before = digest(originals)
+            plan, view = move.preview(name,dict(path=str(source),target=str(root/name),
+                                               network='off',offline=True,driver=True))
+            assert not view['conflicts'], view
+            cancel_and_retry(move,plan,name,root)
+            boot(name,expected)
+            assert digest(originals)==before
         data = dict(cores=1,ram_mb=256,iso_path='',disk_path=str(disks[0]),
                     extra_args=['-drive','file='+str(disks[1]).replace(',',',,')+',format=qcow2,if=virtio'])
         config = vm.config_path('original')

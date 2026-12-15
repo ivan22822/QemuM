@@ -221,6 +221,8 @@ class Service:
     def __init__(self, root=None):
         self.root = Path(root or BASE).resolve()
         vm.ROOT = self.root / 'machines'
+        from vm_vbox_move import Transfers
+        self.transfers = Transfers(self)
         self.sessions = {}
         self.watchers = {}
         self.events = {}
@@ -756,6 +758,17 @@ class Service:
         return dict(operation_id=plan['id'],disks=plan['disks'],expires=plan['expires'],excluded=[],config_diff=plan.get('config_diff',[]),
                     detail='VM останется выключенной. Проверенные рабочие копии заменят образы; прежние образы сохранятся для восстановления.')
 
+    def vbox_transfer_preview(self, args):
+        return self.transfers.request(dict(args, action='preview'))
+
+    def vbox_transfer_status(self, args):
+        return self.transfers.request(dict(args, action='status'))
+
+    def vbox_transfer(self, args):
+        if args.get('action') not in ('start', 'cancel'):
+            raise ValueError('Ожидается запуск или отмена переноса.')
+        return self.transfers.request(args)
+
     def zip_restore_preview(self, args):
         from vm_zip_restore import preview
         plan, result = preview(self.name(args), args)
@@ -963,6 +976,7 @@ COMMANDS = {'zip_restore_preview','snapshot_export_plan','snapshot_job_start','s
 
 
 COMMANDS |= {'stand_list', 'stand_save','stand_plan','stand_execute','stand_status','stand_cancel','stand_overview','stand_move_vlan','stand_discard','stand_activity','stand_hot_network','stand_nic_options','stand_nic_add','stand_nic_remove','stand_nic_recover'}
+COMMANDS.update(('vbox_transfer','vbox_transfer_preview','vbox_transfer_status'))
 COMMANDS |= {'stand_remove','stand_duplicate','stand_reconcile','stand_report_preview','stand_report_save'}
 
 
