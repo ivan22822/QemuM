@@ -48,7 +48,7 @@ sealed class SupportWindow : MotionDialog {
     readonly ThemedSelector machine=new ThemedSelector();
     readonly ThemedEditor description=new ThemedEditor();
     readonly Dictionary<string,CheckBox> sections=new Dictionary<string,CheckBox>();
-    readonly CheckBox redact=new CheckBox{Text="Скрывать известные пути и секреты в тексте",Checked=true,AutoSize=true};
+    readonly CheckBox redact=new CheckBox{ForeColor=Theme.Text,BackColor=Theme.Bg,Text="Скрывать известные пути и секреты в тексте",Checked=true,AutoSize=true};
     readonly Label result=Theme.Label("",10,Theme.Muted);
     readonly Button save;
     readonly List<string> names=new List<string>();
@@ -92,7 +92,7 @@ sealed class SupportWindow : MotionDialog {
         FormClosing+=(sender,args)=>{if(collecting)args.Cancel=true;};
     }
     void AddSection(Control parent,string key,string text,bool available=true){
-        var box=new CheckBox{Text=text,AutoSize=true,Checked=false,Enabled=available,Margin=new Padding(0,3,0,3)};
+        var box=new CheckBox{ForeColor=Theme.Text,BackColor=Theme.Bg,Text=text,AutoSize=true,Checked=false,Enabled=available,Margin=new Padding(0,3,0,3)};
         sections.Add(key,box);parent.Controls.Add(box);
     }
     async void Export(){

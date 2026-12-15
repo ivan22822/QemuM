@@ -34,10 +34,10 @@ static class ThemeGallery {
     static void Scene(string names, Action render) {
         if (!names.Split(',').Any(Wanted)) return;
         Log("BEGIN " + names);
-        timeout.Change(45000, -1);
+        timeout.Change(180000, -1);
         try { render(); }
         catch(Exception ex) { failures++; Log("FAIL " + names + " " + ex); }
-        finally { timeout.Change(45000,-1); }
+        finally { timeout.Change(180000,-1); }
     }
     static T Field<T>(object instance, string name) {
         return (T)instance.GetType().GetField(name, Instance).GetValue(instance);
@@ -254,11 +254,26 @@ static class ThemeGallery {
         Scene("inspector",()=>{
             main.ApplyStates(J.O(Machine,"stopped","ubuntu-server","stopped","kali","paused","tails","stopped"));
             var disclosure=Children(main).OfType<ConfigurationDisclosure>().First(x=>x.Visible);
+            Settle(250);
+            Field<ToolStripDropDown>(disclosure,"popup").AutoClose=false;
             disclosure.Expanded=true;
             try { Save(Field<ToolStripDropDown>(disclosure,"popup"),"inspector"); }
             finally { disclosure.Expanded=false; }
         });
-        Dialog("create",()=>new CreateDialog(main,new object[0]));
+        Scene("create,create-1,create-2,create-3,create-4,create-5,create-6",()=>{
+            using(var form=new CreateDialog(main,new object[0])){
+                var defaults=LaunchSettingsUi.Defaults();
+                form.launchSettings.Load(defaults,J.O("adapters",J.V(defaults,"network_adapters")));
+                Show(form);
+                var deck=Field<PageDeck>(form,"tabs");
+                int index=0;
+                foreach(var page in deck.Pages){
+                    deck.SelectedPage=page;
+                    Save(form,index==0?"create":"create-"+index);
+                    index++;
+                }
+            }
+        });
         Scene("invalid",()=>{
             using(var dialog=new CreateDialog(main,new object[0])){
                 Show(dialog);
@@ -270,6 +285,8 @@ static class ThemeGallery {
         });
         Scene("edit,network,extra,help,appearance,json,dropdown",()=>{
             using(var edit=new EditDialog(main,Machine,row)) {
+                Field<LaunchSettingsUi>(edit,"launchSettings").Load(J.V(row,"data"),
+                    J.O("adapters",J.V(J.V(row,"data"),"network_adapters")));
                 Show(edit);
                 var deck=Field<PageDeck>(edit,"tabs");
                 Save(edit,"edit");
@@ -323,6 +340,17 @@ static class ThemeGallery {
         public event Action<SnapshotUiProgress> Progress { add {} remove {} }
     }
     static void Tools(MainWindow main,object row) {
+        Dialog("settings-theme",()=>new AppearanceDialog());
+        Dialog("zip-restore",()=>new ZipRestoreDialog(null,null));
+        Dialog("vbox-move",()=>new VBoxMoveDialog(null,null));
+        foreach(string mode in new[]{"prepare","add","remove","recover","blocked"}){
+            string network="Изолированная сеть B";
+            Dialog("nic-"+mode,()=>new StandNicDialog(J.O("action",mode,"vm",Machine,"network",network,
+                "mac","52:54:00:11:22:33","slot","rp1","warning","Проверь IP и подключение после операции.",
+                "reason","Останови стенд и подготовь слот перед запуском.",
+                "candidates",new[]{J.O("vm",Machine,"network",network,"choice",J.O("vm",Machine))})));
+        }
+        Modal("stand-export",()=>Call(main,"ShowStandReport",J.O("text","{\"definition\":{\"members\":[\"VM 1\"]},\"operations\":[]}","sha256",new string('a',64))));
         Dialog("logs",()=>new LogsWindow(main,Machine,true));
         Dialog("doctor",()=>new DoctorWindow(main,J.O("checks",new[]{
             J.O("scope","QEMU","state","ok","title","Версия движка","detail","QEMU доступен в демонстрационной среде."),
@@ -333,7 +361,7 @@ static class ThemeGallery {
         Dialog("faq",()=>new FaqWindow());
         Dialog("copies",()=>new TemplatesWindow(new object[]{
             J.O("id","demo","backup_name","Ubuntu · рабочая среда","original_vm_name",Machine,"created_utc","2026-07-14 12:45","parameters",J.V(row,"data"))
-        },name=>{},()=>{},()=>{}));
+        },name=>{},()=>{},()=>{},()=>{}));
         Dialog("confirm",()=>new DeleteDialog(main,J.O("name",Machine,"remove_files",false,
             "kept",new object[]{new[]{"Диск","ubuntu-desktop-system.qcow2"},new[]{"ISO","ubuntu-24.04.1-desktop-amd64.iso"}})));
         Dialog("choice",()=>new ChoiceDialog("Выбор конфигурации",new[]{"Ubuntu Desktop","Ubuntu Server","Alpine Lab"}));
@@ -344,6 +372,8 @@ static class ThemeGallery {
         Dialog("snapshot-create",()=>new SnapshotOperationDialog(catalog,"create",null,catalog.Data));
         Dialog("snapshot-info",()=>new SnapshotInformationDialog("details",entry,catalog.Data));
         Dialog("snapshot-plan",()=>new SnapshotPlanDialog("Демонстрационный план\r\n\r\nUbuntu Desktop · Чистая установка\r\nДиск · ubuntu-desktop-system.qcow2"));
+        foreach(var action in new[]{"delete","restore","edit","protect","schedule","recover","adopt"})
+            Dialog("snapshot-"+action,()=>new SnapshotOperationDialog(catalog,action,entry,catalog.Data));
         Dialog("archive",()=>new SnapshotOperationDialog(catalog,"export",entry,catalog.Data));
 
         Dialog("snapshots",()=>new SnapshotsWindow(catalog,Machine,catalog.Data));
@@ -397,7 +427,7 @@ static class ThemeGallery {
                 form.Close();
             }
         });
-        Scene("topology,vlan,segments,port,trunk,move",()=>{
+        Scene("topology,nic-diagram,vlan,segments,port,trunk,move",()=>{
             string[] names={"Ubuntu","Alpine","Debian"};
             var rows=names.Select((name,i)=>new { name, row=(object)J.O("data",J.O("network_adapters",new[]{
                 J.O("id","lan","model","virtio-net-pci","type","user","mac","52:54:00:00:0"+i+":01"),
@@ -412,6 +442,15 @@ static class ThemeGallery {
             using(var form=new StandNetworkEditorWindow(stand,n=>rows[n],(window,data)=>{},liveMove:x=>{throw new InvalidOperationException("Read-only fixture");})) {
                 Show(form);
                 Save(form,"topology");
+                if(Wanted("nic-diagram")){
+                    var canvas=Field<StandTopologyCanvas>(form,"canvas");
+                    canvas.ApplyStatus(J.O("network_diagnostics",new[]{J.O("id",J.S(group,"id"),"state","connected",
+                        "members",J.A(J.V(group,"members")).Concat(new object[]{J.O("vm","Alpine","nic","rp1","mac","52:54:00:11:22:33","temporary",true,"connected",true)}).ToArray())}));
+                    if(!canvas.NetworkDetails(0).Contains("до выключения")||!canvas.AccessibleDescription.Contains("rp1"))
+                        throw new Exception("Missing temporary NIC on diagram");
+                    Save(form,"nic-diagram");
+                    canvas.ApplyStatus(null);
+                }
                 if(Wanted("vlan")||Wanted("segments")||Wanted("port")||Wanted("trunk")||Wanted("move")) {
                     Field<WorkspaceTabs>(form,"tabs").SelectedIndex=1;
                     Field<ThemedList>(form,"switchList").SelectedIndex=0;
@@ -470,7 +509,7 @@ static class ThemeGallery {
             Application.SetCompatibleTextRenderingDefault(false);
             Program.TestMode=true;
             Configure(root,args[1]);
-            using(timeout=new System.Threading.Timer(_=>{Log("TIMEOUT");Environment.Exit(124);},null,45000,-1))
+            using(timeout=new System.Threading.Timer(_=>{Log("TIMEOUT");Environment.Exit(124);},null,180000,-1))
             using(var main=new MainWindow(root,null,true,false)) {
                 Show(main);
                 using(var desktop=Graphics.FromHwnd(IntPtr.Zero))
@@ -484,7 +523,7 @@ static class ThemeGallery {
                 Editors(main,row);
                 Tools(main,row);
                 Network(main);
-                Scene("stand,stand-plan,stand-log,stand-copy,connections",()=>{
+                Scene("nic-card,route-card,stand,stand-plan,stand-log,stand-copy,connections",()=>{
                     var id=new string('a',32);
                     var names=new[]{Machine,"ubuntu-server"};
                     var model=J.O("id",id,"name","Тестовая лаборатория","members",names,"order",names,
@@ -496,6 +535,20 @@ static class ThemeGallery {
                     typeof(MainWindow).GetField("standError",Instance).SetValue(main,"");
                     Call(main,"RenderStands");
                     Save(main,"stand");
+                    if(Wanted("nic-card")||Wanted("route-card")){
+                        main.ApplyStates(J.O(Machine,"running","ubuntu-server","running"));
+                        typeof(MainWindow).GetField("lastStateUtc",Instance).SetValue(main,DateTime.UtcNow);
+                        typeof(MainWindow).GetField("nicMember",Instance).SetValue(main,Machine);
+                        typeof(MainWindow).GetField("nicCaption",Instance).SetValue(main,"Карта до выключения");
+                        Call(main,"PaintStandStatus");
+                        Save(main,"nic-card");
+                        typeof(MainWindow).GetField("nicMember",Instance).SetValue(main,null);
+                        Call(main,"PresentRoute",J.O("choice","b","connected",true,"endpoint",J.O("nic","lan"),
+                            "targets",new[]{J.O("id","b","name","Сегмент B")}));
+                        Save(main,"route-card");
+                        Call(main,"PresentRoute",(object)null);
+                        main.ApplyStates(J.O(Machine,"stopped","ubuntu-server","stopped"));
+                    }
                     Modal("stand-copy",()=>Call(main,"DuplicateStand",model));
                     Modal("connections",()=>Call(main,"EditStandTopology",model));
                     var tabs=Field<WorkspaceTabs>(main,"standTabs");

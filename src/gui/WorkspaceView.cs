@@ -211,6 +211,9 @@ sealed class ScrollSurface : BufferedPanel, IMessageFilter {
     public int ScrollOffset { get { return bar.Value; } set { bar.Value=value; } }
     internal SlimScrollBar ScrollBar { get { return bar; } }
     internal void SetVirtualRange(int total,int offset){bar.SetRange(total,Math.Max(0,ClientSize.Height-Padding.Vertical));bar.Value=offset;bar.Visible=bar.Maximum>0;}
+    // Some tables with a spanning FlowLayoutPanel overestimate the last row
+    // in GetPreferredSize. Opt in only when all rows lay out at height 1.
+    internal bool MeasureChildBounds { get; set; }
     public ScrollSurface(Control content) {
         this.content=content; AutoScroll=false; Dock=DockStyle.Fill;
         content.Dock=DockStyle.None; viewport.Controls.Add(content);
@@ -250,7 +253,7 @@ sealed class ScrollSurface : BufferedPanel, IMessageFilter {
             var fields=content as TableLayoutPanel;
             bool measured=fields!=null&&fields.Tag is int&&children>content.Padding.Bottom&&
                 fields.RowStyles.Cast<RowStyle>().All(row=>row.SizeType==SizeType.AutoSize);
-            int height=measured?children:Math.Max(children,content.GetPreferredSize(new Size(width,0)).Height);
+            int height=measured||(MeasureChildBounds&&children>content.Padding.Bottom)?children:Math.Max(children,content.GetPreferredSize(new Size(width,0)).Height);
             content.Height=height;
             bar.SetRange(height,Math.Max(0,ClientSize.Height-Padding.Vertical));
             bar.Visible=bar.Maximum>0;

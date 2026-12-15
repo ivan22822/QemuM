@@ -21,7 +21,7 @@ static class SupportTests {
                 var service=All(main).OfType<Button>().Single(button=>button.Text=="Сервис");
                 Exception serviceError=null;main.BeginInvoke((Action)(()=>{var window=Application.OpenForms.Cast<Form>().Single(form=>form.Text=="Service · QemuM");try{Check(All(window).OfType<Button>().Any(button=>button.Text=="Обновления"),"service retains the updates action");Check(All(window).OfType<Button>().Any(button=>button.Text=="Помощь / отчёт"),"service retains support");
                     Check(All(window).OfType<ReferenceServiceTile>().Any(button=>button.Text=="Копии параметров"),"service exposes VM configuration copies");
-                    Check(All(window).OfType<ScrollSurface>().All(surface=>!surface.ScrollBar.Visible),"service actions fit without scrolling");
+                    Check(All(window).OfType<ScrollSurface>().All(surface=>!surface.ScrollBar.Visible),"service actions fit without scrolling "+String.Join(" ",All(window).Where(c=>c is ScrollSurface||c is TableLayoutPanel||c is FlowLayoutPanel).Select(c=>c.GetType().Name+c.Bounds+" preferred="+c.GetPreferredSize(new Size(c.Width,0)))));
                     foreach(var button in All(window).OfType<Button>()){
                         for(Control parent=button.Parent;parent!=null&&parent!=window;parent=parent.Parent)
                             Check(parent.RectangleToScreen(parent.ClientRectangle).Contains(button.RectangleToScreen(button.ClientRectangle)),"service action is fully visible: "+button.Text);

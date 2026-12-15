@@ -71,7 +71,7 @@ class HotSession:
                 self.save()
             else:raise RelayOutcomeUnknown('Исход перехода не подтверждён.')
         saved=self.hot.get('route')
-        if state['epoch'] and (not saved or any(saved[k]!=state.get(k) for k in ('epoch','operation','target'))):
+        if (saved or state['epoch']) and (not saved or any(saved.get(k)!=state.get(k) for k in ('epoch','operation','target'))):
             raise RelayOutcomeUnknown('Маршрут отличается от сохранённого.')
         if state.get('connected') and self.hot.get('choice') in self.ports:
             key=self.hot['choice']

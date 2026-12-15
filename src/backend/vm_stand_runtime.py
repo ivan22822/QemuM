@@ -464,7 +464,7 @@ class Runtime:
             if not applied:raise Conflict('Коммутатор занят передачей. Повтори переключение.')
             return result
 
-    def hot_network(self,args):
+    def hot_network(self,args,*,observe=False):
         from vm_stand_hot import HotSession,selection
         key=identifier(args.get('id'))
         with vm_lock(self.root,'stand-execution-'+key):
@@ -488,14 +488,23 @@ class Runtime:
                     hot.get('guest')!=identities[vm] or self.host.config_hash(vm)!=owner.get('config_hash')):
                 raise Conflict('Запущенный адаптер не подтверждён.')
             session=HotSession(self,row,journal)
-            state=session.reconcile()
             target=args.get('target')
+            if observe and target is not None:
+                raise Conflict('Запрос состояния не изменяет маршрут.')
+            if hot.get('intent') and (observe or target is not None):
+                raise Conflict('Исход переключения неизвестен. Открой горячую сеть для сверки.')
+            state=session.reconcile()
             if target is not None:
                 if (args.get('run')!=session.record['run_id'] or args.get('epoch')!=state['epoch']
                         or args.get('operation')!=state['operation']):
                     raise Conflict('Подключение изменилось. Открой выбор сети заново.')
                 if target!='nat' and target not in session.ports:raise Conflict('Сеть недоступна.')
-                state=session.move(target,state)
+                try:
+                    state=session.move(target,state)
+                except (ValueError,OSError) as exc:
+                    if hot.get('intent'):
+                        raise Unknown('Исход переключения не подтверждён. Сначала сверь маршрут.') from exc
+                    raise Conflict('Переключение отклонено. '+str(exc)) from exc
             return session.describe(state)
 
     def make_plan(self,key,action='start',include_existing=False,force=False,hot=None,nic=None):
@@ -962,6 +971,15 @@ class Runtime:
                     if count:state='error'
                     elif state!='error':state='unknown'
         result=dict(state=state,members=states,networks=networks,network_diagnostics=summarize(row,configs,states,networks),operation_id=operation,revision=row['revision'])
+        if journal.get('hot'):
+            # Read relay and switch ownership again under the execution lock.
+            # An unresolved intent may only be reconciled by an explicit action.
+            try:
+                route=self.hot_network(dict(id=key,revision=row['revision']),observe=True)
+                if 'choice' in route:
+                    result['hot_route']=route
+            except (ValueError,OSError,KeyError,IndexError) as error:
+                result['hot_route']=dict(unknown=True,reason=str(error))
         if journal.get('nic_slot'):
             from vm_nic_add import view
             nic=view(row,journal)

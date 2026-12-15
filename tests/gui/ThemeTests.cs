@@ -11,6 +11,22 @@ using System.Windows.Forms;
 // ThemeTests.exe <result.txt>. No backend, guests or persistent system settings.
 static class ThemeTests {
     [DllImport("user32.dll")] static extern int GetGuiResources(IntPtr process, int kind);
+    sealed class FirstPaint : NativeWindow {
+        readonly Form window;
+        public bool Seen, Correct;
+        public FirstPaint(Form form){
+            window=form;
+            if(form.IsHandleCreated)AssignHandle(form.Handle);
+            else form.HandleCreated+=(s,e)=>AssignHandle(form.Handle);
+        }
+        protected override void WndProc(ref Message message){
+            if(message.Msg==15&&!Seen){
+                Seen=true;
+                Correct=window.BackColor==Theme.Bg&&window.ForeColor==Theme.Text;
+            }
+            base.WndProc(ref message);
+        }
+    }
     static string log;
     static void Write(string line) { File.AppendAllText(log,line+Environment.NewLine); }
     static void Check(bool success,string detail) { if(!success)throw new Exception(detail); }
@@ -255,7 +271,19 @@ static class ThemeTests {
             try {
                 Profiles(root,path);Relaunch(root);
                 using(var main=new MainWindow(root,null,true,false)) {
-                    main.Show();main.Demo();Application.DoEvents();
+                    Check(Theme.Mode==ThemeMode.Dark&&main.BackColor==Theme.Bg,"Initial main palette");
+                    var probe=new FirstPaint(main);
+                    main.Show();main.Demo();main.Refresh();Application.DoEvents();
+                    Check(probe.Seen&&probe.Correct,"First WM_PAINT palette");probe.ReleaseHandle();
+                    using(var child=new AppearanceDialog()){
+                        Check(child.BackColor==Theme.Bg,"Initial child palette");
+                        var childProbe=new FirstPaint(child);
+                        child.Show(main);child.Refresh();Application.DoEvents();
+                        Check(child.BackColor==Theme.Bg,"Shown child palette");
+                        Check(childProbe.Seen&&childProbe.Correct,"Child WM_PAINT palette");childProbe.ReleaseHandle();
+                        child.Close();
+                    }
+                    Write("PASS dark startup palette before Show and at first WM_PAINT of MainWindow and AppearanceDialog");
                     Write("DeviceDpi="+main.DeviceDpi+" highContrast="+Theme.HighContrast);
                     Service(main);
                     Check(File.ReadAllText(path).Trim()=="Dark","Cancel modified persisted value");

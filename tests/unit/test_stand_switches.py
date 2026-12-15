@@ -45,6 +45,45 @@ class StandSwitchTests(unittest.TestCase):
         self.runtime.execute(plan['id'],plan['id']);self.runtime.jobs[plan['id']]['thread'].join(5)
         status=self.runtime.status(plan['id']);self.assertEqual(status['state'],state,status);return status
     def plan(self,**kw):return self.runtime.make_plan(self.row['id'],**kw)
+    def test_hot_route_restart_read_only(self):
+        from unittest.mock import patch
+        self.finish(self.plan())
+        key=self.row['id']
+        network=self.row['switches'][0]['id']
+        journal=self.runtime._journal(key)
+        route=dict(epoch=2,operation='once',target=dict(network=network))
+        journal['hot']=dict(endpoint=dict(vm='a',nic='lan'),choice=network,
+                            mac='52:54:00:11:22:33',guest=journal['owned']['a']['identity'],
+                            relay=dict(run_id='same'),route=route)
+        self.runtime._journal(key,journal)
+        status=self.manager.status(journal['switches'][network])
+        status['ports'][0]['claim']='once'
+        with patch.object(self.manager,'helper',None,create=True), \
+                patch.object(self.manager,'status',return_value=status), \
+                patch('vm_stand_hot.RelayControl') as control:
+            relay=control.return_value
+            relay.status.return_value=dict(route,connected=True,guest_connected=True)
+            for _ in range(2):
+                self.runtime.close()
+                self.runtime=Runtime(self.root,self.host)
+                observed=self.runtime.overview(key)['hot_route']
+                self.assertEqual(observed['choice'],network)
+                self.assertTrue(observed['connected'])
+                self.assertEqual(self.runtime._journal(key)['hot'],journal['hot'])
+            relay.status.return_value['epoch']=0
+            self.assertTrue(self.runtime.overview(key)['hot_route']['unknown'])
+            relay.status.return_value['epoch']=2
+            status['ports'][0]['claim']='other'
+            self.assertTrue(self.runtime.overview(key)['hot_route']['unknown'])
+            journal['hot']['intent']=dict(operation='pending')
+            self.runtime._journal(key,journal)
+            self.assertTrue(self.runtime.overview(key)['hot_route']['unknown'])
+            with self.assertRaises(Conflict):
+                self.runtime.hot_network(dict(id=key,revision=self.row['revision'],target='nat'))
+            relay.move.assert_not_called()
+            relay.start.assert_not_called()
+            relay._command.assert_not_called()
+
     def test_schema_roundtrip_and_old_definitions(self):
         self.assertEqual(Store(self.root).read(self.row['id']),self.row)
         for version in (1,2,3):

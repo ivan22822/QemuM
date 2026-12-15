@@ -21,6 +21,24 @@ sealed partial class MainWindow {
             await Task.Delay(50);
         }
     }
+    internal async Task CheckRoute(string id,string vm,string expected){
+        await WaitNic(()=>!Busy&&State(vm)=="running","route states");
+        NicControls(this).OfType<CheckBox>().Single(c=>c.Text=="Режим стендов").Checked=true;
+        await WaitNic(()=>!standLoading&&stands.Any(s=>J.S(s,"id")==id),"route list");
+        SelectStandFolder(stands.Single(s=>J.S(s,"id")==id));
+        await WaitNic(()=>currentHotRoute!=null,"route read");
+        if(J.S(currentHotRoute,"choice")!=expected||!J.B(currentHotRoute,"connected")||!hotCaption.Contains("DHCP"))
+            throw new Exception("Unconfirmed route: "+hotCaption);
+        ThemedSelector pick;
+        using(var dialog=HotNetworkDialog(currentHotRoute,out pick)){
+            dialog.Show(this);Application.DoEvents();
+            var options=J.A(J.V(currentHotRoute,"targets"));
+            if(pick.SelectedIndex<0||J.S(options[pick.SelectedIndex],"id")!=expected)
+                throw new Exception("Wrong selected network");
+            dialog.Close();
+        }
+        File.WriteAllText(Path.Combine(RootPath,"observed.json"),J.Json().Serialize(currentHotRoute));
+    }
     internal async Task CheckRecovery(string id,string vm,bool refusal){
         await WaitNic(()=>!Busy&&State(vm)=="running","initial states");
         NicControls(this).OfType<CheckBox>().Single(c=>c.Text=="Режим стендов").Checked=true;
@@ -80,7 +98,8 @@ static class NicRecoveryTests {
             main.StartPosition=FormStartPosition.Manual;
             main.Location=new Point(-4000,-4000);
             main.Shown+=async (sender,e)=>{
-                try{await main.CheckRecovery(args[2],args[3],args[4]=="refuse");code=0;}
+                try{if(args[4].StartsWith("route:"))await main.CheckRoute(args[2],args[3],args[4].Substring(6));
+                    else await main.CheckRecovery(args[2],args[3],args[4]=="refuse");code=0;}
                 catch(Exception ex){File.WriteAllText(Path.Combine(args[0],"gui-error.txt"),ex.ToString());}
                 finally{
                     foreach(var dialog in Application.OpenForms.OfType<StandNicDialog>().ToArray())dialog.Close();

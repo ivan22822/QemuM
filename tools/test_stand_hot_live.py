@@ -65,7 +65,7 @@ def run(root,report,live):
     (root/'modloop').write_bytes(boot['modloop-virt'])
     subprocess.run(['qemu-img','convert','-f','raw','-O','qcow2',str(root/'modloop'),str(root/'base.qcow2')],check=True)
     compile_switch(root/'helper')
-    if report.get('recovery_gui'):
+    if report.get('recovery_gui') or report.get('route_gui'):
         from test_nic_recovery_gui import build_recovery, check_recovery
         build_recovery(root)
     if report.get('faults'):
@@ -227,6 +227,16 @@ def run(root,report,live):
                         service.stand_runtime=Runtime(root,Host(service))
                         assert service.stand_hot_network(rpc)==state
                         report['checks'].append('runtime reopen')
+                        if report.get('route_gui'):
+                            relay=service.stand_runtime._journal(row['id'])['hot']['relay'].copy()
+                            for cycle in (1,2):
+                                check_recovery(root,row['id'],names[0],'route:'+b)
+                                observed=json.loads((root/'observed.json').read_text(encoding='utf-8-sig'))
+                                assert observed==state and service.stand_hot_network(rpc)==state
+                                assert service.stand_runtime._journal(row['id'])['hot']['relay']==relay
+                                assert guest_identity(guest)==initial
+                                guest.run('ping -c 1 -W 2 '+peer)
+                                report['checks'].append('MainWindow restart %d: route, epoch, operation, relay and traffic unchanged'%cycle)
             finish(service.stand_plan(dict(id=row['id'],action='stop',force=True)))
             assert not service.stand_runtime._journal(row['id']).get('hot')
             for child in children:child.wait(8)
@@ -275,6 +285,7 @@ def run(root,report,live):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--route-gui',action='store_true',help='verify route from two new MainWindow processes')
     parser.add_argument('--live',action='store_true')
     parser.add_argument('--faults',action='store_true',help='run only failure, recovery, isolation and cleanup scenarios')
     parser.add_argument('--nic',action='store_true',help='only the 5B stand NIC addition')
@@ -287,6 +298,8 @@ if __name__=='__main__':
         if not args.live or args.remove or args.recovery_gui or args.faults:
             parser.error('--nic-cases requires --live without --remove, --recovery-gui or --faults')
         args.nic=True
+    if args.route_gui and (not args.live or args.nic or args.nic_cases or args.remove or args.faults or args.recovery_gui):
+        parser.error('--route-gui requires --live alone')
     if args.recovery_gui:
         if not args.live:parser.error('--recovery-gui requires --live')
         args.remove=True
@@ -295,7 +308,7 @@ if __name__=='__main__':
     if not __debug__:parser.error('Assertions must be enabled')
     folder=Path('C:/workspace/qemum-5b' if args.nic else 'C:/workspace/qemum-4b')/uuid.uuid4().hex
     folder.mkdir(parents=True)
-    report=dict(passed=False,checks=[],live=args.live,faults=args.faults,nic=args.nic,remove=args.remove,recovery_gui=args.recovery_gui,nic_cases=list(dict.fromkeys(args.nic_cases or [])))
+    report=dict(passed=False,checks=[],route_gui=args.route_gui,live=args.live,faults=args.faults,nic=args.nic,remove=args.remove,recovery_gui=args.recovery_gui,nic_cases=list(dict.fromkeys(args.nic_cases or [])))
     try:
         with tempfile.TemporaryDirectory(dir=folder) as temp:run(Path(temp),report,args.live)
     except Exception:

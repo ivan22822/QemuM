@@ -39,3 +39,13 @@ if __name__ == '__main__':
             assert (root / 'calls').read_text() == 'xxr'
             (root / 'calls').unlink()
             print(mode, 'PASS')
+        (root / 'mode').write_text('route:b')
+        observations = []
+        for _ in range(2):
+            check_recovery(root, 'test', 'Alpine', 'route:b')
+            observations.append((root / 'observed.json').read_text(encoding='utf-8-sig'))
+            (root / 'observed.json').unlink()
+        calls = (root / 'rpc').read_text().splitlines()
+        assert observations[0] == observations[1] and calls.count('stand_overview') >= 2
+        assert 'stand_hot_network' not in calls and 'stand_execute' not in calls, calls
+        print('route restart PASS')

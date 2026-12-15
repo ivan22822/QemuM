@@ -87,7 +87,9 @@ static partial class Theme {
         form.BackColor=Bg;form.ForeColor=Text;
         var item=new WeakReference(form);
         windows.Add(item);
+        // Apply the palette before the first handle and before every recreated handle paints.
         form.HandleCreated+=(s,e)=>{
+            form.BackColor=Bg;form.ForeColor=Text;
             UiTypography.InitializeDpi(form.DeviceDpi);
             if(dispatcher==null||dispatcher.IsDisposed||form is MainWindow)dispatcher=form;
             Caption(form);

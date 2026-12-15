@@ -37,9 +37,9 @@ static partial class Theme {
     public static Color Field {get{return FieldRole.Value;}}
     static readonly Role TextRole=new Role("Text","#141210","#F3F3F3",()=>SystemColors.WindowText);
     public static Color Text {get{return TextRole.Value;}}
-    static readonly Role MutedRole=new Role("Muted","#5F584F","#B6B6B6",()=>SystemColors.WindowText);
+    static readonly Role MutedRole=new Role("Muted","#524C44","#B6B6B6",()=>SystemColors.WindowText);
     public static Color Muted {get{return MutedRole.Value;}}
-    static readonly Role DisabledRole=new Role("Disabled","#665E53","#A6A6A6",()=>SystemColors.GrayText);
+    static readonly Role DisabledRole=new Role("Disabled","#544D43","#A6A6A6",()=>SystemColors.GrayText);
     public static Color Disabled {get{return DisabledRole.Value;}}
     static readonly Role AccentRole=new Role("Accent","#FA3900","#FF5722",()=>SystemColors.Highlight);
     public static Color Accent {get{return AccentRole.Value;}}
@@ -49,13 +49,13 @@ static partial class Theme {
     public static Color AccentHover {get{return AccentHoverRole.Value;}}
     static readonly Role AccentPressedRole=new Role("AccentPressed","#F33D06","#F64B18",()=>SystemColors.Highlight);
     public static Color AccentPressed {get{return AccentPressedRole.Value;}}
-    static readonly Role LinkRole=new Role("Link","#A82C08","#FF8D64",()=>SystemColors.HotTrack);
+    static readonly Role LinkRole=new Role("Link","#932504","#FF8D64",()=>SystemColors.HotTrack);
     public static Color Link {get{return LinkRole.Value;}}
     static readonly Role LineRole=new Role("Line","#C6C0B4","#393939",()=>SystemColors.WindowFrame);
     public static Color Line {get{return LineRole.Value;}}
-    static readonly Role BorderRole=new Role("Border","#7F7468","#777777",()=>SystemColors.WindowText);
+    static readonly Role BorderRole=new Role("Border","#72685E","#909090",()=>SystemColors.WindowText);
     public static Color Border {get{return BorderRole.Value;}}
-    static readonly Role FocusRole=new Role("Focus","#B73705","#FF7447",()=>SystemColors.WindowText);
+    static readonly Role FocusRole=new Role("Focus","#9C3005","#FF7447",()=>SystemColors.WindowText);
     public static Color Focus {get{return FocusRole.Value;}}
     static readonly Role SelectedRole=new Role("Selected","#E7DAC8","#403029",()=>SystemColors.Highlight);
     public static Color Selected {get{return SelectedRole.Value;}}
@@ -67,12 +67,18 @@ static partial class Theme {
     public static Color Pressed {get{return PressedRole.Value;}}
     static readonly Role ButtonFillRole=new Role("ButtonFill","#E9E2D7","#2D2D2D",()=>SystemColors.ButtonFace);
     public static Color ButtonFill {get{return ButtonFillRole.Value;}}
-    static readonly Role GreenRole=new Role("Green","#4C602F","#9BCA90",()=>SystemColors.WindowText);
+    static readonly Role GreenRole=new Role("Green","#405224","#9BCA90",()=>SystemColors.WindowText);
     public static Color Green {get{return GreenRole.Value;}}
-    static readonly Role RedRole=new Role("Red","#A13013","#FF8B7B",()=>SystemColors.WindowText);
+    static readonly Role RedRole=new Role("Red","#90290E","#FF8B7B",()=>SystemColors.WindowText);
     public static Color Red {get{return RedRole.Value;}}
-    static readonly Role YellowRole=new Role("Yellow","#865005","#EBC370",()=>SystemColors.WindowText);
+    static readonly Role YellowRole=new Role("Yellow","#724000","#EBC370",()=>SystemColors.WindowText);
     public static Color Yellow {get{return YellowRole.Value;}}
+    // Arbitrary library colours are outside the theme. Pick the more legible ink.
+    internal static Color IconInk(Color fill){
+        Func<double,double> linear=c=>c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4);
+        double y=.2126*linear(fill.R/255d)+.7152*linear(fill.G/255d)+.0722*linear(fill.B/255d);
+        return y>.179?Color.Black:Color.White;
+    }
     public static Color Overlay {get{return HighContrast?Color.Transparent:IsDark?Color.FromArgb(112,0,0,0):Color.FromArgb(0x49,0x1c,0x18,0x13);}}
 
     static ThemeMode ReadMode(string preferencePath) {

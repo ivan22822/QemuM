@@ -12,6 +12,14 @@ Run individual virtual machines or complete multi-VM labs, manage their networks
 
 ![A lab with three virtual machines in QemuM](docs/screenshots/workspace.png)
 
+## Appearance and live lab connections
+
+Open **Service → Application settings → Appearance** (Сервис → Настройки приложения → Оформление). Preview changes in open windows. Apply saves the choice. Cancel, Esc and the close button restore the last saved theme. System follows the Windows app colour mode. Windows high contrast takes priority. Windows controls native file dialogs, message boxes and parts of the title bar.
+
+Each data directory, including a portable profile, has its own `qemum-theme.txt`. To reset, close the manager and rename this file. A missing or invalid preference starts in Light. This setting stays outside VM configurations, lab definitions and exports.
+
+When reopening a running lab, check the selected network in the overview. Open **Горячая сеть** to reconcile an unconfirmed switch before retrying. A connected port does not verify guest IP connectivity. Check the guest address and renew DHCP if needed. A temporary NIC lasts until shutdown.
+
 ## Features
 
 | Area | What you can do |

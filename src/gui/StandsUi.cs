@@ -361,7 +361,8 @@ sealed partial class MainWindow {
         foreach(var pair in memberActions){if(pair.Value.IsDisposed)continue;string current=State(pair.Key);pair.Value.Text=current=="running"?"Открыть VM":current=="paused"?"Продолжить":"Запустить";pair.Value.Enabled=!Busy&&memberStatesFresh&&Row(pair.Key)!=null&&new[]{"stopped","error","paused","running"}.Contains(current);}
         if(standStage!=null&&!standStage.IsDisposed&&selectedStand!=null){var ids=J.A(J.V(selectedStand,"members")).Select(Convert.ToString).ToArray();standStateText.Text=!memberStatesFresh||ids.Any(n=>Row(n)==null)?"CHECKING":ids.Length==0?StandOperationWindow.StateName("empty"):ids.Any(n=>new[]{"error","recovery-required"}.Contains(State(n)))?"ERROR":ids.Any(n=>!new[]{"running","paused","stopped"}.Contains(State(n)))?"CHECKING":ids.All(n=>State(n)=="running")?"RUNNING":ids.All(n=>State(n)=="paused")?"PAUSED":ids.All(n=>State(n)=="stopped")?"STOPPED":"MIXED";standStage.Present(standStateText.Text,true);standStage.Context(J.S(selectedStand,"id"),ids.Sum(n=>(long)J.N(J.V(Row(n),"data"),"ram_mb"))+" МБ",ids.Sum(n=>J.N(J.V(Row(n),"data"),"cores")).ToString());}
         if(standInspector!=null&&!standInspector.IsDisposed&&selectedStand!=null){var names=J.A(J.V(selectedStand,"members")).Select(Convert.ToString);standInspector.Value("Работают",memberStatesFresh?names.Count(n=>State(n)=="running").ToString():"Не подтверждено");standInspector.Value("На паузе",memberStatesFresh?names.Count(n=>State(n)=="paused").ToString():"Не подтверждено");}
-        if(standPhase!=null&&!standPhase.IsDisposed&&selectedStand!=null){var activity=J.V(standActivity,J.S(selectedStand,"id"));standPhase.Text=standActivityFailed?"Состояние операции не получено: "+standActivityError:String.IsNullOrEmpty(J.S(activity,"phase"))?"":J.S(activity,"phase")+" · "+J.S(activity,"current");standPhase.Visible=!String.IsNullOrWhiteSpace(standPhase.Text);standPhase.ForeColor=standActivityFailed?Theme.Red:Theme.Muted;}
+        if(standPhase!=null&&!standPhase.IsDisposed&&selectedStand!=null){var activity=J.V(standActivity,J.S(selectedStand,"id"));standPhase.Text=standActivityFailed?"Состояние операции не получено: "+standActivityError:String.IsNullOrEmpty(J.S(activity,"phase"))?"":J.S(activity,"phase")+" · "+J.S(activity,"current");if(!standActivityFailed&&String.IsNullOrEmpty(standPhase.Text)&&memberStatesFresh)standPhase.Text=hotCaption;
+            standPhase.Visible=!String.IsNullOrWhiteSpace(standPhase.Text);standPhase.ForeColor=standActivityFailed?Theme.Red:Theme.Muted;}
     }
     readonly Dictionary<string,Button> memberActions=new Dictionary<string,Button>();
     ConfigurationInspector standInspector;StateStage standStage;Label standStateText;
@@ -475,12 +476,27 @@ sealed partial class MainWindow {
         standDetail.Controls.Add(layout);foreach(Control sibling in detail.Controls)sibling.Visible=Object.ReferenceEquals(sibling,standDetail);standDetail.BringToFront();
     }
 
+    object currentHotRoute;
+    string hotCaption="";
+    static string RouteCaption(object state){
+        if(state==null)return "";
+        string choice=J.S(state,"choice");
+        var target=J.A(J.V(state,"targets")).FirstOrDefault(t=>J.S(t,"id")==choice);
+        if(J.B(state,"unknown")||target==null)return "Маршрут не подтверждён · открой горячую сеть для сверки";
+        return J.S(J.V(state,"endpoint"),"nic")+" → "+J.S(target,"name")+
+            (J.B(state,"connected")?" · проверь IP и обнови DHCP":" · канал отключён");
+    }
+    void PresentRoute(object state){
+        currentHotRoute=state;
+        hotCaption=RouteCaption(state);
+        PaintStandStatus();
+    }
     int nicSnapshot;
     string nicMember, nicCaption;
     void RefreshNicCard(string id){
         int seq=++nicSnapshot;
         nicMember=null;
-        PaintStandStatus();
+        PresentRoute(null);
         if(Backend==null||demo||!standMemberStatusLabels.Keys.Any(n=>State(n)=="running"))return;
         Task.Run(()=>{
             object value=null;
@@ -488,6 +504,7 @@ sealed partial class MainWindow {
             catch(Exception error){Post(()=>{if(seq==nicSnapshot&&J.S(selectedStand,"id")==id)footer.Text="Состояние временной карты не подтверждено. "+error.Message;});return;}
             Post(()=>{
                 if(seq!=nicSnapshot||J.S(selectedStand,"id")!=id)return;
+                PresentRoute(J.V(value,"hot_route"));
                 var nic=J.V(value,"nic_hotplug");
                 nicMember=J.S(J.V(nic,"plan"),"vm_id");
                 nicCaption=J.S(nic,"state")=="attached"?"Карта до выключения":J.S(nic,"state")=="available"?"Слот свободен":"Нужна сверка карты";
@@ -623,11 +640,12 @@ sealed partial class MainWindow {
         form.AutoScaleMode=AutoScaleMode.Dpi;Theme.Attach(form);
         var body=Theme.Flow(true);body.BackColor=Theme.Bg;
         var pick=Theme.Combo();pick.Dock=DockStyle.None;selector=pick;pick.AccessibleName=prepare?"Адаптер":"Целевая сеть";
-        int current=0;
+        int current=prepare?0:-1;
         foreach(var option in options){
             if(!prepare&&J.S(option,"id")==J.S(state,"choice"))current=pick.Items.Count;
             pick.Items.Add(prepare?J.S(option,"vm")+" / "+J.S(option,"nic")+" · "+J.S(option,"name"):J.S(option,"name"));
         }
+        if(current<0)throw new InvalidOperationException("Текущий маршрут отсутствует в списке. Повтори сверку.");
         pick.SelectedIndex=current;
         var end=J.V(state,"endpoint");
         var label=Theme.Label(prepare?"Выбери один адаптер перед запуском стенда":J.S(end,"vm")+" / "+J.S(end,"nic")+" · "+J.S(state,"mac"),11,null,true);
@@ -651,6 +669,7 @@ sealed partial class MainWindow {
         Run("Сверяю подключение…",()=>Backend.Call("stand_hot_network",J.O("id",id,"revision",revision)),state=>{
             if(J.S(selectedStand,"id")!=id)return;
             bool prepare=J.V(state,"candidates")!=null;
+            PresentRoute(prepare?null:state);
             var options=J.A(J.V(state,prepare?"candidates":"targets"));
             if(options.Length==0){MessageBox.Show(this,"Для запуска нужен адаптер virtio-net-pci с MAC на коммутаторе без VLAN.");return;}
             ThemedSelector pick;
@@ -661,11 +680,16 @@ sealed partial class MainWindow {
                     PlanStand(id,"start",previewOnly:true,hot:J.O("vm",J.S(selectedOption,"vm"),"nic",J.S(selectedOption,"nic")));
                     return;
                 }
+                if(J.B(state,"connected")&&J.S(selectedOption,"id")==J.S(state,"choice"))return;
                 var request=J.O("id",id,"revision",revision,"target",J.S(selectedOption,"id"),"epoch",J.L(state,"epoch"),
                                 "operation",J.S(state,"operation"),"run",J.S(state,"run"));
                 Run("Переключаю сеть…",()=>Backend.Call("stand_hot_network",request),result=>{
+                    if(J.S(selectedStand,"id")==id)PresentRoute(result);
                     MessageBox.Show(this,J.B(result,"connected")?"Подключено к «"+J.S(selectedOption,"name")+"». Проверь IP в гостевой ОС и при необходимости обнови DHCP.":"Маршрут записан, но канал отключён. Открой горячую сеть для сверки.","Горячая сеть");
-                },error=>MessageBox.Show(this,error.Message+" Открой горячую сеть для сверки перед повтором.","Горячая сеть"),false);
+                },error=>{
+                    if(J.S(selectedStand,"id")==id){PresentRoute(J.O("unknown",true));RefreshNicCard(id);}
+                    MessageBox.Show(this,error.Message+" Открой горячую сеть для сверки перед повтором.","Горячая сеть");
+                },false);
             }
         });
     }
@@ -740,7 +764,9 @@ sealed partial class MainWindow {
         return sb.ToString();
     }
     void ExportStand(string id){
-        if(Busy)return;Read("Готовлю отчёт стенда…",()=>Backend.Call("stand_report_preview",J.O("id",id)),preview=>{
+        if(Busy)return;Read("Готовлю отчёт стенда…",()=>Backend.Call("stand_report_preview",J.O("id",id)),ShowStandReport);
+    }
+    void ShowStandReport(object preview){
             using(var form=new MotionDialog()){
                 Theme.Form(form,860,720);form.Text="Предпросмотр отчёта стенда";
                 string rawText=J.S(preview,"text"),prettyText=PrettyJson(rawText),sha=J.S(preview,"sha256");
@@ -766,7 +792,6 @@ sealed partial class MainWindow {
                 form.Shown+=(s,e)=>saveButton.Focus();
                 form.ShowDialog(this);
             }
-        });
     }
 }
 
@@ -945,6 +970,7 @@ sealed class StandTopologyCanvas : Control {
         foreach(string name in machines)if(vmRow!=null&&vmRow(name)==null)summaries.Add(name+": VM отсутствует.");
         foreach(var item in J.D(J.V(value,"members")))summaries.Add(item.Key+": "+Theme.State(Convert.ToString(item.Value)));
         foreach(var group in switches){object diag=SwitchDiagnostic(group);summaries.Add(J.S(group,"name")+": "+SwitchCaption(diag));}
+        for(int i=0;i<switches.Length;i++)summaries.Add(NetworkDetails(i));
         AccessibleDescription=String.Join(" ",summaries);Invalidate();}
     public StandTopologyCanvas(object stand,Func<string,object> vmRow=null,Dictionary<string,Point> initialPositions=null){
         this.vmRow=vmRow;

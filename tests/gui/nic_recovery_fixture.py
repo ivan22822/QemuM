@@ -9,6 +9,13 @@ for line in sys.stdin:
     cmd = call['command']
     result = {'states': {vm:'running'}, 'list':dict(rows=[dict(name=vm,data=dict(label=vm,ram_mb=192,cores=1))]),
               'stand_list':dict(rows=[stand]),'stand_overview':dict(nic_hotplug=nic)}.get(cmd,{})
+    if open('mode').read() == 'route:b':
+        with open('rpc','a') as log:
+            print(cmd,file=log)
+        if cmd == 'stand_overview':
+            result = dict(hot_route=dict(connected=True, epoch=2, run='same', operation='once',
+                          endpoint=dict(vm=vm,nic='lan'),choice='b',
+                          targets=[dict(id='a',name='A'),dict(id='b',name='B')]))
     ok = True
     if cmd == 'logs' and nic['state']=='available':
         result = dict(events=[dict(text='Временная карта · удалена')])
