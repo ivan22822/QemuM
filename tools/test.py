@@ -53,7 +53,7 @@ def gui_tests(include_qemu=False,only=None):
         exe = ROOT / 'build' / 'tests' / (name + '.exe')
         compile_program(exe, name, (ROOT / 'tests' / 'gui' / (name + '.cs'),), manifest=GUI / 'app.manifest')
         shutil.copy2(GUI / 'VMManager.exe.config', exe.with_name(exe.name + '.config'))
-        with tempfile.TemporaryDirectory(prefix=name + '-', dir=ROOT / 'build') as temporary:
+        with tempfile.TemporaryDirectory(prefix=name + '-', dir=ROOT / 'build', ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             iso, sentinel = fixture(root)
             if name == 'SupportTests':
