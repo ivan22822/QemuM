@@ -8,10 +8,12 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENTATION_PNGS = {
-    'docs/screenshots/machine-settings.png': '0e0057c98969ff8e5a18d05ad24fe2765b4430118ae2e7de79827a83ebde4484',
+    'docs/screenshots/service.png': '67204c5b5b202353cf6b8a4c73b21b66b248f351cd8962e0b17b6be9ce56351c',
+    'docs/screenshots/dashboard.png': '85134edc6a5c5e83fe22828ebaa8bfc1aea4b244c1ea4be5efef998f1fda7ce0',
+    'docs/screenshots/machine-settings.png': 'e267b4e6b35fbec21a5f1da2bf1e74bff41ce023a78e8849dec6d4cd8bcf87d8',
     'docs/screenshots/snapshots.png': 'a6e7fd3648b1ff0686f35f69d7e5239350b6a5254637279717680afc25e2a018',
-    'docs/screenshots/stand-network.png': 'f92eca31bbc20ab838f8c2122ebf7138a490fc579b3dca216bfb025e13944c2d',
-    'docs/screenshots/workspace.png': 'ec34de77028e6ecc1288d87c1256445e2e5f97d51583c73646a57760b3ec1ff7',
+    'docs/screenshots/stand-network.png': '6b29fe53de7f252adf5d8f262f808f2384df2285c75aeda556a0d1d734fa0449',
+    'docs/screenshots/workspace.png': '63f20ce44c5879eb26d5b2e374bb041a5bec59fb1fd145829f2f9f91865fc533',
 }
 FORBIDDEN_SUFFIXES = {'.exe', '.dll', '.pdb', '.iso', '.img', '.qcow', '.qcow2', '.vdi', '.vmdk',
     '.vhd', '.vhdx', '.raw', '.nvram', '.zip', '.7z', '.bak', '.log', '.pem', '.key', '.pfx', '.kdbx'}
