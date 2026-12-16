@@ -95,10 +95,25 @@ def publish(sha):
     if channel != receipt['channel_commit'] or channel_at(channel) != feed:
         raise ValueError('Reconcile published channel')
     assets = {x['name']:x['digest'] for x in api('releases/tags/v'+VERSION)['assets']}
-    for name in (receipt['package'], 'update.json','SHA256SUMS.txt',f'QemuM-{VERSION}-Setup.exe',
-                 'QemuM.exe','QemuM-Refresh.exe'):
-        local = f'QemuM-{VERSION}-app.zip' if name == receipt['package'] else name
-        if assets.get(name) != 'sha256:'+hash_file(OUT/local):
+    verify_assets(assets, receipt['package'], OUT)
+
+
+def verify_assets(assets, package, directory):
+    # The sixth asset authenticates the other five and cannot list itself.
+    manifest = directory/'published-SHA256SUMS.txt'
+    if assets.get('SHA256SUMS.txt') != 'sha256:'+hash_file(manifest):
+        raise ValueError('Reconcile published asset SHA256SUMS.txt')
+    sums = {}
+    for line in manifest.read_text(encoding='ascii').splitlines():
+        digest, name = line.split('  ', 1)
+        if name in sums or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise ValueError('Invalid cumulative checksum entry')
+        sums[name] = digest
+    for name in (package, 'update.json', f'QemuM-{VERSION}-Setup.exe',
+                 'QemuM.exe', 'QemuM-Refresh.exe'):
+        local = f'QemuM-{VERSION}-app.zip' if name == package else name
+        digest = hash_file(directory/local)
+        if assets.get(name) != 'sha256:'+digest or sums.get(name) != digest:
             raise ValueError('Reconcile published asset '+name)
 
 

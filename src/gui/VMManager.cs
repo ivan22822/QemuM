@@ -277,7 +277,7 @@ sealed partial class MainWindow : SmoothForm {
         var chrome=new BufferedPanel{Dock=DockStyle.Top,Height=72,Padding=new Padding(16,12,16,9),BackColor=Theme.Bg};
         var brand=new ReferenceBrand();brand.Dock=DockStyle.Left;brand.AutoSize=false;brand.Width=173;
         var serviceHost=new BufferedPanel{Dock=DockStyle.Left,Width=142,BackColor=Theme.Bg};serviceHost.Controls.Add(serviceButton);Action placeService=()=>serviceButton.Location=new Point((int)(12*layoutScale),Math.Max(0,(int)Math.Round(brand.VisualCenterY-serviceButton.Height/2F)));serviceHost.Resize+=(s,e)=>placeService();brand.SizeChanged+=(s,e)=>placeService();chrome.Layout+=(s,e)=>placeService();placeService();chrome.Controls.Add(serviceHost);chrome.Controls.Add(brand);
-        BackColor=Theme.Bg;Padding=Padding.Empty;Controls.Add(content);Controls.Add(bottom);Controls.Add(chrome);
+        BackColor=Theme.Bg;Padding=Padding.Empty;Controls.Add(content);Controls.Add(bottom);Controls.Add(chrome);managerView=content;
         launchMode.SelectedIndexChanged+=(sender,args)=>{if(updatingMode||Backend==null)return;modeEpoch++;requestedMode=launchMode.SelectedIndex==1?"snapshot":"normal";SaveLaunchMode();};
         Action arrange=()=>{
             int width=Math.Max(270,detail.ClientSize.Width-detail.Padding.Horizontal);
@@ -568,6 +568,7 @@ sealed partial class MainWindow : SmoothForm {
     }
     public void OpenLogs(string name) { if(name==null)return;LogsWindow window;if(logs.TryGetValue(name,out window)&&!window.IsDisposed){window.Activate();return;}window=new LogsWindow(this,name);logs[name]=window;window.FormClosed+=(sender,args)=>logs.Remove(name);window.Show(); }
     protected override bool ProcessCmdKey(ref Message message,Keys keyData) {
+        if(inDashboard)return dashboard.Shortcut(keyData)||base.ProcessCmdKey(ref message,keyData);
         Control row=Control.FromChildHandle(message.HWnd);
         while(row!=null&&row.Parent!=cards)row=row.Parent;
         if((row!=null||cards.ContainsFocus||Focused||ActiveControl==null)&&(keyData==Keys.Up||keyData==Keys.Down||keyData==Keys.Enter)){
@@ -619,7 +620,8 @@ sealed partial class MainWindow : SmoothForm {
         bool iso=!String.IsNullOrEmpty(J.S(data,"iso_path",J.S(data,"kind")=="iso"?J.S(data,"path"):""));
         if(!quick&&snapshot==null && boot=="disk" && iso) { using(var choice=new ChoiceDialog("Источник загрузки",new[]{"Виртуальный диск","Установочный / Live ISO"})) {if(choice.ShowDialog(this)!=DialogResult.OK)return;boot=choice.Selected==0?"disk":"iso";} }
         if(snapshot!=null)boot="disk";
-        stateGeneration++;stateReadFailed=true;Run("Подготавливаю запуск…",()=>Backend.Call("start",J.O("name",name,"boot",boot,"snapshot",snapshot)),result=>{stateReadFailed=true;footer.Text=J.B(result,"attached")?"VM уже работает · управление справа":"QEMU запущен · "+J.S(result,"accelerator").ToUpperInvariant();OpenPanel(name);OpenRunning(name,J.N(result,"pid"));},error=>{stateReadFailed=true;SelectVm(selected);Poll();});
+        BeginDashboardLaunch(name);
+        stateGeneration++;stateReadFailed=true;Run("Подготавливаю запуск…",()=>Backend.Call("start",J.O("name",name,"boot",boot,"snapshot",snapshot)),result=>{stateReadFailed=true;footer.Text=J.B(result,"attached")?"VM уже работает · управление справа":"QEMU запущен · "+J.S(result,"accelerator").ToUpperInvariant();AwaitMachine(name,J.N(result,"pid"));},error=>{LaunchFailed();stateReadFailed=true;SelectVm(selected);Poll();});
     }
     public void ControlVm(string name,string action) {
         if(name==null||Backend==null||Busy)return;
@@ -705,9 +707,9 @@ sealed partial class MainWindow : SmoothForm {
         if(modeSaving){args.Cancel=true;footer.Text="Сохраняем режим запуска…";return;}
         var snapshots=snapshotPage.Tool as SnapshotCatalogView;
         if(Busy||this.running.Busy.Count>0||SnapshotJobs>0||StandJobs>0||snapshots!=null&&snapshots.WriteBusy||bootSnapshots!=null&&!bootSnapshots.IsDisposed&&bootSnapshots.View.WriteBusy){args.Cancel=true;if(!Program.TestMode)MessageBox.Show(this,"Дождись завершения операции. Для стенда можно отменить будущие этапы в окне его состояния, затем закрыть менеджер.","VM Manager");return;}
-        bool running=rows.Any(row=>State(J.S(row,"name"))!="stopped"&&State(J.S(row,"name"))!="error");
+        bool running=this.running.Rows.Count>0||requestedVm!=null||rows.Any(row=>State(J.S(row,"name"))!="stopped"&&State(J.S(row,"name"))!="error");
         if(!Program.TestMode && !closing && running && MessageBox.Show(this,"Закрыть менеджер? Работающие VM продолжат работу. Если статус неизвестен, VM также может быть запущена.","Закрытие менеджера",MessageBoxButtons.YesNo,MessageBoxIcon.Information)!=DialogResult.Yes){args.Cancel=true;return;}
-        closing=true;if(dashboard!=null)dashboard.Close();timer.Stop();CancelReads();foreach(var window in logs.Values.ToArray())window.CloseImmediately();if(Backend!=null)Backend.Dispose();
+        closing=true;timer.Stop();CancelReads();foreach(var window in logs.Values.ToArray())window.CloseImmediately();if(Backend!=null)Backend.Dispose();
     }
     protected override void Dispose(bool disposing) {
         if(disposing){CancelReads();timer.Dispose();uiComponents.Dispose();Visuals.Dispose();}
@@ -794,9 +796,21 @@ sealed class LiveLogsView : UserControl,IToolVisibility {
 }
 
 sealed class EditDialog : MotionDialog {
-    readonly MainWindow main;readonly string name;readonly object original;readonly FieldInput label,disk,iso;readonly ThemedEditor raw;
+    readonly MainWindow main;readonly string name;readonly object original;readonly FieldInput label,disk,iso;ThemedEditor raw;
     readonly NumberInput ram,cores,width,height;readonly ThemedSelector vga,profile,diskBus;readonly ChoiceStrip vgaChoices,diskBusChoices;readonly PageDeck tabs;
-    internal readonly LaunchSettingsUi launchSettings;internal readonly AppearanceView appearance;readonly string initialFields,initialRaw,initialAppearance;bool jsonCurrent,syncingJson,allowClose;
+    internal readonly LaunchSettingsUi launchSettings;readonly PageView appearancePage=new PageView("Оформление");
+    AppearanceView preview;
+    string Choice {get{return preview==null?initialAppearance:preview.Choice;}}
+    internal AppearanceView appearance {
+        get{
+            if(preview==null){
+                preview=new AppearanceView(main.Visuals,()=>J.O("iso_path",iso.Text,"label",label.Text,"disk_path",disk.Text),()=>name,initialAppearance);
+                appearancePage.Controls.Add(preview);Theme.StyleSettings(appearancePage);preview.ReferenceLayout();preview.BringToFront();
+            }
+            return preview;
+        }
+    }
+    readonly string initialFields,initialRaw,initialAppearance;bool jsonCurrent,syncingJson,allowClose;
     internal readonly Label extraMediaSummary,windowsCompatHint;internal readonly Button extraMediaButton;
     object[] extraMedia=new object[0];bool windowsAutounattend;
     Dictionary<string,object> draft;
@@ -823,23 +837,27 @@ sealed class EditDialog : MotionDialog {
         diskBus.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();profile.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();vga.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();
         RefreshMediaSummary();
         var note=Theme.Label("Применится при следующем запуске.\r\nПеред сохранением создаётся копия параметров.",10,Theme.Muted);Theme.Row(fields,"",note);common.Controls.Add(Theme.FieldsView(fields));
-        raw=Theme.Editor(J.S(original,"raw"));raw.Font=UiTypography.Points(10F);advanced.Padding=Theme.ContentInset;advanced.Controls.Add(raw);tabs.Pages.Add(common);
+        advanced.Padding=Theme.ContentInset;tabs.Pages.Add(common);
         launchSettings=new LaunchSettingsUi(main,this,tabs,FieldsData,EnsureVisual);launchSettings.Load(data,J.V(original,"network_view"));
-        appearance=new AppearanceView(main.Visuals,()=>J.O("iso_path",iso.Text,"label",label.Text,"disk_path",disk.Text),()=>name,main.Visuals.Choice(name));
-        var appearancePage=new PageView("Оформление");appearancePage.Controls.Add(appearance);tabs.Pages.Add(appearancePage);tabs.Pages.Add(advanced);
+        tabs.Pages.Add(appearancePage);tabs.Pages.Add(advanced);
         try{initialFields=J.Json().Serialize(FieldsData());}catch(Exception){initialFields=null;}
-        initialRaw=raw.Text;initialAppearance=appearance.Choice;
-        FormClosing+=(sender,args)=>{if(allowClose||Program.TestMode)return;bool changed=appearance.Choice!=initialAppearance;try{changed|=jsonCurrent?raw.Text!=initialRaw&&raw.Text!=initialFields:initialFields==null||J.Json().Serialize(FieldsData())!=initialFields;}catch(Exception){changed=true;}if(changed&&MessageBox.Show(this,"Закрыть параметры без сохранения изменений?","Несохранённые изменения",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)args.Cancel=true;};
-        iso.Leave+=(sender,args)=>appearance.RefreshPreview();label.Leave+=(sender,args)=>appearance.RefreshPreview();
-        jsonCurrent=!String.IsNullOrEmpty(J.S(original,"error"));if(jsonCurrent)tabs.SelectedPage=advanced;
-        raw.TextChanged+=(sender,args)=>{if(!syncingJson)jsonCurrent=true;};
+        initialRaw=J.S(original,"raw");initialAppearance=main.Visuals.Choice(name);
+        FormClosing+=(sender,args)=>{if(allowClose||Program.TestMode)return;bool changed=Choice!=initialAppearance;try{changed|=jsonCurrent?raw.Text!=initialRaw&&raw.Text!=initialFields:initialFields==null||J.Json().Serialize(FieldsData())!=initialFields;}catch(Exception){changed=true;}if(changed&&MessageBox.Show(this,"Закрыть параметры без сохранения изменений?","Несохранённые изменения",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)args.Cancel=true;};
+        iso.Leave+=(sender,args)=>{if(preview!=null)preview.RefreshPreview();};label.Leave+=(sender,args)=>{if(preview!=null)preview.RefreshPreview();};
         tabs.Selecting+=(sender,args)=>{
             try {
-                if(args.Page==launchSettings.HelpPage||args.Page==appearancePage)return;
+                if(args.Page==appearancePage){appearance.RefreshPreview();return;}
+                if(args.Page==launchSettings.HelpPage)return;
+                if(args.Page==advanced&&raw==null){
+                    raw=Theme.Editor(initialRaw);raw.Font=UiTypography.Make(11);
+                    advanced.Controls.Add(raw);raw.BringToFront();
+                    raw.TextChanged+=(s,e)=>{if(!syncingJson)jsonCurrent=true;};
+                }
                 if(args.Page==advanced){if(!jsonCurrent){syncingJson=true;try{raw.Text=J.Json().Serialize(FieldsData());}finally{syncingJson=false;}jsonCurrent=true;}}
                 else EnsureVisual();
             }catch(Exception error){args.Cancel=true;MessageBox.Show(this,error.Message,"Конфигурация JSON",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
         };
+        jsonCurrent=!String.IsNullOrEmpty(J.S(original,"error"));if(jsonCurrent)tabs.SelectedPage=advanced;
         var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Сохранить",Save,true));buttons.Controls.Add(Theme.Button("Отмена",Close));Theme.SettingsDialog(this,tabs,buttons,"Параметры машины",name+" · изменения применятся при следующем запуске",false);
     }
     void EnsureVisual(){
@@ -887,7 +905,7 @@ sealed class EditDialog : MotionDialog {
     }
     void Save() {
         try{
-            string content=jsonCurrent?raw.Text:J.Json().Serialize(FieldsData());string choice=appearance.Choice;
+            string content=jsonCurrent?raw.Text:J.Json().Serialize(FieldsData());string choice=Choice;
             if(initialFields!=null&&content==initialFields){main.Visuals.SaveChoice(name,choice);allowClose=true;Close();main.Reload();return;}
             var args=J.O("name",name,"hash",J.S(original,"hash"),"raw",content);
             RunWrite(main,"Сохраняю параметры и резервную копию…",()=>main.Backend.Call("save",args),result=>{main.SaveAppearanceAfterOperation(name,choice);allowClose=true;Close();main.Reload();});

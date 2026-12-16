@@ -1,5 +1,8 @@
 """One snapshot for the whole window. No VM mutations or relay launches on refresh."""
 import time
+import sys
+import ctypes
+import ipaddress
 from vm_nic_hotplug import epoch
 from vm_network_plan import address
 from vm_stand_plan import upgrade
@@ -8,6 +11,44 @@ from vm_stand_hot import HotSession
 from vm_nic_add import view,request_for
 from vm_nic_remove import preview
 import uuid
+
+
+def process_counters(pid, created):
+    """Cumulative process time and transfer bytes. Never wait for the guest."""
+    if sys.platform != 'win32':
+        return {}
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel.OpenProcess(0x1000, False, pid))
+    if not handle:
+        return {}
+    try:
+        # FILETIME values and the six ULONGLONG fields of IO_COUNTERS.
+        times = [ctypes.c_ulonglong() for _ in range(4)]
+        if not kernel.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            return {}
+        if times[0].value != int(created) or times[1].value:
+            return {}
+        result = dict(cpu_ms=(times[2].value+times[3].value)//10000)
+        io = (ctypes.c_ulonglong*6)()
+        if kernel.GetProcessIoCounters(handle, io):
+            result['io_bytes'] = io[3]+io[4]
+        return result
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def endpoint(card, guest):
+    for source, values in [('QGA', guest), ('DHCP', [card.get('lease')])]:
+        for value in values:
+            try:
+                ip = ipaddress.IPv4Address(str(value))
+            except ValueError:
+                continue
+            if str(ip) == value and not (ip.is_loopback or ip.is_multicast or ip.is_reserved
+                                         or ip.is_unspecified or ip.is_link_local):
+                card.update(ip=value, ip_source=source)
+                return
 
 
 def snapshot(service,states,args):
@@ -48,6 +89,15 @@ def snapshot(service,states,args):
         item=machines[name]
         try:
             data=runtime.host.config(name)
+            session = getattr(service, 'sessions', None)
+            current = session.get(name) if isinstance(session, dict) else None
+            if current and current['process'].pid == item['pid'] and current['process'].poll() is None:
+                item['iso'] = current.get('dashboard_iso')
+            item['activity'] = dict(epoch=item['epoch'])
+            try:
+                item['activity'].update(process_counters(item['pid'], item['created']))
+            except (OSError, ValueError, OverflowError):
+                pass
             cards=item['cards']=[dict(id=n['id'],mac=n.get('mac') or '',model=n.get('model',''),
                 label=n.get('type','user')+' · профиль',guest='не проверен')
                 for n in service_network(data)]
@@ -60,8 +110,13 @@ def snapshot(service,states,args):
             for card in cards:
                 observation=getattr(service,'guest_addresses',{})
                 value=observation.get((name,card['mac'].lower())) if isinstance(observation,dict) else None
+                guest = []
                 if value and value[0]==item['epoch']:
+                    if 0 <= time.time()-value[1] <= 120:
+                        guest = value[2]
                     card['guest']='QGA '+time.strftime('%H:%M:%S',time.localtime(value[1]))+' · '+(', '.join(value[2]) or 'не назначен')
+                if not card.get('problem') and card.get('cable') is not False and card.get('connected') is not False:
+                    endpoint(card, guest)
             item['loaded']=True
         except (KeyError,ValueError,OSError,TypeError) as error:
             item.update(problem=str(error),cards=[],slots=[])
@@ -92,6 +147,9 @@ def populate(runtime,row,journal,item):
         status=cache[network]
         port=status['ports'][index]
         card['connected']=port['connected']
+        if port['connected'] and type(port.get('frames')) is int:
+            activity = item['activity']
+            activity['frames'] = activity.get('frames', 0) + port['frames']
         for scope in status.get('dhcp_leases',[]):
             if scope['vlan']!=(vlan or 0):continue
             for lease in scope.get('addresses',[]):

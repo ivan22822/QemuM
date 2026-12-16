@@ -62,7 +62,6 @@ static class InputChrome {
 }
 
 class FieldInput : UserControl {
-    protected override CreateParams CreateParams{get{var value=base.CreateParams;value.ExStyle|=0x02000000;return value;}}
     protected readonly FieldTextBox input=new FieldTextBox();
     public string Placeholder {get{return input.Cue;}set{input.Cue=value;}}
     protected virtual bool InvalidValue {get{return false;}}

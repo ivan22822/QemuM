@@ -152,7 +152,13 @@ sealed class ExtraArgsDialog : MotionDialog {
 
 sealed class LaunchSettingsUi {
     readonly MainWindow main;readonly Form owner;readonly PageDeck tabs;readonly Func<Dictionary<string,object>> context;readonly Action ensureVisual;
-    internal readonly ThemedEditor Extra=Theme.Editor();
+    ThemedEditor editor;
+    string arguments="";
+    string ExtraText {
+        get{return editor==null?arguments:editor.Text;}
+        set{arguments=value;if(editor!=null)editor.Text=value;}
+    }
+    internal ThemedEditor Extra {get{EnsureArguments();return editor;}}
     internal readonly AdapterList List=new AdapterList();
     internal readonly PageView NetworkPage,ExtraPage,HelpPage;
     internal readonly List<object> Adapters=new List<object>();readonly Label hint=Theme.Label("",10,Theme.Muted);readonly FlowLayoutPanel netPanel=Theme.Flow(true),networkButtons=Theme.Flow();
@@ -181,33 +187,39 @@ sealed class LaunchSettingsUi {
         };
         NetworkPage.Controls.Add(new ScrollSurface(netPanel));
         List.ConfigureRequested+=(sender,args)=>Safe(Edit);
-        Extra.Font=UiTypography.Make(12);Extra.AcceptsTab=true;
-        var extraButtons=Theme.Flow();
-        extraButtons.Controls.Add(Theme.Button("Открыть редактор",()=>Safe(()=>{using(var editor=new ExtraArgsDialog(Extra.Text)){if(editor.ShowDialog(owner)==DialogResult.OK)Extra.Text=editor.Value;}}),true));
-        extraButtons.Controls.Add(Theme.Button("Справка и примеры",()=>tabs.SelectedPage=HelpPage));extraButtons.Controls.Add(Theme.Button("Разобрать аргументы",()=>Safe(()=>{var args=ArgText.Parse(Extra.Text);using(var view=new ExtraArgsDialog(String.Join(Environment.NewLine,args.Select((value,index)=>(index+1)+": "+J.Json().Serialize(value))))){view.Text="Аргументы после разбора · только просмотр";view.Editor.ReadOnly=true;view.ShowDialog(owner);}})));
-        var extraLayout=(TableLayoutPanel)Theme.EditorLayout(Extra,"Дополнительные аргументы","Укажи только параметры QEMU, без имени программы.\r\nНапример: -device usb-tablet. Путь с пробелами: -D \"C:\\VM Logs\\qemu.log\"",extraButtons);var extraHeading=(FlowLayoutPanel)extraLayout.GetControlFromPosition(0,0);var argsLabel=Theme.Label("Аргументы QEMU",9,Theme.Muted,true);argsLabel.Margin=new Padding(0,16,0,0);extraHeading.Controls.Add(argsLabel);extraLayout.Margin=Padding.Empty;ExtraPage.Controls.Add(extraLayout);
-        HelpPage.Controls.Add(new LazyHelpPanel(()=>new ExtraHelpView(sample=>Safe(()=>{if(ensureVisual!=null)ensureVisual();var current=ArgText.Parse(Extra.Text);Extra.Text=ArgText.Format(current.Cast<object>().Concat(sample.Args));tabs.SelectedPage=ExtraPage;}))));
+        tabs.Selecting+=(s,e)=>{if(e.Page==ExtraPage)EnsureArguments();};
+        HelpPage.Controls.Add(new LazyHelpPanel(()=>new ExtraHelpView(sample=>Safe(()=>{if(ensureVisual!=null)ensureVisual();var current=ArgText.Parse(ExtraText);ExtraText=ArgText.Format(current.Cast<object>().Concat(sample.Args));tabs.SelectedPage=ExtraPage;}))));
         tabs.Pages.Add(NetworkPage);tabs.Pages.Add(ExtraPage);tabs.Pages.Add(HelpPage);
         tabs.Selecting+=(sender,args)=>{if(args.Page==NetworkPage)try{if(ensureVisual!=null)ensureVisual();context();}catch(Exception error){args.Cancel=true;MessageBox.Show(owner,error.Message,"Сетевые параметры",MessageBoxButtons.OK,MessageBoxIcon.Warning);}};
+    }
+    void EnsureArguments(){
+        if(editor!=null)return;
+        editor=Theme.Editor(arguments);
+        Extra.Font=UiTypography.Make(12);Extra.AcceptsTab=true;
+        var extraButtons=Theme.Flow();
+        extraButtons.Controls.Add(Theme.Button("Открыть редактор",()=>Safe(()=>{using(var popup=new ExtraArgsDialog(ExtraText)){if(popup.ShowDialog(owner)==DialogResult.OK)ExtraText=popup.Value;}}),true));
+        extraButtons.Controls.Add(Theme.Button("Справка и примеры",()=>tabs.SelectedPage=HelpPage));extraButtons.Controls.Add(Theme.Button("Разобрать аргументы",()=>Safe(()=>{var args=ArgText.Parse(ExtraText);using(var view=new ExtraArgsDialog(String.Join(Environment.NewLine,args.Select((value,index)=>(index+1)+": "+J.Json().Serialize(value))))){view.Text="Аргументы после разбора · только просмотр";view.Editor.ReadOnly=true;view.ShowDialog(owner);}})));
+        var extraLayout=(TableLayoutPanel)Theme.EditorLayout(Extra,"Дополнительные аргументы","Укажи только параметры QEMU, без имени программы.\r\nНапример: -device usb-tablet. Путь с пробелами: -D \"C:\\VM Logs\\qemu.log\"",extraButtons);var extraHeading=(FlowLayoutPanel)extraLayout.GetControlFromPosition(0,0);var argsLabel=Theme.Label("Аргументы QEMU",9,Theme.Muted,true);argsLabel.Margin=new Padding(0,16,0,0);extraHeading.Controls.Add(argsLabel);extraLayout.Margin=Padding.Empty;extraLayout.Padding=Padding.Empty;ExtraPage.Controls.Add(extraLayout);extraLayout.BringToFront();
+        Theme.FitArguments(ExtraPage);
     }
     void Safe(Action action){try{action();}catch(Exception error){MessageBox.Show(owner,error.Message,"Настройка запуска",MessageBoxButtons.OK,MessageBoxIcon.Warning);}}
     public static Dictionary<string,object> Defaults(){byte[] bytes=Guid.NewGuid().ToByteArray();return J.O("extra_args",new object[0],"network_adapters",new object[]{J.O("id","net0","type","user","model","e1000e","mac","52:54:00:"+String.Join(":",bytes.Take(3).Select(value=>value.ToString("x2"))),"net","10.0.2.0/24")});}
     // The projection is a draft only. No configuration is written until Save.
     public void Load(object data,object preview=null){
         source=new Dictionary<string,object>(J.D(data));initialized=false;normalizedExtra=null;Adapters.Clear();
-        Extra.Text=ArgText.Format(J.A(J.V(data,"extra_args")));
+        ExtraText=ArgText.Format(J.A(J.V(data,"extra_args")));
         try{if(preview!=null&&!J.D(preview).ContainsKey("error"))ApplyProjection(preview);else Normalize(source);}
         catch(Exception error){warnings=new[]{error.Message};Render();}
     }
     void ApplyProjection(object result){
         Adapters.Clear();foreach(object item in J.A(J.V(result,"adapters")))Adapters.Add(J.Json().DeserializeObject(J.Json().Serialize(item)));
-        Extra.Text=ArgText.Format(J.A(J.V(result,"extra_args")));normalizedExtra=Extra.Text;initialized=true;
+        ExtraText=ArgText.Format(J.A(J.V(result,"extra_args")));normalizedExtra=ExtraText;initialized=true;
         warnings=J.A(J.V(result,"warnings")).Select(Convert.ToString).ToArray();Render();
     }
     void Normalize(Dictionary<string,object> data){
-        if(initialized&&Extra.Text==normalizedExtra)return;
+        if(initialized&&ExtraText==normalizedExtra)return;
         if(main.Backend==null)throw new InvalidOperationException("Сервис менеджера ещё не подключён.");
-        var candidate=new Dictionary<string,object>(data);candidate["extra_args"]=ArgText.Parse(Extra.Text);
+        var candidate=new Dictionary<string,object>(data);candidate["extra_args"]=ArgText.Parse(ExtraText);
         if(initialized)candidate["network_adapters"]=Adapters.ToArray();
         else if(source.ContainsKey("network_adapters"))candidate["network_adapters"]=source["network_adapters"];
         else candidate.Remove("network_adapters");
@@ -216,7 +228,7 @@ sealed class LaunchSettingsUi {
     }
     public Dictionary<string,object> Merge(Dictionary<string,object> data){
         Normalize(data);var result=new Dictionary<string,object>(data);
-        result["extra_args"]=ArgText.Parse(Extra.Text);result["network_adapters"]=Adapters.ToArray();return result;
+        result["extra_args"]=ArgText.Parse(ExtraText);result["network_adapters"]=Adapters.ToArray();return result;
     }
     void Render(){
         string nextHint="Постоянные адаптеры применяются при следующем запуске. Пустой список отключает автоматическую сеть.\r\nДля работающей ВМ открой «Стенды → Временная карта». Вне стенда горячее добавление недоступно.";
@@ -251,7 +263,7 @@ sealed class LaunchSettingsUi {
     }
     void Add(){
         if(ensureVisual!=null)ensureVisual();context();
-        string id;int index=0;var extra=ArgText.Parse(Extra.Text);do{id="net"+index++;}while(Adapters.Any(row=>J.S(row,"id")==id)||extra.Any(arg=>Regex.IsMatch(arg,@"(?:^|,)id="+Regex.Escape(id)+@"(?:,|$)")));
+        string id;int index=0;var extra=ArgText.Parse(ExtraText);do{id="net"+index++;}while(Adapters.Any(row=>J.S(row,"id")==id)||extra.Any(arg=>Regex.IsMatch(arg,@"(?:^|,)id="+Regex.Escape(id)+@"(?:,|$)")));
         byte[] bytes=Guid.NewGuid().ToByteArray();var data=J.O("id",id,"type","user","model","virtio-net-pci","mac","52:54:00:"+String.Join(":",bytes.Take(3).Select(value=>value.ToString("x2"))),"net","10.0."+(index+1)+".0/24");
         using(var dialog=new NetworkAdapterDialog(data)){if(dialog.ShowDialog(owner)==DialogResult.OK){Adapters.Add(dialog.Value);Render();}}
     }

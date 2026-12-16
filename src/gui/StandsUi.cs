@@ -749,12 +749,14 @@ sealed partial class MainWindow {
     void ConfirmStandPlan(string id){
         if(standPendingPlan==null||standPendingId!=id||J.S(selectedStand,"id")!=id||Busy)return;
         string token=J.S(standPendingPlan,"id");standConfirmPlan.Enabled=false;
+        bool starting=standPendingAction=="start";
+        if(starting)BeginDashboardLaunch(String.Join(", ",J.A(J.V(standPendingPlan,"order")).Select(Convert.ToString)));
         Run("Начинаю операцию стенда…",()=>Backend.Call("stand_execute",J.O("plan_id",token,"confirm",token)),result=>{
             if(standPendingAction=="start")WatchStand(J.S(result,"id"),standPendingPlan);
             standPendingPlan=null;standPendingId=null;StandJobs++;standActiveOperationId=J.S(result,"id");standActiveOperationStandId=id;
             standPlanNotice.Text="Операция запущена; ход операции находится во вкладке «Журнал».";standPlanNotice.ForeColor=Theme.Muted;standDiscardPlan.Enabled=false;standIncludeExisting.Enabled=true;
             standOperationPanel.SetOperation(standActiveOperationId);standTabs.SelectedIndex=standJournalTabIndex;
-        },error=>{standConfirmPlan.Enabled=false;standPlanNotice.Text="Исход запуска не подтверждён: "+error.Message+". Открой «Состояние операции» и проверь стенд перед новым планом.";standPlanNotice.ForeColor=Theme.Red;});
+        },error=>{if(starting)LaunchFailed();standConfirmPlan.Enabled=false;standPlanNotice.Text="Исход запуска не подтверждён: "+error.Message+". Открой «Состояние операции» и проверь стенд перед новым планом.";standPlanNotice.ForeColor=Theme.Red;});
     }
     void ReadStandOperation(string id){
         if(Backend==null||Busy)return;standTabs.SelectedIndex=standJournalTabIndex;

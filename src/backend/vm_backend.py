@@ -686,7 +686,8 @@ class Service:
             except Exception as error:
                 if checkpoint:raise ValueError('Диски восстановлены; следующий запуск не подтверждён: '+str(error)+'. Страховочная точка: '+checkpoint+'. Автоматического повторного отката нет.') from error
                 raise
-            self.sessions[name] = dict(process=process, log=path, accelerator=accelerator)
+            self.sessions[name] = dict(process=process, log=path, accelerator=accelerator,
+                                       dashboard_iso=data.get("iso_path", "") if boot != "disk" else "")
             if event_port is not None:
                 threading.Thread(
                     target=self._watch_whpx_reboot,

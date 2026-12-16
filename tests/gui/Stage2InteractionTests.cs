@@ -10,24 +10,29 @@ static class Stage2InteractionTests {
    using(var dialog=new Form{ClientSize=new Size(200,120),StartPosition=FormStartPosition.Manual,Location=new Point(-5500,-4500)})
    using(var backdrop=new ReferenceDialogBackdrop(dialog)){
     owner.Controls.Add(new Label{Text="Synthetic owner",AutoSize=true,Location=new Point(30,30)});owner.Show();dialog.Show(owner);
-    Pump(()=>owner.Controls.OfType<ReferenceBackdropSurface>().Any(c=>c.Snapshot!=null));var surface=owner.Controls.OfType<ReferenceBackdropSurface>().Single();
-    Check(backdrop.LastError==null&&surface.Snapshot.Size==owner.ClientSize,"owner frame is processed and installed at the requested size");
-    var previous=surface.Snapshot;int generation=surface.Generation;owner.ClientSize=new Size(920,520);
-    Check(Object.ReferenceEquals(previous,surface.Snapshot),"resize preserves the previous frame until replacement is ready");
-    owner.ClientSize=new Size(940,540);owner.ClientSize=new Size(960,560);
-    Pump(()=>surface.Generation>generation&&surface.Snapshot.Size==owner.ClientSize);
+    var surface=owner.Controls.OfType<ReferenceBackdropSurface>().Single();
+    Check(surface.Visible&&surface.ClientSize==owner.ClientSize&&surface.Blend==Theme.Overlay.A/255f,"live layered owner shade");
+    Pump(()=>heartbeat.IsRunning);
+    int generation=surface.Generation;
+    owner.ClientSize=new Size(920,520);owner.ClientSize=new Size(940,540);owner.ClientSize=new Size(960,560);
+    Pump(()=>surface.Generation>generation&&surface.ClientSize==owner.ClientSize);
+    Pump(()=>longest>0);
     Check(backdrop.LastError==null,"rapid resize applies the latest geometry without a stale-frame error");
     dialog.Hide();Pump(()=>!owner.Controls.OfType<ReferenceBackdropSurface>().Any());
     Check(GraphicsResources.Bytes("frame")==0,"hidden dialog releases its owner frame");
     dialog.Show(owner);owner.ClientSize=new Size(980,580);dialog.Close();Pump(()=>GraphicsResources.Bytes("frame")==0);owner.Close();
    }
-   Check(longest<100,"UI heartbeat remains responsive while owner blur runs: "+longest+"ms");
+   Check(longest<100,"UI heartbeat remains responsive during live shade changes: "+longest+"ms");
    timer.Stop();
   }
   using(var owner=new Form{ClientSize=new Size(900,500),StartPosition=FormStartPosition.Manual,Location=new Point(-6000,-5000)}){
    var actions=Theme.Flow();actions.Controls.Add(Theme.Button("Запустить",()=>{}));var stage=new StateStage(Theme.Label("",10),actions){Dock=DockStyle.Fill};owner.Controls.Add(stage);owner.Show();
    stage.Present("running");stage.Present("paused");stage.Present("running");Pump(()=>stage.BackgroundReady);
-   Check(Field<string>(stage,"backgroundKey").Contains("RUNNING"),"rapid state changes retain only the latest background");
+   var frame=Field<Bitmap>(stage,"backdropFrame");
+   Check(Field<string>(stage,"phase")=="running"&&frame.Size==stage.Size,"latest state and frame size");
+   stage.Present("paused");Application.DoEvents();
+   Check(stage.BackgroundReady&&Object.ReferenceEquals(frame,Field<Bitmap>(stage,"backdropFrame")),"state changes reuse the gradient");
+   stage.Present("running");
    using(var image=new Bitmap(stage.Width,stage.Height)){var watch=Stopwatch.StartNew();stage.DrawToBitmap(image,stage.ClientRectangle);Check(watch.ElapsedMilliseconds<100,"settled paint only draws prepared graphics");image.Save(Path.Combine(args[1],"state-ready.png"));}
    owner.Close();
   }

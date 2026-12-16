@@ -22,6 +22,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
+  PYTHONUNBUFFERED: '1'
   PYTHONUTF8: '1'
   PYTHONDONTWRITEBYTECODE: '1'
 

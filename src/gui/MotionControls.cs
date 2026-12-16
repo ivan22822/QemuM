@@ -56,17 +56,31 @@ static class MotionPaint {
 
 }
 
-// Captures only this process's owner client. Each owner retains one pair of frames.
+// A layered child dims the live owner without copying its pixels.
 sealed class ReferenceBackdropSurface : Control {
-    internal const float InitialShade = .18F;
-    internal Bitmap Snapshot;
     internal int Generation;
     internal bool BlockInput;
-    Bitmap source;
-    float opacity, effectOpacity;
-    readonly System.Drawing.Imaging.ImageAttributes blend = new System.Drawing.Imaging.ImageAttributes();
-    readonly string resourceOwner = GraphicsResources.Owner("owner-frame");
-
+    internal float Blend {get;private set;}
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SetLayeredWindowAttributes(IntPtr window,uint key,byte alpha,uint flags);
+    protected override CreateParams CreateParams {
+        get {var cp=base.CreateParams;cp.ExStyle|=0x80000;return cp;} // WS_EX_LAYERED
+    }
+    protected override void OnHandleCreated(EventArgs e){
+        base.OnHandleCreated(e);ApplyShade();
+    }
+    void ApplyShade(){
+        byte alpha=Theme.Overlay.A;
+        Blend=alpha/255f;
+        if(!SetLayeredWindowAttributes(Handle,0,alpha,2))Hide();
+        Invalidate();
+    }
+    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);Generation++;}
+    internal bool Recolor(Form owner){
+        if(IsDisposed||owner.IsDisposed)return false;
+        if(IsHandleCreated)ApplyShade();
+        return true;
+    }
     public ReferenceBackdropSurface() {
         // An overlay covers the client, independently of docked application
         // chrome. Dock.Fill would reserve the header/footer a second time.
@@ -80,12 +94,8 @@ sealed class ReferenceBackdropSurface : Control {
     }
     internal static ReferenceBackdropSurface ShowShade(Form owner,bool blockInput=false) {
         if (!owner.Visible || owner.WindowState == FormWindowState.Minimized) return null;
-        var original = WindowFrame.Capture(owner);
-        if (original == null) return null;
         var layer = new ReferenceBackdropSurface { Bounds = owner.ClientRectangle, BlockInput = blockInput };
         try {
-            layer.SetFrames(original, null);
-            layer.Blend = InitialShade;
             owner.Controls.Add(layer);
             layer.BringToFront();
             layer.Update();
@@ -95,119 +105,35 @@ sealed class ReferenceBackdropSurface : Control {
             throw;
         }
     }
-    internal float Blend {
-        get { return opacity; }
-        set {
-            opacity = Math.Max(0, Math.Min(1, value));
-            effectOpacity = Math.Max(0, (opacity - InitialShade) / (1 - InitialShade));
-            if (effectOpacity > 0 && effectOpacity < 1) blend.SetColorMatrix(new ColorMatrix { Matrix33 = effectOpacity });
-            Invalidate();
-        }
-    }
     protected override void WndProc(ref Message message) {
         if (message.Msg == 0x84 && !BlockInput) { message.Result = new IntPtr(-1); return; }
         base.WndProc(ref message);
     }
-    protected override void OnPaint(PaintEventArgs e) {
-        if (source == null) return;
-        if (Snapshot != null && effectOpacity >= 1) { PaintFrame(e.Graphics,Snapshot); return; }
-        PaintFrame(e.Graphics,source);
-        if (Snapshot != null && effectOpacity > 0)
-            e.Graphics.DrawImage(Snapshot, ClientRectangle, 0, 0,
-                Snapshot.Width, Snapshot.Height, GraphicsUnit.Pixel, blend);
-        if (opacity > 0 && Theme.Overlay.A > 0) {
-            int alpha = (int)Math.Round(18 * Math.Min(1, opacity / InitialShade) * (1 - effectOpacity));
-            using (var shade = new SolidBrush(Color.FromArgb(alpha, Theme.Overlay)))
-                e.Graphics.FillRectangle(shade, ClientRectangle);
-        }
-    }
-    void PaintFrame(Graphics graphics,Bitmap image){if(image.Size==ClientSize)graphics.DrawImageUnscaled(image,0,0);else graphics.DrawImage(image,ClientRectangle);}
-    internal Bitmap CopySource(Size size){
-        if(source==null)return null;
-        if(source.Size==size)return (Bitmap)source.Clone();
-        var copy=new Bitmap(size.Width,size.Height,PixelFormat.Format32bppPArgb);
-        using(var graphics=Graphics.FromImage(copy))graphics.DrawImage(source,new Rectangle(Point.Empty,size));
-        return copy;
-    }
-    internal void SetFrames(Bitmap original, Bitmap effect) {
-        ClearFrames();
-        source = original;
-        Snapshot = effect;
-        GraphicsResources.Set(resourceOwner, "frame", GraphicsResources.ImageBytes(source) + GraphicsResources.ImageBytes(Snapshot));
-        Generation++;
-        Invalidate();
-    }
-    // A palette change invalidates both frames, even if a worker is still
-    // blurring the previous generation. Capture only the owner's client.
-    internal bool Recolor(Form owner) {
-        if (IsDisposed || owner.IsDisposed) return false;
-        AnimationClock.Cancel(this);
-        bool show = Visible;
-        Hide();
-        ClearFrames();
-        if (!show || !owner.IsHandleCreated || owner.WindowState == FormWindowState.Minimized) return false;
-        var original = WindowFrame.Capture(owner);
-        if (original == null) return false;
-        SetFrames(original, null);
-        Blend = InitialShade;
-        Show();
-        BringToFront();
-        return true;
-    }
-    void ClearFrames() {
-        if (source != null) { source.Dispose(); source = null; }
-        if (Snapshot != null) { Snapshot.Dispose(); Snapshot = null; }
-        GraphicsResources.Set(resourceOwner, "frame", 0);
-    }
-    protected override void Dispose(bool disposing) {
-        if (disposing) { ClearFrames(); blend.Dispose(); }
-        base.Dispose(disposing);
+    protected override void OnPaint(PaintEventArgs e){
+        e.Graphics.Clear(Color.FromArgb(255,Theme.Overlay));
     }
 }
 
 sealed class ReferenceDialogBackdrop : IDisposable {
     static readonly Dictionary<Form, ReferenceDialogBackdrop> attached = new Dictionary<Form, ReferenceDialogBackdrop>();
     static readonly Dictionary<Form, ReferenceDialogBackdrop> owners = new Dictionary<Form, ReferenceDialogBackdrop>();
-    static readonly System.Threading.SemaphoreSlim worker = new System.Threading.SemaphoreSlim(1, 1);
-
     readonly Form dialog;
-    readonly Func<Bitmap,float,Bitmap> blur;
-    readonly Timer resize = new Timer { Interval = 150 };
-    readonly string captureOwner = GraphicsResources.Owner("capture");
-    readonly Stopwatch fade = new Stopwatch();
     Form owner;
     ReferenceBackdropSurface surface;
-    System.Threading.CancellationTokenSource lifetime;
-    bool refreshing, disposed, dirty, exiting, attachedForVisibility, ownerInteractive;
-    int version;
+    bool disposed, attachedForVisibility, ownerInteractive;
     internal string LastError { get; private set; }
 
     internal static void PrepareFor(Form form) {
         ReferenceDialogBackdrop backdrop;
         if (attached.TryGetValue(form, out backdrop)) backdrop.Attach();
     }
-    internal static double BeginExit(Form form) {
-        ReferenceDialogBackdrop backdrop;
-        if (!attached.TryGetValue(form, out backdrop) || backdrop.surface == null) return 0;
-        backdrop.exiting = true;
-        AnimationClock.Cancel(backdrop.surface);
-        return backdrop.surface.Blend;
-    }
-    internal static void SetExitOpacity(Form form, double opacity) {
-        ReferenceDialogBackdrop backdrop;
-        if (attached.TryGetValue(form, out backdrop) && backdrop.surface != null)
-            backdrop.surface.Blend = (float)opacity;
-    }
-
-    public ReferenceDialogBackdrop(Form dialog, Func<Bitmap,float,Bitmap> blur = null) {
-        this.dialog = dialog;
-        this.blur = blur;
+    public ReferenceDialogBackdrop(Form dialog) {
+        this.dialog=dialog;
         attached[dialog] = this;
         dialog.Shown += Shown;
         dialog.Activated += DialogActivated;
         dialog.VisibleChanged += Visibility;
         dialog.Disposed += Disposed;
-        resize.Tick += (s,e) => { resize.Stop(); Refresh(); };
     }
     void Shown(object sender, EventArgs e) { Attach(); }
     void Visibility(object sender, EventArgs e) {
@@ -225,7 +151,6 @@ sealed class ReferenceDialogBackdrop : IDisposable {
         ReferenceDialogBackdrop previous;
         if (owners.TryGetValue(owner, out previous)) previous.Release();
         owners[owner] = this;
-        lifetime = new System.Threading.CancellationTokenSource();
         surface = DialogLaunch.Take(owner);
         if (surface == null) {
             try { surface = ReferenceBackdropSurface.ShowShade(owner); }
@@ -236,126 +161,24 @@ sealed class ReferenceDialogBackdrop : IDisposable {
         owner.DpiChanged += DpiChanged;
         owner.Activated += OwnerActivated;
         owner.Disposed += OwnerDisposed;
-        version++;
-        dirty = surface != null && surface.Snapshot == null;
-        if(dirty)dialog.BeginInvoke((Action)Refresh);
     }
-    void DialogActivated(object sender, EventArgs args) {
-        if (!ownerInteractive || surface == null || exiting) return;
-        ownerInteractive = false;
-        dirty = true;
-        dialog.BeginInvoke((Action)Refresh);
+    void DialogActivated(object sender,EventArgs args){
+        if(!ownerInteractive||surface==null)return;
+        ownerInteractive=false;surface.Show();
     }
-    void OwnerActivated(object sender, EventArgs args) {
-        if (dialog.Modal || surface == null || exiting) return;
-        // A modeless editor does not freeze a workspace the user returned to.
-        ownerInteractive = true;
-        version++;
-        dirty = false;
-        resize.Stop();
-        AnimationClock.Cancel(surface);
-        surface.Hide();
+    void OwnerActivated(object sender,EventArgs args){
+        if(dialog.Modal||surface==null)return;
+        ownerInteractive=true;surface.Hide();
     }
-    void PaletteChanged(object sender, EventArgs args) {
-        if (disposed || surface == null || owner == null) return;
-        version++;
-        resize.Stop();
-        dirty = false;
-        try {
-            if (surface.Recolor(owner) && !exiting && !ownerInteractive) {
-                dirty = true;
-                // Coalesce quick previews. Keep the newly shaded owner
-                // visible until its blur is ready, without restoring stale pixels.
-                resize.Start();
-            }
-        } catch (Exception error) { LastError = error.Message; }
+    void PaletteChanged(object sender,EventArgs args){
+        if(surface!=null)surface.Recolor(owner);
     }
-    void DpiChanged(object sender, EventArgs args) {
-        Resize(sender, args);
+    void DpiChanged(object sender,EventArgs args){Resize(sender,args);}
+    void Resize(object sender,EventArgs args){
+        if(surface!=null)surface.Bounds=owner.ClientRectangle;
     }
-    void Resize(object sender, EventArgs e) {
-        if (surface == null || exiting || ownerInteractive) return;
-        version++;
-        dirty = true;
-        resize.Stop();
-        resize.Start();
-    }
-    async void Refresh() {
-        if (!dirty || disposed || owner == null || owner.IsDisposed || surface == null || exiting || ownerInteractive) return;
-        if (refreshing) return;
-        refreshing = true;
-        dirty = false;
-        bool entered = false;
-        Bitmap client = null, image = null;
-        var cancellation = lifetime.Token;
-        var timing = NetworkOpenTiming.For(dialog);
-        try {
-            Program.EnsureUiContext();
-            await worker.WaitAsync(cancellation);
-            entered = true;
-            if (cancellation.IsCancellationRequested || exiting || ownerInteractive || owner.IsDisposed) return;
-            if (!owner.Visible || owner.WindowState == FormWindowState.Minimized) return;
-            dirty = false;
-            int request = version;
-            var target = surface;
-            var sourceOwner = owner;
-            var size = owner.ClientSize;
-            int dpi = owner.DeviceDpi;
-            if (timing != null) timing.Mark("backdrop_capture_start");
-            // Keep one scene for the entire modal presentation. Rebuilding a
-            // resize/DPI effect reuses its unblurred source, so no layer needs
-            // to be hidden and live polling cannot replace the frozen scene.
-            client = target.Visible ? target.CopySource(size) : WindowFrame.Capture(owner);
-            if (timing != null) timing.Mark("backdrop_capture");
-            if (client == null) return;
-            GraphicsResources.Set(captureOwner, "frame", GraphicsResources.ImageBytes(client));
-            var source = client;
-            Color overlay = Theme.Overlay;
-            image = await System.Threading.Tasks.Task.Run(() => GraphicsResources.WithCancellation(
-                () => blur != null ? blur(source, 10 * dpi / 96F) :
-                      overlay.A == 0 ? (Bitmap)source.Clone() :
-                      BoundedBackdropBlur.Render(source, 10 * dpi / 96F, overlay), cancellation));
-            if (cancellation.IsCancellationRequested || exiting || request != version || target.IsDisposed || sourceOwner.IsDisposed ||
-                sourceOwner.ClientSize != size || sourceOwner.DeviceDpi != dpi) return;
-            bool first = !target.Visible;
-            target.SetFrames(client, image);
-            client = image = null;
-            if (first) target.Blend = ReferenceBackdropSurface.InitialShade;
-            target.Show();
-            target.BringToFront();
-            if (target.Blend < 1) {
-                float start = target.Blend;
-                fade.Restart();
-                AnimationClock.Run(target, motion => {
-                    if(request!=version||exiting||ownerInteractive)return false;
-                    float progress = motion ? MotionPaint.Ease((float)fade.Elapsed.TotalMilliseconds / DialogEntrance.Duration, .2F, .8F, .2F, 1) : 1;
-                    target.Blend = start + (1-start) * progress;
-                    return progress < 1;
-                });
-            }
-            target.Update();
-            LastError = null;
-            if (timing != null) timing.Mark("backdrop_ready");
-        } catch (OperationCanceledException) {
-        } catch (Exception error) {
-            if (!cancellation.IsCancellationRequested) {
-                LastError = error.GetType().Name + ": " + error.Message;
-            }
-        } finally {
-            if (client != null) client.Dispose();
-            if (image != null) image.Dispose();
-            GraphicsResources.Set(captureOwner, "frame", 0);
-            if (entered) worker.Release();
-            refreshing = false;
-            if (dirty && !resize.Enabled && !disposed && dialog.IsHandleCreated)
-                dialog.BeginInvoke((Action)Refresh);
-        }
-    }
-    void Release() {
-        version++;
-        dirty = exiting = ownerInteractive = false;
-        resize.Stop();
-        if (lifetime != null) { lifetime.Cancel(); lifetime.Dispose(); lifetime = null; }
+    void Release(){
+        ownerInteractive=false;
         if (owner != null) {
             owners.Remove(owner);
             Theme.Changed -= PaletteChanged;
@@ -364,7 +187,7 @@ sealed class ReferenceDialogBackdrop : IDisposable {
             owner.Activated -= OwnerActivated;
             owner.Disposed -= OwnerDisposed;
         }
-        if (surface != null) { AnimationClock.Cancel(surface); surface.Dispose(); surface = null;if(owner!=null&&!owner.IsDisposed&&owner.Visible)WindowFrame.PaintLive(owner); }
+        if(surface!=null){surface.Dispose();surface=null;}
         owner = null;
     }
     void OwnerDisposed(object sender, EventArgs e) { Release(); }
@@ -374,7 +197,6 @@ sealed class ReferenceDialogBackdrop : IDisposable {
         disposed = true;
         attached.Remove(dialog);
         Release();
-        resize.Dispose();
         dialog.Shown -= Shown;
         dialog.Activated -= DialogActivated;
         dialog.VisibleChanged -= Visibility;
@@ -906,23 +728,17 @@ sealed class StateStage : BufferedPanel,IThemeAware {
     readonly TrackedWord word=new TrackedWord{StageColors=true};readonly Control actions;readonly BufferedPanel dock=new BufferedPanel();readonly Control legacy;
     Bitmap backdropFrame;bool preparingBackground,backgroundDisposed,backgroundQueued;string backgroundKey,requestedBackground;
     System.Threading.CancellationTokenSource backgroundCancellation;readonly string backgroundOwner=GraphicsResources.Owner("state-frame");internal bool BackgroundReady{get{return backdropFrame!=null&&backgroundKey==requestedBackground&&BackgroundError==null;}}
-    internal string BackgroundError{get;private set;}PointF pointerFrom,pointerTarget,pointerWord,pointerOrb;readonly Stopwatch pointerTime=Stopwatch.StartNew();
+    internal string BackgroundError{get;private set;}
     string id="",memory="",cpu="",accelerator="",phase="checking";bool stand,arranging;float scale=1;
     public StateStage(Control state,Control actions){
         this.legacy=state;this.actions=actions;BackColor=Theme.Bg;state.Visible=false;Controls.Add(state);Controls.Add(caption);Controls.Add(marker);Controls.Add(word);Controls.Add(description);Controls.Add(metadata);Controls.Add(dock);Controls.Add(footer);dock.Controls.Add(actions);dock.BackColor=Color.Transparent;actions.BackColor=dock.BackColor;foreach(Control child in actions.Controls)child.BackColor=dock.BackColor;
         foreach(var text in new[]{caption,marker,metadata,footer})text.Font=MotionPaint.Font("Courier New",11);
         description.Font=MotionPaint.Font("Arial",12);description.AutoSize=metadata.AutoSize=caption.AutoSize=marker.AutoSize=footer.AutoSize=false;description.TextAlign=metadata.TextAlign=ContentAlignment.MiddleCenter;marker.TextAlign=ContentAlignment.MiddleRight;caption.TextAlign=footer.TextAlign=ContentAlignment.MiddleLeft;
         foreach(var text in new[]{caption,marker,metadata,footer,description})text.BackColor=Color.Transparent;
-        actions.Layout+=(s,e)=>{if(!arranging&&Visible)PerformLayout();};MouseMove+=(s,e)=>Clock();word.MouseMove+=(s,e)=>Clock();MouseLeave+=(s,e)=>Clock();word.MouseLeave+=(s,e)=>Clock();VisibleChanged+=(s,e)=>{Clock();if(Visible){if(backdropFrame!=null)GraphicsResources.Set(backgroundOwner,"frame",GraphicsResources.ImageBytes(backdropFrame));PerformLayout();RequestBackground();}else if(backdropFrame!=null&&!GraphicsResources.TryDecor(backgroundOwner,GraphicsResources.ImageBytes(backdropFrame))){backdropFrame.Dispose();backdropFrame=null;backgroundKey=null;GraphicsResources.Set(backgroundOwner,"frame",0);}};HandleCreated+=(s,e)=>{Clock();RequestBackground();};
+        actions.Layout+=(s,e)=>{if(!arranging&&Visible)PerformLayout();};VisibleChanged+=(s,e)=>{Clock();if(Visible){if(backdropFrame!=null)GraphicsResources.Set(backgroundOwner,"frame",GraphicsResources.ImageBytes(backdropFrame));PerformLayout();RequestBackground();}else if(backdropFrame!=null&&!GraphicsResources.TryDecor(backgroundOwner,GraphicsResources.ImageBytes(backdropFrame))){backdropFrame.Dispose();backdropFrame=null;backgroundKey=null;GraphicsResources.Set(backgroundOwner,"frame",0);}};HandleCreated+=(s,e)=>{Clock();RequestBackground();};
         Present("checking");
     }
-    void UpdatePointer(){
-        Point p=PointToClient(Cursor.Position);PointF target=ClientRectangle.Contains(p)?new PointF((p.X/(float)Math.Max(1,Width)-.5F)*9*scale,(p.Y/(float)Math.Max(1,Height)-.5F)*6*scale):PointF.Empty;
-        if(target!=pointerTarget){pointerFrom=pointerOrb;pointerTarget=target;pointerTime.Restart();}
-        float a=MotionPaint.Ease((float)pointerTime.Elapsed.TotalMilliseconds/110),b=MotionPaint.Ease((float)pointerTime.Elapsed.TotalMilliseconds/180);
-        pointerWord=new PointF((pointerFrom.X+(pointerTarget.X-pointerFrom.X)*a)*.45F,(pointerFrom.Y+(pointerTarget.Y-pointerFrom.Y)*a)*.45F);pointerOrb=new PointF(pointerFrom.X+(pointerTarget.X-pointerFrom.X)*b,pointerFrom.Y+(pointerTarget.Y-pointerFrom.Y)*b);word.Offset=pointerWord;
-    }
-    void Clock(){AnimationClock.Run(this,motion=>{if(!motion){pointerWord=pointerOrb=pointerTarget=PointF.Empty;word.Offset=PointF.Empty;word.Invalidate();return false;}UpdatePointer();word.Invalidate();return word.Animating||pointerTime.ElapsedMilliseconds<200;});}
+    void Clock(){AnimationClock.Run(this,motion=>{word.Invalidate();return motion&&word.Animating;});}
     protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
         scale*=factor.Width;base.ScaleControl(factor,specified);
         if(factor.Width!=1)RefreshTheme();
@@ -971,39 +787,32 @@ sealed class StateStage : BufferedPanel,IThemeAware {
     }
     void RequestBackground(){
         if(backgroundDisposed||!Visible||!IsHandleCreated||Width<1||Height<1||word==null)return;
-        string key=Size+"|"+scale+"|"+word.Word+"|"+MotionPaint.Reduced+"|"+Theme.Version;
+        string key=Size+"|"+scale+"|"+Theme.Version;
         if(preparingBackground&&requestedBackground!=key&&backgroundCancellation!=null)backgroundCancellation.Cancel();requestedBackground=key;
         if(preparingBackground||backgroundKey==key||backgroundQueued)return;backgroundQueued=true;
         BeginInvoke((Action)(()=>{backgroundQueued=false;PrepareBackground();}));
     }
     async void PrepareBackground(){
-        if(backgroundDisposed||!Visible||!IsHandleCreated||Width<1||Height<1||word==null)return;Size size=Size;float factor=scale;string text=word.Word;bool reduced=MotionPaint.Reduced;
-        string key=size+"|"+factor+"|"+text+"|"+reduced+"|"+Theme.Version;if(preparingBackground&&requestedBackground!=key&&backgroundCancellation!=null)backgroundCancellation.Cancel();requestedBackground=key;if(preparingBackground||backgroundKey==key)return;preparingBackground=true;var source=new System.Threading.CancellationTokenSource();backgroundCancellation=source;var token=source.Token;
+        if(backgroundDisposed||!Visible||!IsHandleCreated||Width<1||Height<1||word==null)return;Size size=Size;float factor=scale;
+        string key=size+"|"+factor+"|"+Theme.Version;if(preparingBackground&&requestedBackground!=key&&backgroundCancellation!=null)backgroundCancellation.Cancel();requestedBackground=key;if(preparingBackground||backgroundKey==key)return;preparingBackground=true;var source=new System.Threading.CancellationTokenSource();backgroundCancellation=source;var token=source.Token;
         // Capture the palette on the UI thread before rendering off thread.
         Color canvas=Theme.Panel,accent=Theme.Accent;
         bool dark=Theme.IsDark,contrast=Theme.HighContrast;
-        Bitmap image=null;try{image=await System.Threading.Tasks.Task.Run(()=>GraphicsResources.WithCancellation(()=>BuildBackground(size,factor,text,reduced,canvas,accent,dark,contrast),token),token);
+        Bitmap image=null;try{image=await System.Threading.Tasks.Task.Run(()=>GraphicsResources.WithCancellation(()=>BuildBackground(size,canvas,accent,dark,contrast),token),token);
             if(!backgroundDisposed&&!token.IsCancellationRequested&&requestedBackground==key&&Visible){var previous=backdropFrame;backdropFrame=image;image=null;backgroundKey=key;BackgroundError=null;GraphicsResources.Set(backgroundOwner,"frame",GraphicsResources.ImageBytes(backdropFrame));if(previous!=null)previous.Dispose();Invalidate();}
         }catch(OperationCanceledException){}catch(Exception error){BackgroundError=error.GetType().Name+": "+error.Message;backgroundKey=key;}
         finally{if(image!=null)image.Dispose();backgroundCancellation=null;source.Dispose();preparingBackground=false;if(!backgroundDisposed&&Visible&&backgroundKey!=requestedBackground)RequestBackground();}
     }
-    static Bitmap BuildBackground(Size size,float scale,string word,bool reduced,Color canvas,Color accent,bool dark,bool contrast){
+    static Bitmap BuildBackground(Size size,Color canvas,Color accent,bool dark,bool contrast){
         int width=size.Width,height=size.Height;var frame=new Bitmap(width,height,PixelFormat.Format32bppPArgb);
         try{
             using(var paint=Graphics.FromImage(frame))paint.Clear(canvas);
             if(contrast)return frame;
-            using(var mask=new Bitmap(width,height,PixelFormat.Format32bppPArgb)){
-            using(var graphics=Graphics.FromImage(mask))using(var path=new GraphicsPath()){path.AddEllipse(width*(.83F-.62F*.65F/2),height*(.565F-.75F*.65F/2),width*.62F*.65F,height*.75F*.65F);using(var glow=new PathGradientBrush(path)){glow.CenterColor=Color.FromArgb(dark?10:21,accent);glow.SurroundColors=new[]{Color.Transparent};graphics.FillPath(glow,path);}}
-            using(var orb=MotionPaint.BlurMask(mask,17*scale,accent)){
-                mask.Dispose();
-                float px=Math.Min(140*scale,Math.Max(60*scale,width*.17F));
-                using(var ghostA=MotionPaint.Ghost(word,px,-px*.085F,Color.FromArgb(dark?(reduced?5:9):(reduced?10:16),accent),4*scale))using(var ghostB=MotionPaint.Ghost(word,px,-px*.085F,Color.FromArgb(dark?6:11,accent),12*scale))using(var g=Graphics.FromImage(frame)){
-                    g.DrawImageUnscaled(orb,0,0);
-                    var saved=g.Save();g.TranslateTransform(width*.08F+ghostA.Width/2-8*scale,height*.25F+ghostA.Height/2+20*scale);g.RotateTransform(-7);g.DrawImageUnscaled(ghostA,-ghostA.Width/2,-ghostA.Height/2);g.Restore(saved);
-                    saved=g.Save();g.TranslateTransform(width*.02F+ghostB.Width/2+35*scale,height*.38F+ghostB.Height/2-6*scale);g.RotateTransform(5);g.DrawImageUnscaled(ghostB,-ghostB.Width/2,-ghostB.Height/2);g.Restore(saved);
-                }
-            }
-        }return frame;}catch{frame.Dispose();throw;}
+            using(var g=Graphics.FromImage(frame))
+            using(var brush=new LinearGradientBrush(new Rectangle(Point.Empty,size),canvas,
+                    MotionPaint.Mix(canvas,accent,dark ? .055F:.08F),25F))g.FillRectangle(brush,0,0,width,height);
+            return frame;
+        }catch{frame.Dispose();throw;}
     }
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(Width<1||Height<1)return;using(var path=Drawing.Rounded(ClientRectangle,(int)(Theme.WindowRadius*scale))){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}}
     protected override void Dispose(bool disposing){if(disposing){backgroundDisposed=true;if(backgroundCancellation!=null)backgroundCancellation.Cancel();AnimationClock.Cancel(this);if(backdropFrame!=null){backdropFrame.Dispose();backdropFrame=null;}GraphicsResources.Set(backgroundOwner,"frame",0);}base.Dispose(disposing);}

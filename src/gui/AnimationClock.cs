@@ -2,11 +2,12 @@ using System;using System.Collections.Generic;using System.Windows.Forms;
 
 // One UI-thread timer exists only while at least one visible transition needs frames.
 static class AnimationClock {
+ internal const int FrameInterval=16;
  [ThreadStatic]static Clock current;
  sealed class Entry {internal Control Owner;internal Func<bool,bool> Frame;internal EventHandler Disposed;}
  sealed class Clock {
-  // Request the minimum WinForms interval. Actual paint cadence still depends on the UI message loop.
-  internal readonly Timer Timer=new Timer{Interval=10};internal readonly Dictionary<Control,Entry> Entries=new Dictionary<Control,Entry>();internal long Frames;
+  // Target approximately 60 frames per second. Actual paint cadence still depends on the UI message loop.
+  internal readonly Timer Timer=new Timer{Interval=FrameInterval};internal readonly Dictionary<Control,Entry> Entries=new Dictionary<Control,Entry>();internal long Frames;
   readonly List<Entry> frameEntries=new List<Entry>();
   bool ticking;
   internal Clock(){Timer.Tick+=(s,e)=>Tick();}

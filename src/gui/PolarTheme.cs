@@ -96,7 +96,17 @@ static partial class Theme {
         Dialog(form,tabs,footer,title,subtitle,create?"СОЗДАНИЕ МАШИНЫ":"ПАРАМЕТРЫ МАШИНЫ");footer.Padding=new Padding(Gutter,15,Gutter,15);tabs.Padding=Padding.Empty;tabs.SettingsPresentation();
         var header=form.Controls.OfType<ReferenceHeader>().Single();header.Compact(create?"CREATE":"SETTINGS");
         Action pageTitle=()=>{int index=tabs.SelectedIndex;header.Present(title,subtitle,create?"СОЗДАНИЕ МАШИНЫ":(index+1).ToString("00")+" / ПАРАМЕТРЫ МАШИНЫ");};tabs.SelectedPageChanged+=(s,e)=>pageTitle();pageTitle();
-        foreach(var control in Descendants(tabs).ToArray()){
+        StyleSettings(tabs);
+        foreach(var appearance in Descendants(tabs).OfType<AppearanceView>().ToArray())appearance.ReferenceLayout();
+        int n=0;foreach(var page in tabs.Pages){page.BackColor=Theme.Bg;string text=page.Text=="Параметры VM"?(create?"Новая машина":"Параметры VM"):page.Text=="Сеть"?"Сетевые адаптеры":page.Text=="Аргументы QEMU"?"Дополнительные аргументы":page.Text=="Оформление"?"Значок системы":page.Text;string[] tags={"ПАРАМЕТРЫ","СЕТЬ","АРГУМЕНТЫ","СПРАВКА","ЗНАЧОК","JSON"};
+            foreach(var existing in Descendants(page).OfType<Label>().Where(l=>l.Text==text&&l.Font.Size>=17).ToArray()){existing.Parent.Controls.Remove(existing);existing.Dispose();}
+            foreach(var layout in Descendants(page).OfType<TableLayoutPanel>().Where(t=>t.Controls.OfType<ThemedEditor>().Any()).ToArray())layout.Padding=Padding.Empty;
+            page.Controls.Add(new SettingsHeading(text,n<tags.Length?tags[n]:""));if(page.Text=="Конфигурация JSON")foreach(var editor in Descendants(page).OfType<ThemedEditor>())editor.Font=UiTypography.Make(11);n++;
+        }
+        }finally{for(int index=batch.Length-1;index>=0;index--)if(!batch[index].IsDisposed)batch[index].ResumeLayout(true);}
+    }
+    internal static void StyleSettings(Control root){
+        foreach(var control in Descendants(root).ToArray()){
             var label=control as Label;if(label!=null){label.Font=UiTypography.Make(label.Font.Size>=17?17.5F:10F,label.Font.Bold?700:400);}
             if(control is Button)control.Font=UiTypography.Make(control.Text=="Настроить…"?9:9.5F,500);
             if(control is FieldInput||control is ThemedSelector)control.Font=UiTypography.Make(11);
@@ -104,15 +114,12 @@ static partial class Theme {
             if(control is AppearanceView||control is ExtraHelpView)control.Padding=Padding.Empty;
             var table=control as TableLayoutPanel;if(table!=null&&table.Tag is int){foreach(Control block in table.Controls){var position=table.GetPositionFromControl(block);bool full=table.GetColumnSpan(block)>1;block.Margin=new Padding(full||position.Column==0?0:8,0,full||position.Column==1?0:8,12);foreach(var fieldLabel in block.Controls.OfType<Label>())fieldLabel.Font=UiTypography.Make(9.5F,500);}}
         }
-        foreach(var appearance in Descendants(tabs).OfType<AppearanceView>().ToArray())appearance.ReferenceLayout();
-        int n=0;foreach(var page in tabs.Pages){page.BackColor=Theme.Bg;string text=page.Text=="Параметры VM"?(create?"Новая машина":"Параметры VM"):page.Text=="Сеть"?"Сетевые адаптеры":page.Text=="Аргументы QEMU"?"Дополнительные аргументы":page.Text=="Оформление"?"Значок системы":page.Text;string[] tags={"ПАРАМЕТРЫ","СЕТЬ","АРГУМЕНТЫ","СПРАВКА","ЗНАЧОК","JSON"};
-            foreach(var existing in Descendants(page).OfType<Label>().Where(l=>l.Text==text&&l.Font.Size>=17).ToArray()){existing.Parent.Controls.Remove(existing);existing.Dispose();}
-            foreach(var layout in Descendants(page).OfType<TableLayoutPanel>().Where(t=>t.Controls.OfType<ThemedEditor>().Any()).ToArray())layout.Padding=Padding.Empty;
-            if(page.Text=="Аргументы QEMU")foreach(var editorLayout in Descendants(page).OfType<TableLayoutPanel>().Where(t=>t.RowCount==3&&t.Controls.OfType<ThemedEditor>().Any()).ToArray()){var editorHeading=editorLayout.GetControlFromPosition(0,0) as FlowLayoutPanel;if(editorHeading!=null){editorHeading.AutoSize=false;Action fitHeading=()=>{int width=Math.Max(1,editorLayout.ClientSize.Width);int height=editorHeading.Controls.Cast<Control>().Sum(c=>c.GetPreferredSize(new Size(width,0)).Height+c.Margin.Vertical);editorHeading.Height=height;editorLayout.RowStyles[0].SizeType=SizeType.Absolute;editorLayout.RowStyles[0].Height=height+editorHeading.Margin.Vertical;};editorLayout.SizeChanged+=(s,e)=>fitHeading();fitHeading();}}
-            page.Controls.Add(new SettingsHeading(text,n<tags.Length?tags[n]:""));if(page.Text=="Конфигурация JSON")foreach(var editor in Descendants(page).OfType<ThemedEditor>())editor.Font=UiTypography.Make(11);n++;
-        }
-        }finally{for(int index=batch.Length-1;index>=0;index--)if(!batch[index].IsDisposed)batch[index].ResumeLayout(true);}
     }
+    internal static void FitArguments(PageView page){
+        StyleSettings(page);
+            foreach(var editorLayout in Descendants(page).OfType<TableLayoutPanel>().Where(t=>t.RowCount==3&&t.Controls.OfType<ThemedEditor>().Any()).ToArray()){var editorHeading=editorLayout.GetControlFromPosition(0,0) as FlowLayoutPanel;if(editorHeading!=null){editorHeading.AutoSize=false;Action fitHeading=()=>{int width=Math.Max(1,editorLayout.ClientSize.Width);int height=editorHeading.Controls.Cast<Control>().Sum(c=>c.GetPreferredSize(new Size(width,0)).Height+c.Margin.Vertical);editorHeading.Height=height;editorLayout.RowStyles[0].SizeType=SizeType.Absolute;editorLayout.RowStyles[0].Height=height+editorHeading.Margin.Vertical;};editorLayout.SizeChanged+=(s,e)=>fitHeading();fitHeading();}}
+    }
+
     public static TableLayoutPanel Fields(){var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=0,Padding=Padding.Empty,AutoScroll=false,BackColor=Bg,Tag=0};table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));return table;}
     public static Control FieldsView(TableLayoutPanel fields){return new ScrollSurface(fields);}
     public static Control Row(TableLayoutPanel table, string title, Control value, bool fullWidth=false) {
@@ -227,7 +234,7 @@ class PolarButton : Button {
     }
     protected override void OnPaint(PaintEventArgs e){
         Color background=Parent==null?Theme.Bg:Parent.BackColor;
-        if(Parent==null)e.Graphics.Clear(background);else{var saved=e.Graphics.Save();e.Graphics.TranslateTransform(-Left,-Top);using(var parentPaint=new PaintEventArgs(e.Graphics,new Rectangle(Left,Top,Width,Height))){InvokePaintBackground(Parent,parentPaint);InvokePaint(Parent,parentPaint);}e.Graphics.Restore(saved);}
+        if(Parent==null||background.A==255)e.Graphics.Clear(background);else{var saved=e.Graphics.Save();e.Graphics.TranslateTransform(-Left,-Top);using(var parentPaint=new PaintEventArgs(e.Graphics,new Rectangle(Left,Top,Width,Height))){InvokePaintBackground(Parent,parentPaint);InvokePaint(Parent,parentPaint);}e.Graphics.Restore(saved);}
         if(background.A==0)background=Theme.Bg;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         var bounds=new Rectangle(0,0,Math.Max(1,Width-1),Math.Max(1,Height-1));
         Color fill=Quiet||NavigationMode?background:BackColor,ink=ForeColor;

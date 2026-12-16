@@ -30,3 +30,32 @@ class PublicationChecks(unittest.TestCase):
         self.assertFalse(ci_ready(checks, 'other', self.env))
         self.assertFalse(ci_ready(checks, 'tested', dict(self.env, GITHUB_RUN_ID='456')))
         self.assertFalse(ci_ready(checks, 'tested', {}))
+
+class CumulativeChecks(unittest.TestCase):
+    def test_multiple_builds_and_missing_or_changed_assets(self):
+        import tempfile
+        from ci_release import verify_assets, VERSION, hash_file
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = 'build.11.zip'
+            assets = {}
+            rows = ['0'*64+'  build.1.zip']
+            for name in (package, 'update.json', f'QemuM-{VERSION}-Setup.exe',
+                         'QemuM.exe', 'QemuM-Refresh.exe'):
+                path = root/(f'QemuM-{VERSION}-app.zip' if name == package else name)
+                path.write_bytes(name.encode())
+                assets[name] = 'sha256:'+hash_file(path)
+                rows.append(hash_file(path)+'  '+name)
+            manifest = root/'published-SHA256SUMS.txt'
+            (root/'SHA256SUMS.txt').write_bytes(chr(10).join(rows[1:]).encode())
+            manifest.write_bytes(chr(10).join(rows).encode())
+            assets['SHA256SUMS.txt'] = 'sha256:'+hash_file(manifest)
+            verify_assets(assets, package, root)
+            for name in assets:
+                with self.assertRaises(ValueError):
+                    verify_assets(dict(assets, **{name:'bad'}), package, root)
+            for bad in (rows[:-1], rows+[rows[-1]]):
+                manifest.write_bytes(chr(10).join(bad).encode())
+                assets['SHA256SUMS.txt'] = 'sha256:'+hash_file(manifest)
+                with self.assertRaises(ValueError):
+                    verify_assets(assets, package, root)

@@ -174,6 +174,7 @@ def main():
                          for name, item in sorted(assets.items())
                          if item.get('digest') and name != 'SHA256SUMS.txt').encode('ascii')
     replace_asset('SHA256SUMS.txt', sums_bytes)
+    (OUT/'published-SHA256SUMS.txt').write_bytes(sums_bytes)
     if args.installer:
         body = ('## QemuM '+VERSION+' · сборка '+str(BUILD_NUMBER)+'\n\n'
                 '[**Установить QemuM для Windows x64**](https://github.com/ivan22822/QemuM/releases/download/v'+VERSION+'/QemuM-'+VERSION+'-Setup.exe)\n\n'

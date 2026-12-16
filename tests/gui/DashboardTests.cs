@@ -53,6 +53,12 @@ static class DashboardTests {
         Check(t.Order.Count==7&&!t.Order.Contains("X"),"partial group");
         t.Observe(Snapshot("ABCDEFGHIJ","2"));t.Reveal(t.Rows.Keys,false);
         Check(t.Order.Count==10,"ten equal long labels");
+        t.Pin();Check(t.Order[0]=="C"&&t.Pinned.Contains("C"),"pin active");
+        t.Active="E";t.Pin();t.Move(-1);Check(t.Order[0]=="E","pinned reorder");
+        t.Pin();t.Move(-1);Check(t.Order[0]=="C"&&t.Order[1]=="E","pin boundary");
+        Check(DashboardView.ValidIp("10.20.30.40")&&new[]{"127.0.0.1","1.2.3","1.2.3.456","01.2.3.4","1.2.3.4 &","224.0.0.1"}.All(x=>!DashboardView.ValidIp(x)),"IPv4 validation");
+        Check(DashboardView.ValidLogin("vm-user","65535")&&!DashboardView.ValidLogin("-o","22")&&
+            !DashboardView.ValidLogin("root&","22")&&!DashboardView.ValidLogin("user","0")&&!DashboardView.ValidLogin("user","65536"),"SSH validation");
         t.Observe(Snapshot("","2","ABCDEFGHIJ"));Check(t.Active==null&&t.Order.Count==0,"last confirmed stop");
         Console.WriteLine("Dashboard model: "+checks+" checks");
         return 0;
@@ -64,22 +70,37 @@ sealed partial class MainWindow {
         foreach(Control c in view.Controls){yield return c;foreach(var n in DashboardWalk(c))yield return n;}
     }
     static void CaptureDashboard(Control view,string folder,string name){
+        var form=view as Form;
+        if(form!=null&&form.WindowState==FormWindowState.Minimized){
+            form.WindowState=FormWindowState.Normal;Application.DoEvents();
+        }
+        if(form!=null&&form.Width<900)throw new Exception("incomplete capture: "+name);
         using(var image=new Bitmap(view.Width,view.Height)){
             view.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));
             image.Save(Path.Combine(folder,name+"-"+view.DeviceDpi+".png"),System.Drawing.Imaging.ImageFormat.Png);
         }
     }
     internal void CheckDashboard(string root,string mode){
+        Demo();StartPosition=FormStartPosition.Manual;Location=new Point(-5000,-5000);
+        Size=new Size(1024,768);Show();Application.DoEvents();
+        CaptureDashboard(this,root,"manager-"+mode);
+        BeginDashboardLaunch("lab-node-9");
+        if(dashboard.FindForm()!=this||!dashboard.Visible||managerView.Visible)throw new Exception("inline before launch");
+        Manager();
         const string mac="52:54:00:11:22:33";
         var machines=J.O();
         for(int i=0;i<10;i++){
             string id="lab-node-"+i;
             var card=J.O("id","lan","mac",mac,"label","Blue · Access 20","model","virtio-net-pci",
-                "prepared",true,"connected",true,"cable",true,"lease","10.38.2.50","saved","A");
+                "prepared",true,"connected",true,"cable",true,"ip","10.38.2.50","ip_source","DHCP","lease","10.38.2.50","saved","A");
             machines[id]=J.O("id",id,"label","Лабораторная машина с одинаковым длинным названием",
                 "stand","Лаборатория","state",i==3?"paused":"running","seconds",137,
+                "iso","debian-12.iso","activity",J.O("epoch","1","cpu_ms",34000,"io_bytes",73400320,"frames",1204),
                 "epoch","1","loaded",true,"cards",new[]{card},"profile","tcg");
         }
+        requestedVm="lab-node-9";ApplyDashboard(J.O("machines",machines));
+        if(dashboard.Visible||!managerView.Visible)throw new Exception("late QMP reopened dashboard");
+        running.Hide("lab-node-9");
         restoreDashboard=true;ApplyDashboard(J.O("machines",machines));
         Application.DoEvents();
         if(dashboard==null||running.Order.Count!=10)throw new Exception("ten tabs");
@@ -105,11 +126,43 @@ sealed partial class MainWindow {
             updated.First().PerformClick();Application.DoEvents();
             if(!DashboardWalk(first).Any(c=>c.Text.Contains("WHPX-WINDOWS")))throw new Exception("08 profile");
             updated.Last().PerformClick();Application.DoEvents();
-            CaptureDashboard(first,root,"dashboard-"+mode);
+            DashboardWalk(first).OfType<Button>().Single(b=>b.Text=="Закрепить").PerformClick();
+            Application.DoEvents();
+            if(running.Order[0]!="lab-node-9"||!DashboardWalk(first).Any(c=>c.Text=="Копировать IP"&&c.Visible))throw new Exception("pin or IP");
+            string copied=null;first.CopyAddress=value=>copied=value;
+            DashboardWalk(first).OfType<Button>().Single(b=>b.Text=="Копировать IP").PerformClick();
+            if(copied!="10.38.2.50"||!running.Notes[running.Active].Contains(copied))throw new Exception("copy IP and feedback");
+            var metric=DashboardWalk(first).Single(c=>c.Text.StartsWith("CPU  "));
+            if(!metric.Text.Contains("1204"))throw new Exception("no network counter");
+            J.D(machines["lab-node-9"])["epoch"]="2";ApplyDashboard(J.O("machines",machines));
+            if(metric.Text.Contains("1204"))throw new Exception("stale epoch");
+            J.D(machines["lab-node-9"])["epoch"]="1";ApplyDashboard(J.O("machines",machines));
+            Application.DoEvents();
+            CaptureDashboard(this,root,"dashboard-"+mode);
+            DashboardWalk(first).OfType<Button>().Single(b=>b.Text=="← Менеджер").PerformClick();
+            if(!managerView.Visible||running.Order.Count!=10)throw new Exception("back to manager");
+            OpenRunning("lab-node-9");
             foreach(float factor in new[]{1.25f,1.2f}){
-                first.Scale(new SizeF(factor,factor));Application.DoEvents();
-                CaptureDashboard(first,root,"dashboard-"+mode+(factor==1.25f?"-scale125":"-scale150"));
+                Scale(new SizeF(factor,factor));Application.DoEvents();
+                string suffix=factor==1.25f?"-scale125":"-scale150";
+                CaptureDashboard(this,root,"dashboard-"+mode+suffix);
+                Manager();Application.DoEvents();
+                CaptureDashboard(this,root,"manager-"+mode+suffix);
+                OpenRunning("lab-node-9");Application.DoEvents();
             }
+            first.Shortcut(Keys.Control|Keys.Tab);
+            if(running.Active!="lab-node-0")throw new Exception("Ctrl+Tab");
+            first.Shortcut(Keys.Control|Keys.Shift|Keys.Tab);
+            if(running.Active!="lab-node-9")throw new Exception("Ctrl+Shift+Tab");
+            for(int i=0;i<10;i++)first.Shortcut(Keys.Control|Keys.W);
+            if(!managerView.Visible||running.Rows.Count!=10)throw new Exception("hide last tab without stop");
+            BeginDashboardLaunch("lab-node-0, lab-node-1");
+            WatchStand("job",J.O("order",new[]{"lab-node-0","lab-node-1"}));
+            ApplyDashboard(J.O("machines",machines,"jobs",J.O("job",J.O("state","completed","steps",
+                J.O("lab-node-0","qmp-ready","lab-node-1","already-running")))));
+            if(first!=dashboard||!dashboard.Visible||running.Order.Count!=2)throw new Exception("inline group");
+            ApplyDashboard(J.O("machines",J.O(),"states",J.O("lab-node-0","stopped","lab-node-1","stopped")));
+            if(!managerView.Visible)throw new Exception("last stop");
             var member=J.O("vm","lab-node-9","nic","nic1","mac",mac,"temporary",true,"connected",true);
             string key=new String('a',32);
             var network=J.O("id",key,"name","Blue","members",new object[0]);
@@ -121,6 +174,6 @@ sealed partial class MainWindow {
                 canvas.ApplyStatus(null);
                 if(canvas.NetworkDetails(0).Contains(mac)||canvas.ZoomPercent!=125)throw new Exception("stale NIC or zoom");
             }
-        }finally{first.Close();}
+        }finally{Close();}
     }
 }

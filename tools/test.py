@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 
+os.environ["PYTHONUNBUFFERED"] = "1"
+
 from build import ROOT, GUI, compile_program, copy_runtime, HIDDEN
 
 
@@ -36,27 +38,34 @@ def gui_tests(include_qemu=False,only=None):
     from release import compile_launcher
     update_tests = ROOT / 'build' / 'tests' / 'UpdateTests.exe'
     update_tests.parent.mkdir(parents=True, exist_ok=True)
+    print('UpdateTests', flush=True)
     compile_launcher(update_tests, 'UpdateTests', [ROOT / 'tests' / 'gui' / 'UpdateTests.cs'])
     subprocess.run([str(update_tests), str(output)], timeout=60, creationflags=HIDDEN, check=True)
-    print('UpdateTests: passed')
+    print('UpdateTests: passed', flush=True)
     bootstrap = ROOT / 'build' / 'tests' / 'BootstrapTests.exe'
+    print('BootstrapTests', flush=True)
     compile_launcher(bootstrap, 'BootstrapTests', [ROOT / 'tests/gui/BootstrapTests.cs', ROOT / 'src/launcher/Setup.cs', ROOT / 'src/launcher/Launcher.cs'])
     subprocess.run([str(bootstrap), str(output), str(output)], timeout=60, creationflags=HIDDEN, check=True)
-    print('BootstrapTests: passed')
-    names = ['EditorTests', 'MenuTests', 'SelectorTests', 'InputStyleTests', 'AppearanceTests', 'SupportTests', 'ProfileTests', 'DisksDriversTests', 'SnapshotUiTests', 'StandsTests','StandsScaleTests','StandsHierarchyTests','HtmlWorkspaceTests','SplitGeometryTests',
+    print('BootstrapTests: passed', flush=True)
+    names = ['DashboardTests', 'ThemeTests', 'EditorTests', 'MenuTests', 'SelectorTests', 'InputStyleTests', 'AppearanceTests', 'SupportTests', 'ProfileTests', 'DisksDriversTests', 'SnapshotUiTests', 'StandsTests','StandsScaleTests','StandsHierarchyTests','HtmlWorkspaceTests','SplitGeometryTests',
              'StandIpv4Tests','RequestQueueTests','Stage1InteractionTests','Stage2InteractionTests','VirtualLibraryTests','Stage3LifecycleTests','AnimationClockTests','WindowEntranceTests','MotionLifecycleTests','BackdropContinuityTests','DialogResponseTests','InputGlyphTests','EditLayoutTests','StateWordTransitionTests','ReadUiLifecycleTests','TaskbarLaunchTests']
     if include_qemu:
         names.append('GuiTests')
         names.append('SnapshotRpcTests')
     if only:names=[only]
     for name in names:
+        print(name, flush=True)
         exe = ROOT / 'build' / 'tests' / (name + '.exe')
         compile_program(exe, name, (ROOT / 'tests' / 'gui' / (name + '.cs'),), manifest=GUI / 'app.manifest')
         shutil.copy2(GUI / 'VMManager.exe.config', exe.with_name(exe.name + '.config'))
         with tempfile.TemporaryDirectory(prefix=name + '-', dir=ROOT / 'build', ignore_cleanup_errors=True) as temporary:
             root = Path(temporary)
             iso, sentinel = fixture(root)
-            if name == 'SupportTests':
+            if name == 'DashboardTests':
+                args = [str(root)]
+            elif name == 'ThemeTests':
+                args = [str(output/'theme-results.txt')]
+            elif name == 'SupportTests':
                 args = [str(output), str(root)]
             elif name in ('AppearanceTests', 'ProfileTests', 'DisksDriversTests', 'StandsTests','StandsScaleTests','StandsHierarchyTests','HtmlWorkspaceTests','SplitGeometryTests',
                           'Stage1InteractionTests','Stage2InteractionTests','VirtualLibraryTests','Stage3LifecycleTests','AnimationClockTests','WindowEntranceTests','MotionLifecycleTests','BackdropContinuityTests','DialogResponseTests','InputGlyphTests','EditLayoutTests','StateWordTransitionTests','ReadUiLifecycleTests','TaskbarLaunchTests'):
@@ -89,7 +98,7 @@ def gui_tests(include_qemu=False,only=None):
             trace_file = output / trace_name
             error_file.unlink(missing_ok=True)
             try:
-                subprocess.run([str(exe), *args], timeout=180 if name in ('GuiTests','SnapshotRpcTests','StandsScaleTests','StandsTests','MotionLifecycleTests') else 60,
+                subprocess.run([str(exe), *args], timeout=180 if name in ('GuiTests','SnapshotRpcTests','StandsScaleTests','StandsTests','MotionLifecycleTests','ThemeTests','DashboardTests') else 60,
                                creationflags=HIDDEN, check=True)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 if trace_file.is_file():print(trace_file.read_text(encoding='utf-8',errors='replace')[-4000:],file=sys.stderr,flush=True)
@@ -97,7 +106,7 @@ def gui_tests(include_qemu=False,only=None):
                     print(error_file.read_text(encoding='utf-8',errors='replace')[-8000:],file=sys.stderr,flush=True)
                 raise
             assert iso.read_bytes() == sentinel, 'Test altered its placeholder ISO'
-        print(name + ': passed')
+        print(name + ': passed', flush=True)
 
 
 def main():

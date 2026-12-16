@@ -15,6 +15,18 @@ sealed class RunningTabs {
     internal readonly Dictionary<string,object> Retry=new Dictionary<string,object>();
     internal readonly HashSet<string> Busy=new HashSet<string>();
     internal readonly HashSet<string> Unknown=new HashSet<string>();
+    internal readonly HashSet<string> Pinned=new HashSet<string>();
+    internal void Pin(){
+        if(Active==null)return;
+        Order.Remove(Active);
+        if(!Pinned.Remove(Active))Pinned.Add(Active);
+        Order.Insert(Order.Count(Pinned.Contains),Active);
+    }
+    internal void Move(int delta){
+        int i=Order.IndexOf(Active),j=i+delta;
+        if(i<0||j<0||j>=Order.Count||Pinned.Contains(Active)!=Pinned.Contains(Order[j]))return;
+        Order.RemoveAt(i);Order.Insert(j,Active);
+    }
     internal string Active;
     internal bool Current(string name,string epoch){
         return Rows.ContainsKey(name)&&J.S(Rows[name],"epoch")==epoch;
@@ -34,7 +46,7 @@ sealed class RunningTabs {
         foreach(string name in Rows.Keys.ToArray()){
             if(live.ContainsKey(name))continue;
             if(J.S(states,name)=="stopped"){
-                Hide(name);Rows.Remove(name);Busy.Remove(name);Notes.Remove(name);Retry.Remove(name);Unknown.Remove(name);
+                Hide(name);Pinned.Remove(name);Rows.Remove(name);Busy.Remove(name);Notes.Remove(name);Retry.Remove(name);Unknown.Remove(name);
             }else Unknown.Add(name);
         }
         foreach(var pair in live){
@@ -47,7 +59,7 @@ sealed class RunningTabs {
     internal void Reveal(IEnumerable<string> names,bool single){
         foreach(var name in names){
             if(!Rows.ContainsKey(name)||Unknown.Contains(name))continue;
-            if(!Order.Contains(name))Order.Add(name);
+            if(!Order.Contains(name))Order.Insert(Pinned.Contains(name)?Order.Count(Pinned.Contains):Order.Count,name);
             if(single||Active==null)Active=name;
         }
     }
@@ -56,18 +68,44 @@ sealed class RunningTabs {
 sealed partial class MainWindow {
     readonly RunningTabs running=new RunningTabs();
     readonly Dictionary<string,List<string>> groups=new Dictionary<string,List<string>>();
-    RunningWindow dashboard;
+    DashboardView dashboard;
     readonly Dictionary<string,DateTime> finishedGroups=new Dictionary<string,DateTime>();
     string requestedVm,groupError="";
     int requestedPid;
     bool restoreDashboard;
     DateTime requestLimit;
-    internal void OpenRunning(string name,int pid=0){
-        if(Backend==null)return;
-        requestedVm=name;requestedPid=pid;restoreDashboard=name==null;
+    Control managerView;
+    bool inDashboard;
+    string launching;
+    internal void Manager(){
+        inDashboard=false;restoreDashboard=false;
+        if(dashboard!=null)dashboard.Visible=false;
+        managerView.Visible=true;
+    }
+    void BeginDashboardLaunch(string names){
+        launching=names;groupError="";restoreDashboard=false;
+        PresentDashboard(true);
+        // Paint before handing the start RPC to the worker. Never activate on completion.
+        dashboard.Refresh();
+    }
+    void LaunchFailed(){
+        launching=null;PresentDashboard(false);
+    }
+    void AwaitMachine(string name,int pid){
+        requestedVm=name;requestedPid=pid;
         requestLimit=DateTime.UtcNow.AddSeconds(60);
-        if(name!=null&&running.Rows.ContainsKey(name)&&pid==0&&!running.Unknown.Contains(name)){
-            running.Reveal(new[]{name},true);requestedVm=null;PresentDashboard(true);
+        Poll();
+    }
+    internal void OpenRunning(string name){
+        if(name!=null)restoreDashboard=false;
+        if(name!=null&&running.Rows.ContainsKey(name)&&!running.Unknown.Contains(name)){
+            running.Reveal(new[]{name},true);PresentDashboard(true);
+        }else if(name==null){
+            running.Reveal(running.Rows.Keys.OrderBy(n=>n),false);
+            if(running.Active!=null||launching!=null){restoreDashboard=false;PresentDashboard(true);}
+            else restoreDashboard=true;
+        }else{
+            BeginDashboardLaunch(name);AwaitMachine(name,0);return;
         }
         Poll();
     }
@@ -76,7 +114,7 @@ sealed partial class MainWindow {
         groupError="";
     }
     object DashboardRequest(){
-        return J.O("dashboard",true,"active",running.Active,"jobs",groups.Keys.ToArray());
+        return J.O("dashboard",true,"active",inDashboard?running.Active:null,"jobs",groups.Keys.ToArray());
     }
     void DashboardUnknown(){
         running.Unknown.UnionWith(running.Rows.Keys);
@@ -94,9 +132,9 @@ sealed partial class MainWindow {
         if(requestedVm!=null){
             object machine=J.V(J.V(result,"machines"),requestedVm);
             if(machine!=null&&(requestedPid==0||requestedPid==J.N(machine,"pid"))){
-                running.Reveal(new[]{requestedVm},true);requestedVm=null;show=true;
+                running.Reveal(new[]{requestedVm},true);requestedVm=null;launching=null;
             }else if(DateTime.UtcNow>requestLimit){
-                footer.Text=requestedVm+" · запуск не подтверждён. Проверь события.";requestedVm=null;
+                footer.Text=requestedVm+" · запуск не подтверждён. Проверь события.";requestedVm=null;launching=null;
             }
         }
         foreach(var pair in groups.ToArray()){
@@ -106,7 +144,7 @@ sealed partial class MainWindow {
                 if(!new[]{"qmp-ready","network-ready","tcp-ready","already-running"}.Contains(J.S(steps,name))
                    ||J.V(J.V(result,"machines"),name)==null)continue;
                 running.Reveal(new[]{name},false);pair.Value.Remove(name);
-                show|=dashboard==null||dashboard.WindowState==FormWindowState.Minimized;
+                if(requestedVm==null)launching=null;
             }
             if(new[]{"completed","failed","cancelled","interrupted"}.Contains(J.S(job,"state"))){
                 if(J.S(job,"error")!="")groupError=footer.Text=J.S(job,"error");
@@ -114,25 +152,26 @@ sealed partial class MainWindow {
                 bool awaiting=pair.Value.Any(n=>new[]{"qmp-ready","network-ready","tcp-ready","already-running"}.Contains(J.S(steps,n)));
                 if(!awaiting||(DateTime.UtcNow-finishedGroups[pair.Key]).TotalSeconds>60){
                     groups.Remove(pair.Key);finishedGroups.Remove(pair.Key);
+                    if(groups.Count==0&&requestedVm==null)launching=null;
                 }
             }
         }
         PresentDashboard(show);
-        if(previous!=running.Active&&running.Active!=null)Post(Poll);
+        if(inDashboard&&previous!=running.Active&&running.Active!=null)Post(Poll);
     }
-    void PresentDashboard(bool activate){
-        if(running.Active==null){if(dashboard!=null)dashboard.Close();return;}
+    void PresentDashboard(bool open){
+        if(closing||(!inDashboard&&!open))return;
+        if(running.Active==null&&launching==null){Manager();return;}
         if(dashboard==null){
-            if(!activate||closing)return;
-            dashboard=new RunningWindow(this,running);
-            dashboard.FormClosed+=(s,e)=>{dashboard=null;running.Order.Clear();running.Active=null;};
-            dashboard.Show();
+            dashboard=new DashboardView(this,running){Visible=false};
+            Controls.Add(dashboard);Controls.SetChildIndex(dashboard,0);
+            if(DeviceDpi!=96)dashboard.Scale(new SizeF(DeviceDpi/96f,DeviceDpi/96f));
         }
-        dashboard.Render(groupError);
-        if(activate){
-            if(dashboard.WindowState==FormWindowState.Minimized)dashboard.WindowState=FormWindowState.Normal;
-            dashboard.Activate();
+        if(!inDashboard){
+            inDashboard=true;managerView.Visible=false;dashboard.Visible=true;
         }
+        if(launching!=null)dashboard.Starting(launching);
+        else dashboard.Render(groupError);
     }
     internal void RunningSelection(){
         PresentDashboard(false);Poll();
@@ -142,12 +181,12 @@ sealed partial class MainWindow {
         if(page=="doctor"){RunDoctor(name);return;}
         OpenPanel(name);
         if(selected!=name)return;
-        if(page=="snapshots")Snapshots(name);else EditVm(name,page);
+        if(page=="snapshots"){Manager();Snapshots(name);}else EditVm(name,page);
     }
     internal async void RunningAction(object row,string title,Func<Task<object>> send,Func<object,string> describe,
                                       Func<object,object> retry=null){
         string name=J.S(row,"id"),epoch=J.S(row,"epoch");
-        if(!running.Current(name,epoch)||running.Unknown.Contains(name)||!running.Busy.Add(name))return;
+        if(!inDashboard||name!=running.Active||!running.Current(name,epoch)||running.Unknown.Contains(name)||!running.Busy.Add(name))return;
         running.Notes[name]=title+"…";
         PresentDashboard(false);
         try{
@@ -197,7 +236,17 @@ sealed class RunningMachineTab : PolarButton {
     }
 }
 
-sealed class RunningWindow : Form {
+sealed class DashboardView : UserControl {
+    readonly Label activity=Theme.Label("",10,Theme.Muted),iso=Theme.Label("",10,Theme.Muted);
+    readonly Button pin,hide;
+    readonly FlowLayoutPanel order=Theme.Flow();
+    readonly Label starting=Theme.Label("",15,null,true);
+    internal void Starting(string names){
+        starting.Text="Запуск ВМ…  "+names;
+        starting.Visible=true;scroll.Visible=list.Visible=hide.Enabled=order.Enabled=false;
+        count.Text="Подготовка";
+        stripKey=null;
+    }
     readonly MainWindow main;
     readonly RunningTabs tabs;
     readonly FlowLayoutPanel strip=Theme.Flow(true),body=Theme.Flow(true);
@@ -212,35 +261,42 @@ sealed class RunningWindow : Form {
     readonly ToolTip tips=Theme.ToolTip();
     string active,stripKey,layoutKey;
     int width;
-    internal RunningWindow(MainWindow main,RunningTabs tabs){
+    internal DashboardView(MainWindow main,RunningTabs tabs){
         this.main=main;this.tabs=tabs;
-        Text="Запущенные машины";Theme.Form(this,1160,748);
-        MinimumSize=new Size(810,560);
-        AutoScaleDimensions=new SizeF(96,96);
+        Dock=DockStyle.Fill;BackColor=Theme.Bg;AutoScaleMode=AutoScaleMode.None;
         var rail=new Panel{Dock=DockStyle.Left,Width=272,BackColor=Theme.Panel,Padding=new Padding(10,6,2,12)};
         count.Dock=DockStyle.Top;count.AutoSize=false;count.Height=54;count.TextAlign=ContentAlignment.MiddleLeft;
         count.Padding=new Padding(10,0,0,0);
         list=new ScrollSurface(strip){BackColor=Theme.Panel};
         strip.BackColor=Theme.Panel;strip.AccessibleName="Вкладки запущенных машин";
-        var hide=ActionButton("Скрыть вкладку",()=>{tabs.Hide(tabs.Active);main.RunningSelection();},"dialog:close");
+        hide=ActionButton("Скрыть вкладку",()=>{tabs.Hide(tabs.Active);main.RunningSelection();},"dialog:close");
         hide.Dock=DockStyle.Bottom;hide.AutoSize=false;hide.Height=40;
         tips.SetToolTip(hide,"Ctrl+W · Машина останется запущенной");
-        rail.Controls.Add(list);rail.Controls.Add(count);rail.Controls.Add(hide);
-        var tools=Theme.Label("Инструменты",14,null,true);
-        tools.Margin=new Padding(0,14,0,12);
+        var back=Theme.Button("← Менеджер",main.Manager,true);
+        back.Dock=DockStyle.Top;back.AutoSize=false;back.Height=42;
+        order.Dock=DockStyle.Bottom;order.WrapContents=false;order.BackColor=Theme.Panel;
+        pin=Theme.Button("Закрепить",()=>{tabs.Pin();main.RunningSelection();});
+        foreach(var b in new[]{pin,Theme.Button("↑",()=>{tabs.Move(-1);main.RunningSelection();}),Theme.Button("↓",()=>{tabs.Move(1);main.RunningSelection();})}){
+            b.AccessibleName=b==pin?null:b.Text=="↑"?"Вверх":"Вниз";
+            b.Padding=new Padding(8,4,8,4);b.Margin=new Padding(0,0,5,6);
+            order.Controls.Add(b);
+        }
+        tips.SetToolTip(order.Controls[1],"Вверх");tips.SetToolTip(order.Controls[2],"Вниз");
+        rail.Controls.Add(list);rail.Controls.Add(order);rail.Controls.Add(count);rail.Controls.Add(back);rail.Controls.Add(hide);
+        activity.Margin=new Padding(0,0,0,12);iso.Margin=new Padding(0,4,0,8);
         networkTitle.Margin=new Padding(0,12,0,4);
         heading.Margin=new Padding(0,0,0,10);
-        status.Margin=new Padding(0,0,0,18);
+        status.Margin=new Padding(0,0,0,6);
         power.Margin=new Padding(0,0,0,8);
         network.BackColor=Theme.Bg;network.Padding=Padding.Empty;
         hint.Margin=new Padding(0,5,0,0);
-        body.Controls.AddRange(new Control[]{context,heading,status,power,notice,networkTitle,network,tools,links,hint});
+        body.Controls.AddRange(new Control[]{context,heading,status,activity,power,notice,iso,links,networkTitle,network,hint});
         scroll=new ScrollSurface(body){Padding=new Padding(16,16,4,12)};
-        Controls.Add(scroll);Controls.Add(rail);
-        scroll.Resize+=(s,e)=>Fit();Shown+=(s,e)=>Fit();
-        DpiChanged+=(s,e)=>{stripKey=layoutKey=null;Fit();};
+        starting.AutoSize=false;starting.Dock=DockStyle.Fill;starting.TextAlign=ContentAlignment.MiddleCenter;
+        Controls.Add(starting);Controls.Add(scroll);Controls.Add(rail);
+        scroll.Resize+=(s,e)=>Fit();VisibleChanged+=(s,e)=>Fit();
+        DpiChangedAfterParent+=(s,e)=>{stripKey=layoutKey=null;Fit();};
         strip.SizeChanged+=(s,e)=>{foreach(Control c in strip.Controls)c.Width=strip.Width;};
-        FormClosed+=(s,e)=>{Clear(strip);Clear(power);Clear(network);Clear(links);};
         Disposed+=(s,e)=>tips.Dispose();
     }
     static PolarButton ActionButton(string text,Action action,string icon,bool primary=false){
@@ -250,7 +306,7 @@ sealed class RunningWindow : Form {
     }
     void Fit(){
         width=Math.Max(220,scroll.ClientSize.Width-scroll.Padding.Horizontal-scroll.ScrollBar.Width);
-        foreach(Control c in new Control[]{context,heading,status,notice,power,network,links,hint})c.MaximumSize=new Size(width,0);
+        foreach(Control c in new Control[]{context,heading,status,activity,iso,notice,power,network,links,hint})c.MaximumSize=new Size(width,0);
         network.MinimumSize=new Size(width,0);
         foreach(Control c in network.Controls)c.MaximumSize=new Size(Math.Max(180,width-network.Padding.Horizontal),0);
     }
@@ -271,23 +327,24 @@ sealed class RunningWindow : Form {
         tabs.Active=name;main.RunningSelection();
         foreach(Control c in strip.Controls)if((string)c.Tag==name){c.Focus();ShowTab(c);break;}
     }
-    protected override bool ProcessCmdKey(ref Message message,Keys keys){
+    internal bool Shortcut(Keys keys){
+        if(starting.Visible)return false;
         if((keys==(Keys.Control|Keys.Tab)||keys==(Keys.Control|Keys.Shift|Keys.Tab))&&tabs.Order.Count>0){
             int count=tabs.Order.Count;
             SelectTab(tabs.Order[(tabs.Order.IndexOf(active)+((keys&Keys.Shift)==0?1:-1)+count)%count]);return true;
         }
         if(keys==(Keys.Control|Keys.W)){tabs.Hide(active);main.RunningSelection();return true;}
-        return base.ProcessCmdKey(ref message,keys);
+        return false;
     }
     void DrawTabs(){
-        string key=String.Join("|",tabs.Order.Select(n=>n+":"+J.S(tabs.Rows[n],"label")+":"+J.S(tabs.Rows[n],"stand")));
+        string key=String.Join("|",tabs.Order.Select(n=>n+":"+tabs.Pinned.Contains(n)+":"+J.S(tabs.Rows[n],"label")+":"+J.S(tabs.Rows[n],"stand")));
         bool rebuild=stripKey!=key;
         if(rebuild){
             stripKey=key;strip.SuspendLayout();Clear(strip);
             count.Text="Машины   /   "+tabs.Order.Count;
             foreach(string name in tabs.Order){
                 string id=name;object row=tabs.Rows[id];
-                string text=J.S(row,"label",id);
+                string text=(tabs.Pinned.Contains(id)?"★  ":"")+J.S(row,"label",id);
                 var tab=new RunningMachineTab{Text=text,Tag=id,AutoSize=false,Width=strip.Width,
                     Height=(int)Math.Round(56*DeviceDpi/96f),Margin=new Padding(0,0,0,3),
                     AccessibleRole=AccessibleRole.PageTab,AccessibleName=text+" · "+id+" · "+J.S(row,"stand")};
@@ -310,11 +367,20 @@ sealed class RunningWindow : Form {
     }
     internal void Render(string summary){
         if(tabs.Active==null)return;
+        starting.Visible=false;scroll.Visible=list.Visible=hide.Enabled=order.Enabled=true;
+        pin.Text=tabs.Pinned.Contains(tabs.Active)?"Открепить":"Закрепить";
         bool changed=active!=tabs.Active;
         if(changed&&active!=null)offsets[active]=scroll.ScrollOffset;
         active=tabs.Active;DrawTabs();
         object row=tabs.Rows[active];
         bool uncertain=tabs.Unknown.Contains(active),pending=tabs.Busy.Contains(active);
+        object metrics=J.V(row,"activity");
+        if(uncertain||J.S(row,"epoch")==""||J.S(metrics,"epoch")!=J.S(row,"epoch"))metrics=null;
+        activity.Text="CPU  "+Metric(metrics,"cpu_ms",1000," с")+"     ·     Диск (I/O процесса)  "+
+            Metric(metrics,"io_bytes",1048576," МиБ")+"     ·     Сеть  "+Metric(metrics,"frames",1," кадров");
+        string path=uncertain?"":J.S(row,"iso");
+        iso.Text="ISO запуска  ·  "+(uncertain||J.V(row,"iso")==null?"н/д":path==""?"не подключён":System.IO.Path.GetFileName(path));
+        if(tips.GetToolTip(iso)!=path)tips.SetToolTip(iso,path);
         context.Text=J.S(row,"stand","Вне стенда")+"    /    "+active;
         heading.Text=J.S(row,"label",active);
         var uptime=TimeSpan.FromSeconds(J.N(row,"seconds"));
@@ -327,9 +393,10 @@ sealed class RunningWindow : Form {
         notice.Visible=notice.Text.Length>0;
         power.Enabled=network.Enabled=!pending&&!uncertain;
         links.Enabled=!pending;
-        if(!changed&&!J.B(row,"loaded")&&J.S(row,"problem")==""&&layoutKey!=null)return;
+
         var slots=J.A(J.V(row,"slots"));
-        string key=J.S(row,"stand_id")+J.S(row,"revision")+active+J.S(row,"epoch")+J.S(row,"state")+J.S(row,"pending")+J.B(row,"loaded")+
+        string key=J.Json().Serialize(new object[]{active,J.S(row,"epoch"),J.S(row,"stand_id"),J.S(row,"revision"),
+            J.S(row,"state"),J.S(row,"pending"),J.B(row,"loaded")})+
             J.Json().Serialize(J.V(row,"cards"))+String.Join(",",slots.Select(t=>J.S(t,"saved")+J.Json().Serialize(J.V(t,"plan"))))+tabs.Retry.ContainsKey(active);
         if(layoutKey==key)return;
         layoutKey=key;body.SuspendLayout();Clear(power);Clear(network);Clear(links);
@@ -350,6 +417,10 @@ sealed class RunningWindow : Form {
                 if(!SetForegroundWindow(handle))throw new InvalidOperationException("Выбери окно QEMU в панели задач.");
             }
         }catch(Exception error){MessageBox.Show(this,error.Message,"Консоль · "+J.S(row,"id"));}
+    }
+    static string Metric(object data,string key,double divisor,string suffix){
+        long n=J.L(data,key,-1);
+        return n<0?"н/д":(n/divisor).ToString("0.##")+suffix;
     }
     void DrawActions(object row){
         string name=J.S(row,"id");
@@ -424,6 +495,17 @@ sealed class RunningWindow : Form {
             facts.Controls.Add(Fact("Аренда DHCP",J.S(card,"lease","Нет данных")));
             facts.Controls.Add(Fact("IP в госте",J.S(card,"guest","Не проверен")));
             network.Controls.Add(facts);
+            string ip=J.S(card,"ip"),source=J.S(card,"ip_source");
+            if(ValidIp(ip)&&(source=="QGA"||source=="DHCP")){
+                var quick=Theme.Flow();quick.Margin=new Padding(0,6,0,6);
+                var address=Theme.Label(ip+" · "+source,10,Theme.Link,true);
+                address.Margin=new Padding(0,9,12,0);quick.Controls.Add(address);
+                foreach(string action in new[]{"Копировать IP","SSH…","RDP…"}){
+                    string command=action;
+                    quick.Controls.Add(Theme.Button(command,()=>Quick(row,card,command)));
+                }
+                network.Controls.Add(quick);
+            }
             foreach(Control block in facts.Controls)foreach(Control field in block.Controls)
                 tips.SetToolTip(field,"Аренда DHCP не подтверждает адрес внутри гостя. Доступность не проверялась.");
             if(J.S(card,"saved")!="")network.Controls.Add(Theme.Label("Следующий запуск стенда · "+J.S(card,"saved")+
@@ -454,6 +536,56 @@ sealed class RunningWindow : Form {
             network.Controls.Add(slotAction);
         }
         if(slots.Length==0&&J.S(row,"pending")=="")network.Controls.Add(Theme.Label("Для новой карты нужен свободный порт PCIe и отдельный коммутатор стенда.",10,Theme.Muted));
+    }
+    internal static bool ValidIp(string ip){
+        if(String.IsNullOrEmpty(ip))return false;
+        string[] parts=ip.Split('.');
+        byte value;
+        if(parts.Length!=4||parts.Any(x=>!Byte.TryParse(x,out value)||value.ToString()!=x))return false;
+        int first=Int32.Parse(parts[0]);
+        return first>0&&first<224&&first!=127&&!(first==169&&parts[1]=="254");
+    }
+    internal static bool ValidLogin(string user,string port){
+        int n;
+        return System.Text.RegularExpressions.Regex.IsMatch(user,@"\A[A-Za-z_][A-Za-z0-9_.-]{0,63}\z")&&
+            Int32.TryParse(port,out n)&&n>=1&&n<=65535&&n.ToString()==port;
+    }
+    bool CurrentAddress(object row,object card){
+        string id=J.S(row,"id");
+        return Visible&&id==tabs.Active&&tabs.Current(id,J.S(row,"epoch"))&&!tabs.Unknown.Contains(id)&&
+            !tabs.Busy.Contains(id)&&J.A(J.V(tabs.Rows[id],"cards")).Any(c=>J.S(c,"mac")==J.S(card,"mac")&&
+                J.S(c,"ip")==J.S(card,"ip")&&J.S(c,"ip_source")==J.S(card,"ip_source"));
+    }
+    internal Action<string> CopyAddress=Clipboard.SetText;
+    void Quick(object row,object card,string command){
+        string ip=J.S(card,"ip"),id=J.S(row,"id");
+        if(!ValidIp(ip)||!CurrentAddress(row,card))return;
+        try{
+            if(command=="Копировать IP"){
+                CopyAddress(ip);tabs.Notes[id]="Скопировано · "+ip;main.RunningSelection();return;
+            }
+            string file="mstsc.exe",args="/v:"+ip;
+            if(command=="SSH…"){
+                using(var dialog=new MotionDialog()){
+                    Theme.Form(dialog,570,370);dialog.Text="SSH · "+ip;
+                    var fields=Theme.Fields();var user=Theme.Input();var port=Theme.Input("22");
+                    Theme.Row(fields,"Пользователь",user,true);Theme.Row(fields,"Порт",port,true);
+                    var buttons=Theme.Flow();
+                    buttons.Controls.Add(Theme.Button("Подключиться",()=>{
+                        if(ValidLogin(user.Text,port.Text))dialog.DialogResult=DialogResult.OK;
+                        else MessageBox.Show(dialog,"Проверь логин и порт (1–65535).","SSH");
+                    },true));
+                    buttons.Controls.Add(Theme.Button("Отмена",dialog.Close));
+                    Theme.AuxiliaryDialog(dialog,fields,buttons,dialog.Text,"Укажи учётную запись гостя.");
+                    if(dialog.ShowDialog(main)!=DialogResult.OK)return;
+                    file=@"OpenSSH\ssh.exe";args="-p "+port.Text+" "+user.Text+"@"+ip;
+                }
+            }
+            if(!CurrentAddress(row,card))return;
+            var start=new ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory,file),args){
+                UseShellExecute=false,CreateNoWindow=false,WorkingDirectory=Environment.SystemDirectory};
+            using(Process child=Process.Start(start)){}
+        }catch(Exception error){MessageBox.Show(main,error.Message,command);}
     }
     int Duration(){
         using(var choose=new ChoiceDialog("Срок изменения",new[]{"До выключения","Сохранить для следующих запусков стенда"}))

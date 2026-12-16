@@ -72,6 +72,7 @@ sealed class LocalSwitch : IDisposable {
         }
     }
     sealed class Port {
+        public long Frames;
         public TcpListener Listener;public TcpClient Client;public Thread AcceptThread;
         public BlockingCollection<Delivery> Queue;public long Generation;
         public long VlanEpoch;
@@ -126,7 +127,7 @@ sealed class LocalSwitch : IDisposable {
             BlockingCollection<Delivery> queue;long generation;Guid claim;
             lock(gate){
                 if(closed||port.Client!=null||(guarded&&(port.OwnerPid!=acceptedPid||port.OwnerCreated!=acceptedCreated))){Interlocked.Increment(ref Rejected);Note("port-busy",port.Index);client.Close();continue;}
-                claim=port.Claim;port.Client=client;queue=new BlockingCollection<Delivery>(QueueFrames);port.Queue=queue;generation=++port.Generation;
+                claim=port.Claim;port.Client=client;queue=new BlockingCollection<Delivery>(QueueFrames);port.Queue=queue;generation=++port.Generation;Interlocked.Exchange(ref port.Frames,0);
                 Note("port-connected",port.Index);
             }
             // Only a reserved relay port sends the admission proof, before any Ethernet data.
@@ -162,7 +163,7 @@ sealed class LocalSwitch : IDisposable {
                 if(n<14||n>MaxFrame){Interlocked.Increment(ref Dropped);Note("malformed-frame",port.Index);break;}
                 long tick=clock();if(((tick-window)&0xffffffffL)>=1000){window=tick;frames=0;bytes=0;}
                 if(++frames>10000||(bytes+=n)>33554432){Interlocked.Increment(ref Dropped);Note("rate-limit",port.Index);break;}
-                byte[] frame=Exact(stream,(int)n);Interlocked.Increment(ref Received);
+                byte[] frame=Exact(stream,(int)n);Interlocked.Increment(ref Received);Interlocked.Increment(ref port.Frames);
                 lock(gate){
                     if(port.Client!=client||port.Generation!=generation)return;
                     if(guarded&&!WindowsPeer.Alive(port.OwnerPid,port.OwnerCreated))return;
@@ -310,7 +311,7 @@ sealed class LocalSwitch : IDisposable {
     }
     public bool CanStop(){lock(gate)return !ports.Any(p=>p.OwnerPid>0&&WindowsPeer.MayBeAlive(p.OwnerPid,p.OwnerCreated));}
     public bool HasOwners(){lock(gate)return ports.Any(p=>p.OwnerPid>0);}
-    public object Status(object[] dhcpLeases=null){lock(gate)return new{protocol=1,received=Interlocked.Read(ref Received),sent=Interlocked.Read(ref Sent),dropped=Interlocked.Read(ref Dropped),rejected=Interlocked.Read(ref Rejected),learned=macs.Count,last_event_utc=lastEvent,events=events.ToArray(),dhcp_vlans=dhcpVlans,dhcp_leases=dhcpLeases??new object[0],ports=ports.Select((p,i)=>new{index=i,port=((IPEndPoint)p.Listener.LocalEndpoint).Port,connected=p.Client!=null,authorized=p.OwnerPid>0,claim=p.Claim==Guid.Empty?null:p.Claim.ToString("N"),access_vlan=p.Vlan==null||p.Vlan.IsTrunk?(int?)null:p.Vlan.AccessId,vlan_epoch=p.VlanEpoch}).ToArray()};}
+    public object Status(object[] dhcpLeases=null){lock(gate)return new{protocol=1,received=Interlocked.Read(ref Received),sent=Interlocked.Read(ref Sent),dropped=Interlocked.Read(ref Dropped),rejected=Interlocked.Read(ref Rejected),learned=macs.Count,last_event_utc=lastEvent,events=events.ToArray(),dhcp_vlans=dhcpVlans,dhcp_leases=dhcpLeases??new object[0],ports=ports.Select((p,i)=>new{index=i,frames=Interlocked.Read(ref p.Frames),port=((IPEndPoint)p.Listener.LocalEndpoint).Port,connected=p.Client!=null,authorized=p.OwnerPid>0,claim=p.Claim==Guid.Empty?null:p.Claim.ToString("N"),access_vlan=p.Vlan==null||p.Vlan.IsTrunk?(int?)null:p.Vlan.AccessId,vlan_epoch=p.VlanEpoch}).ToArray()};}
     void Write(Port port,TcpClient client,BlockingCollection<Delivery> queue,long generation){
         try{
             var stream=client.GetStream();
@@ -327,7 +328,7 @@ sealed class LocalSwitch : IDisposable {
                 try{
                     byte[] frame=delivery.Frame;
                     int n=frame.Length;byte[] header={(byte)(n>>24),(byte)(n>>16),(byte)(n>>8),(byte)n};
-                    stream.Write(header,0,4);stream.Write(frame,0,n);Interlocked.Increment(ref Sent);
+                    stream.Write(header,0,4);stream.Write(frame,0,n);Interlocked.Increment(ref Sent);Interlocked.Increment(ref port.Frames);
                 }finally{
                     lock(gate){delivery.Source.WritesInFlight--;port.WritesInFlight--;}
                 }

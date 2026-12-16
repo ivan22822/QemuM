@@ -19,6 +19,12 @@ static class ThemeTests {
             if(form.IsHandleCreated)AssignHandle(form.Handle);
             else form.HandleCreated+=(s,e)=>AssignHandle(form.Handle);
         }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hwnd,int message,IntPtr w,IntPtr l);
+        internal void PaintIfOccluded(){
+            // Off-screen windows may receive no WM_PAINT until exposed.
+            if(!Seen)SendMessage(window.Handle,15,IntPtr.Zero,IntPtr.Zero);
+        }
         protected override void WndProc(ref Message message){
             if(message.Msg==15&&!Seen){
                 Seen=true;
@@ -274,13 +280,13 @@ static class ThemeTests {
                     Check(Theme.Mode==ThemeMode.Dark&&main.BackColor==Theme.Bg,"Initial main palette");
                     var probe=new FirstPaint(main);
                     main.Show();main.Demo();main.Refresh();Application.DoEvents();
-                    Check(probe.Seen&&probe.Correct,"First WM_PAINT palette");probe.ReleaseHandle();
+                    probe.PaintIfOccluded();Check(probe.Seen&&probe.Correct,"First WM_PAINT palette");probe.ReleaseHandle();
                     using(var child=new AppearanceDialog()){
                         Check(child.BackColor==Theme.Bg,"Initial child palette");
                         var childProbe=new FirstPaint(child);
                         child.Show(main);child.Refresh();Application.DoEvents();
                         Check(child.BackColor==Theme.Bg,"Shown child palette");
-                        Check(childProbe.Seen&&childProbe.Correct,"Child WM_PAINT palette");childProbe.ReleaseHandle();
+                        childProbe.PaintIfOccluded();Check(childProbe.Seen&&childProbe.Correct,"Child WM_PAINT palette");childProbe.ReleaseHandle();
                         child.Close();
                     }
                     Write("PASS dark startup palette before Show and at first WM_PAINT of MainWindow and AppearanceDialog");

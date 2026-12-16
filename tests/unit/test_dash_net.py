@@ -215,6 +215,24 @@ class Guest(unittest.TestCase):
                 service.control(dict(name='a',action='toggle',vm_epoch='old'))
         service.query.assert_not_called()
 
+    def test_active_epoch_counters_and_address(self):
+        from vm_dashboard import endpoint
+        card = dict(lease='10.1.2.3')
+        endpoint(card, ['127.0.0.1', 'invalid'])
+        self.assertEqual((card['ip'], card['ip_source']), ('10.1.2.3', 'DHCP'))
+        endpoint(card, ['10.2.3.4'])
+        self.assertEqual((card['ip'], card['ip_source']), ('10.2.3.4', 'QGA'))
+        service = Mock()
+        host = FakeHost()
+        host.active = dict(a=dict(pid=7, created=9), b=dict(pid=8, created=10))
+        service.stand_runtime.host = host
+        service.stand_runtime.store.list.return_value = dict(rows=[])
+        with patch('vm_dashboard.process_counters', return_value=dict(cpu_ms=345)) as counters:
+            rows = snapshot(service, dict(a='running', b='running'), dict(active='a'))['machines']
+            counters.assert_called_once_with(7, '9')
+            self.assertEqual(rows['a']['activity'], dict(epoch=epoch(host.active['a']), cpu_ms=345))
+            self.assertNotIn('activity', rows['b'])
+
     def test_dashboard_splits_paused_and_unconfirmed(self):
         service=Mock()
         host=FakeHost()

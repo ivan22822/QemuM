@@ -44,6 +44,10 @@ Use **↑ / ↓** to select a VM or lab, **Enter** to start it, and **Esc** to c
 
 ## Interface
 
+Starting a VM or lab switches the manager to its dashboard before QEMU opens. Use **← Менеджер** to return without stopping guests. Pin and reorder tabs for the session, switch with Ctrl+Tab or Ctrl+Shift+Tab and hide with Ctrl+W. **Открыть дашборд** restores hidden guests.
+
+The dashboard distinguishes DHCP leases from recent Guest Agent observations. Neither proves reachability. SSH and RDP use the Windows clients. CPU time, process I/O and switch port frame totals are cumulative. ISO shows the primary image selected at launch. Change it in settings for the next start. Unavailable data is marked **н/д**.
+
 The screenshots show the Russian-language interface.
 
 | VM settings | Snapshots |

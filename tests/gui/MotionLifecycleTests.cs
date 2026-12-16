@@ -35,11 +35,11 @@ static class MotionLifecycleTests {
 
     sealed class FixtureDialog : MotionDialog {
         internal ReferenceDialogBackdrop Backdrop { get; private set; }
-        internal FixtureDialog(Func<Bitmap,float,Bitmap> blur = null) {
+        internal FixtureDialog() {
             ClientSize = new Size(310, 155);
             StartPosition = FormStartPosition.CenterParent;
             Controls.Add(new TextBox { Dock = DockStyle.Top, Text = "Черновик" });
-            Backdrop = new ReferenceDialogBackdrop(this, blur);
+            Backdrop = new ReferenceDialogBackdrop(this);
             new DialogEntrance(this);
         }
         internal bool PressEscape() { return ProcessDialogKey(Keys.Escape); }
@@ -54,7 +54,7 @@ static class MotionLifecycleTests {
             dialog.Show(owner);
             Wait(() => dialog.Opacity == 1, "window entrance");
             var layer = owner.Controls.OfType<ReferenceBackdropSurface>().Single();
-            Wait(() => layer.Blend == 1, "backdrop entrance");
+            Wait(() => layer.Blend > 0, "backdrop entrance");
             dialog.Close();
             Check(dialog.Visible && dialog.Opacity == 1 && !dialog.ClosingWithMotion && attempts == 1, "active write vetoes close");
             saving = false;
@@ -62,13 +62,7 @@ static class MotionLifecycleTests {
             Check(dialog.Visible && dialog.Opacity == 1 && attempts == 2, "draft confirmation can veto close");
             keepDraft = false;
             dialog.Close();
-            if (!reduced) {
-                Check(dialog.Visible && dialog.Presentation.Exiting && !dialog.IsDisposed, "approved close defers disposal");
-                dialog.Close();
-                Check(attempts == 3 && dialog.Visible, "repeat WM_CLOSE does not replay guards");
-                Wait(() => dialog.IsDisposed || layer.Blend < 1, "backdrop exit");
-                Check(dialog.IsDisposed || (layer.Blend > 0 && dialog.Opacity < 1), "dialog and owner fade together");
-            }
+            Check(dialog.IsDisposed,"approved close is synchronous");
             Wait(() => dialog.IsDisposed, "modeless close");
             Check(attempts == 3 && closed == 1, "one final modeless close");
             Check(!owner.Controls.OfType<ReferenceBackdropSurface>().Any(), "closing releases owner layer");
@@ -122,15 +116,15 @@ static class MotionLifecycleTests {
         }
     }
 
-    static void FailedGraphicsWorker(Form owner) {
-        using (var dialog = new FixtureDialog((source, sigma) => { throw new IOException("synthetic blur failure"); })) {
+    static void LiveShade(Form owner) {
+        using (var dialog = new FixtureDialog()) {
             dialog.Show(owner);
-            Wait(() => dialog.Opacity == 1 && dialog.Backdrop.LastError != null, "graphics failure releases entrance");
-            Check(dialog.Backdrop.LastError.Contains("synthetic blur failure") &&
-                owner.Controls.OfType<ReferenceBackdropSurface>().Any(layer => layer.Visible && layer.Snapshot == null &&
-                    layer.Blend == ReferenceBackdropSurface.InitialShade), "background error retains the same visible shade until close");
+            Wait(() => dialog.Opacity == 1, "live shade entrance");
+            Check(dialog.Backdrop.LastError==null&&GraphicsResources.Bytes("frame")==0&&
+                owner.Controls.OfType<ReferenceBackdropSurface>().Any(layer=>layer.Visible&&
+                layer.Blend==Theme.Overlay.A/255f),"no owner frame allocated");
             dialog.Close();
-            Wait(() => dialog.IsDisposed && GraphicsResources.Bytes("frame") == 0, "failed blur releases images");
+            Wait(() => dialog.IsDisposed && GraphicsResources.Bytes("frame") == 0, "shade released");
         }
     }
 
@@ -242,7 +236,7 @@ static class MotionLifecycleTests {
                 CancelledAndRepeatedClose(owner, reduced);
                 ModalResults(owner);
                 NestedAndOwnerClose(owner);
-                FailedGraphicsWorker(owner);
+                LiveShade(owner);
                 SwitchTabs(owner, reduced);
                 NetworkDraft();
                 Repeat(owner, samples);

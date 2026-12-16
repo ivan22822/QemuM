@@ -59,7 +59,8 @@ static class AnimationClockTests {
    var header=new ReferenceHeader("Settings","Fixture","TEST");form.Controls.Add(header);form.Show();var time=Stopwatch.StartNew();while(!header.GhostReady&&time.ElapsedMilliseconds<5000)Pump(10);Check(header.GhostReady,"header prepares its static image");long frames=AnimationClock.Frames;Pump(250);Check(frames==AnimationClock.Frames&&!AnimationClock.Running,"static header has no continuous animation");form.Close();
   }
   Dropdown("Параметры VM");Dropdown("Участники стенда");
-  double oldGap=TimerGap(16),newGap=TimerGap(10);
-  File.WriteAllText(Path.Combine(args[1],"animation-clock-results.json"),J.Json().Serialize(J.O("passed",checks,"system_reduced_motion",MotionPaint.Reduced,"active_after",AnimationClock.ActiveCount,"timer_16_median_ms",oldGap,"timer_10_median_ms",newGap)));return 0;
+  Check(AnimationClock.FrameInterval==16,"frame interval");
+  double targetGap=TimerGap(AnimationClock.FrameInterval),oldGap=TimerGap(10);
+  File.WriteAllText(Path.Combine(args[1],"animation-clock-results.json"),J.Json().Serialize(J.O("passed",checks,"system_reduced_motion",MotionPaint.Reduced,"active_after",AnimationClock.ActiveCount,"timer_16_median_ms",targetGap,"timer_10_median_ms",oldGap)));return 0;
  }catch(Exception error){File.WriteAllText(Path.Combine(args[1],"animation-clock-error.txt"),"After "+checks+" checks: "+error);return 1;}}
 }

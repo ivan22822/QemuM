@@ -8,16 +8,13 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-// Only QemuM dialogs defer a close. WinForms still owns the modal loop and disposal.
 class SmoothForm : Form {
     public SmoothForm(){DoubleBuffered=true;SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.ResizeRedraw,true);}
-    protected override CreateParams CreateParams{get{var value=base.CreateParams;value.ExStyle|=0x02000000;return value;}}
 }
 
 class MotionDialog : SmoothForm {
     internal DialogEntrance Presentation { get; set; }
-    bool checkingClose, closeApproved, immediateClose, writing;
-    DialogResult approvedResult;
+    bool checkingClose, closeApproved, writing;
     internal bool ClosingWithMotion { get { return closeApproved; } }
 
     protected override bool ProcessDialogKey(Keys keyData) {
@@ -27,32 +24,14 @@ class MotionDialog : SmoothForm {
     }
 
     protected override void OnFormClosing(FormClosingEventArgs args) {
-        if (closeApproved) {
-            // WinForms re-enters on repeated WM_CLOSE and at final modal completion.
-            if (!immediateClose && Presentation.Exiting && IsUserClose(args.CloseReason)) args.Cancel = true;
-            return;
-        }
         if (checkingClose || writing) { args.Cancel = true; return; }
         checkingClose = true;
         try { base.OnFormClosing(args); }
         finally { checkingClose = false; }
-        // Let the native owner cascade run once, including every owned form's veto.
-        if (args.Cancel || immediateClose || OwnedForms.Length != 0 ||
-            Presentation == null || !IsUserClose(args.CloseReason) ||
-            Modal && DialogResult == DialogResult.None) return;
-
-        var result = DialogResult;
-        if (!Presentation.BeginExit(CompleteClose)) return;
-        approvedResult = result;
-        closeApproved = true;
-        args.Cancel = true;
+        closeApproved = !args.Cancel;
     }
 
-    internal void CloseImmediately() {
-        immediateClose = true;
-        try { Close(); }
-        finally { immediateClose = false; }
-    }
+    internal void CloseImmediately() { Close(); }
 
     internal void RunWrite(MainWindow main, string message, Func<object> work,
         Action<object> done, Action<Exception> failed = null) {
@@ -79,16 +58,6 @@ class MotionDialog : SmoothForm {
         }
     }
 
-    static bool IsUserClose(CloseReason reason) {
-        return reason == CloseReason.UserClosing || reason == CloseReason.None;
-    }
-
-    void CompleteClose() {
-        if (IsDisposed || Disposing || !Visible) return;
-        if (Modal && approvedResult != DialogResult.None) DialogResult = approvedResult;
-        else Close();
-    }
-
     protected override void OnVisibleChanged(EventArgs args) {
         if (Visible) closeApproved = false;
         base.OnVisibleChanged(args);
@@ -102,7 +71,7 @@ class MotionDialog : SmoothForm {
 
 // Native HWNDs and layout stay live at their final size throughout the transition.
 sealed class DialogEntrance : IDisposable, IMessageFilter {
-    internal const int Duration = 300, ExitDuration = 170;
+    internal const int Duration = 300;
     readonly Form form;
     readonly bool animate;
     readonly Stopwatch time = new Stopwatch();
@@ -110,7 +79,6 @@ sealed class DialogEntrance : IDisposable, IMessageFilter {
     bool active, disposed, shown, pending, presented, liveInput;
     int generation;
     internal bool Active { get { return active; } }
-    internal bool Exiting { get; private set; }
     internal float Progress { get; private set; }
     internal static long CapturedFrames{get{return 0;}}
     internal ReferenceHeader Header { get; set; }
@@ -191,43 +159,14 @@ sealed class DialogEntrance : IDisposable, IMessageFilter {
         return active;
     }
 
-    internal bool BeginExit(Action complete) {
-        if (disposed || !form.Visible || !form.IsHandleCreated || form.Opacity <= 0 ||
-            form.WindowState == FormWindowState.Minimized || Program.TestMode || MotionPaint.Reduced) return false;
-        int request = ++generation;
-        var initialOpacity = form.Opacity;
-        pending = false;
-        active = false;
-        Exiting = true;
-        Application.RemoveMessageFilter(this);
-        Application.AddMessageFilter(this);
-        double initialBackdrop = ReferenceDialogBackdrop.BeginExit(form);
-        time.Restart();
-        AnimationClock.Run(form, motion => {
-            float progress = motion ? MotionPaint.Ease((float)time.Elapsed.TotalMilliseconds / ExitDuration, .4F, 0, 1, 1) : 1;
-            form.Opacity = initialOpacity * (1 - progress);
-            ReferenceDialogBackdrop.SetExitOpacity(form, initialBackdrop * (1 - progress));
-            if (progress < 1) return true;
-            // Let WinForms finish processing the canceled first WM_CLOSE.
-            if (form.IsHandleCreated) form.BeginInvoke((Action)(() => {
-                if (!Exiting || request != generation) return;
-                Exiting = false;
-                complete();
-            }));
-            return false;
-        });
-        return true;
-    }
-
     public bool PreFilterMessage(ref Message message) {
-        if (!active && !pending && !Exiting) return false;
+        if (!active && !pending) return false;
         bool input = message.Msg >= 0x100 && message.Msg <= 0x109 ||
             message.Msg >= 0x200 && message.Msg <= 0x20E && message.Msg != 0x200 ||
             message.Msg >= 0xA1 && message.Msg <= 0xAD;
         if (!input) return false;
         var control = Control.FromChildHandle(message.HWnd);
         if (message.HWnd != form.Handle && (control == null || control.FindForm() != form)) return false;
-        if (Exiting) return true;
         // Input during preparation is delivered to the live control. The first
         // visible frame still waits for the owner's prepared background.
         if (active) FinishOpening();
@@ -244,7 +183,6 @@ sealed class DialogEntrance : IDisposable, IMessageFilter {
     }
 
     internal void FinishOpening() {
-        if (Exiting) return;
         bool restoreLocation = active;
         Stop();
         Progress = 1;
@@ -272,7 +210,7 @@ sealed class DialogEntrance : IDisposable, IMessageFilter {
     }
     void FormDisposed(object sender, EventArgs args) { Dispose(); }
     internal void Stop() {
-        active = pending = Exiting = false;
+        active = pending = false;
         generation++;
         AnimationClock.Cancel(form);
         Application.RemoveMessageFilter(this);
