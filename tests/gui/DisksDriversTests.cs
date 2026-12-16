@@ -42,9 +42,14 @@ static class DisksDriversTests {
         var driver = dlg.VirtioButton.RectangleToScreen(dlg.VirtioButton.ClientRectangle);
         var apply = dlg.ApplyButton.RectangleToScreen(dlg.ApplyButton.ClientRectangle);
         Check(row.Top >= list.Bottom + 8 && driver.Top >= row.Bottom + 16, "section spacing");
-        foreach (Control child in dlg.MediaList.Parent.Controls) {
-            if (child.Visible) Check(child.RectangleToScreen(child.ClientRectangle).Bottom <= apply.Top - 12,
-                                    "footer overlaps content: " + child.Text);
+        var surface = dlg.MediaList.Parent.Parent;
+        var surfaceRect = surface.RectangleToScreen(surface.ClientRectangle);
+        Check(surfaceRect.Bottom <= apply.Top - 12, "footer overlaps content surface");
+        if (dlg.MediaList.Parent.Height <= surface.ClientSize.Height) {
+            foreach (Control child in dlg.MediaList.Parent.Controls) {
+                if (child.Visible) Check(child.RectangleToScreen(child.ClientRectangle).Bottom <= apply.Top - 12,
+                                        "footer overlaps content: " + child.Text);
+            }
         }
         using (var bmp = new Bitmap(Math.Max(1, form.Width), Math.Max(1, form.Height))) {
             form.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
