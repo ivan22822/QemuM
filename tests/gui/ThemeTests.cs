@@ -88,7 +88,7 @@ static class ThemeTests {
         Theme.SetMode(ThemeMode.Dark);
         Write("PASS locked destination leaves the last committed preference intact");
     }
-    static void SelectPreview(AppearanceDialog dialog,MainWindow main) {
+    static void SelectPreview(Form dialog,MainWindow main) {
         var choice=All(dialog).OfType<ThemedSelector>().Single(c=>c.Items.Contains("Как в Windows"));
         choice.SelectedItem="Светлая";
         Check(Theme.Mode==ThemeMode.Light&&(Theme.HighContrast||!Theme.IsDark),"Light preview");
@@ -101,31 +101,19 @@ static class ThemeTests {
               "Both the owner and the settings window must repaint immediately");
     }
 
-    // Exercise the real service route, including the nested WinForms modal loop.
     static void Service(MainWindow main) {
-        bool tileClicked=false,finished=false;
-        using(var timer=new Timer{Interval=80}) {
-            timer.Tick+=(sender,args)=>{
-                var forms=Application.OpenForms.Cast<Form>().ToArray();
-                var dialog=forms.OfType<AppearanceDialog>().FirstOrDefault(f=>f.Visible);
-                if(dialog!=null) {
-                    timer.Stop();SelectPreview(dialog,main);
-                    ActionButton(dialog,"Отмена").PerformClick();finished=true;
-                    foreach(var window in forms.Where(f=>f!=main&&f!=dialog&&f.Visible))window.Close();
-                } else if(!tileClicked) {
-                    var tile=forms.SelectMany(All).OfType<ReferenceServiceTile>()
-                        .FirstOrDefault(t=>t.Text=="Настройки приложения"&&t.Visible);
-                    if(tile!=null) {
-                        Check(tile.Enabled,"Appearance preferences unavailable");
-                        tileClicked=true;
-                        tile.BeginInvoke((Action)tile.PerformClick);
-                    }
-                }
-            };
-            timer.Start();ActionButton(main,"Сервис").PerformClick();
-            Application.DoEvents();
-        }
-        Check(tileClicked&&finished&&Theme.Mode==ThemeMode.Dark,"Service > appearance > cancel");
+        Exception failure=null;
+        main.BeginInvoke((Action)(()=>{
+            var service=Application.OpenForms.Cast<Form>().Single(f=>f.Text=="Service · QemuM");
+            try{
+                ActionButton(service,"Настройки приложения").PerformClick();
+                SelectPreview(service,main);
+                ActionButton(service,"← Назад в Сервис").PerformClick();
+                Check(Theme.Mode==ThemeMode.Dark,"Back cancels appearance preview");
+            }catch(Exception ex){failure=ex;}finally{service.Close();}
+        }));
+        ActionButton(main,"Сервис").PerformClick();
+        if(failure!=null)throw failure;
     }
     static void TestDialog(MainWindow main,string path,string action) {
         using(var dialog=new AppearanceDialog()) {

@@ -201,6 +201,8 @@ sealed partial class MainWindow : SmoothForm {
         var tools=Theme.Flow(true);tools.Dock=DockStyle.Bottom;tools.BackColor=Theme.Panel;tools.Padding=new Padding(0,20,0,0);
         var add=Theme.Button("Новая машина",()=>{if(!standMode)CreateVm();});add.AutoSize=false;add.Size=new Size(208,42);add.Padding=new Padding(8,5,8,5);add.Margin=Padding.Empty;tools.Controls.Add(add);
         var runningButton=Theme.Button("Открыть дашборд",()=>OpenRunning(null));
+        runningButton.AutoSize=false;runningButton.Size=add.Size;runningButton.Padding=add.Padding;
+        runningButton.Margin=new Padding(0,8,0,0);
         runningButton.AccessibleName="Открыть дашборд запущенных ВМ";tools.Controls.Add(runningButton);
         left.Controls.Add(libraryScroll);left.Controls.Add(libraryHeader);left.Controls.Add(tools);
         detail.Dock=DockStyle.Fill;detail.Padding=new Padding(16,0,16,10);detail.BackColor=Theme.Bg;
@@ -270,7 +272,7 @@ sealed partial class MainWindow : SmoothForm {
             UiTypography.SetGdi(library,ref libraryFace,size,700);
             libraryMode.SetBounds(0,library.Bottom+(int)Math.Round(10*layoutScale),width,(int)Math.Round(38*layoutScale));
             search.SetBounds(0,libraryMode.Bottom+(int)Math.Round(10*layoutScale),width,search.Height);
-            add.Width=width;
+            add.Width=runningButton.Width=width;
             libraryHeader.Height=search.Bottom+(int)(14*layoutScale);
         };
         libraryHeader.SizeChanged+=(s,e)=>fitLibrary();library.TextChanged+=(s,e)=>fitLibrary();Shown+=(s,e)=>fitLibrary();
@@ -297,32 +299,76 @@ sealed partial class MainWindow : SmoothForm {
         Action selectedAction=null;
         using(var service=new MotionDialog()){
             service.Text="Service · QemuM";Theme.Form(service,1000,580);
-            var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=3,Margin=Padding.Empty};
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,108));body.RowStyles.Add(new RowStyle(SizeType.Absolute,108));body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            Action<Action> choose=action=>{selectedAction=action;service.Close();};
-            string vmName=standMode&&selectedStand!=null?null:selected;
-            var settings=new ReferenceServiceTile("dialog:settings","Настройки приложения","Оформление и тема",()=>{
-                using(var dialog=new AppearanceDialog())dialog.ShowDialog(service);
+            var body=new BufferedPanel();
+            var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=2,Margin=Padding.Empty};
+            for(int i=0;i<2;i++){
+                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+                grid.RowStyles.Add(new RowStyle(SizeType.Percent,50));
+            }
+            body.Controls.Add(grid);
+            var preview=new ThemePreview(service);
+            Control active=null,origin=null;
+            Button back=null;
+            back=Theme.Button("← Назад в Сервис",()=>{
+                preview.Restore();
+                service.CancelButton=null;active.Hide();grid.Show();back.Hide();origin.Focus();
             });
-            settings.AccessibleDescription="Светлая, тёмная или системная тема Windows.";
-            body.Controls.Add(settings,0,0);
-            body.Controls.Add(new ReferenceServiceTile("dialog:shield","Диагностика","QEMU, среда и возможности",()=>choose(()=>RunDoctor(null))),1,0);
-            body.Controls.Add(new ReferenceServiceTile("dialog:folder","Копии параметров","Копии, импорт и экспорт JSON",()=>choose(()=>CreateVm(true))),0,1);
-            body.Controls.Add(new ReferenceServiceTile("dialog:layers","Обновления","Версия и канал обновлений",()=>choose(()=>AlphaIntegration.Updates(this))),1,1);
-            var extras=Theme.Flow();extras.Margin=new Padding(0,10,0,0);
-            extras.Controls.Add(Theme.Button("Обновить список",()=>choose(()=>{if(standMode)LoadStands();else Reload();})));
-            var exportZip=Theme.Button("Экспортировать в ZIP · "+(vmName??"выбери VM"),()=>choose(()=>{if(vmName==null)return;Snapshots(vmName);var view=snapshotPage.Tool as SnapshotCatalogView;if(selected==vmName&&view!=null)view.ExportCurrent(vmName);}));exportZip.Enabled=vmName!=null;extras.Controls.Add(exportZip);
-            extras.Controls.Add(Theme.Button("Восстановить ВМ из ZIP",()=>choose(OpenZipRestore)));
-            extras.Controls.Add(Theme.Button("Перенести из VirtualBox",()=>choose(OpenVBoxMove)));
-            var doctorVm=Theme.Button("VM Doctor · "+(vmName??"выбери VM"),()=>choose(()=>RunDoctor(vmName)));doctorVm.Enabled=vmName!=null;extras.Controls.Add(doctorVm);
-            extras.Controls.Add(Theme.Button("Помощь / отчёт",()=>choose(()=>{using(var window=new SupportWindow(this,vmName,true))window.ShowDialog(this);})));
-            if(selectedStand!=null){string id=J.S(selectedStand,"id");extras.Controls.Add(Theme.Button("Отчёт стенда · "+J.S(selectedStand,"name"),()=>choose(()=>ExportStand(id))));}
-            foreach(Control item in extras.Controls)item.Margin=new Padding(0,0,10,10);
-            body.Controls.Add(extras,0,2);body.SetColumnSpan(extras,2);
-            var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Закрыть",service.Close));Theme.Dialog(service,new ScrollSurface(body){MeasureChildBounds=true},buttons,"Сервис","Инструменты приложения","СЕРВИС");service.ShowDialog(this);
+            back.Visible=false;
+            Func<string,string,string,FlowLayoutPanel> category=(icon,title,description)=>{
+                var page=Theme.Flow(true);
+                page.AutoSize=false;page.Dock=DockStyle.Fill;page.AutoScroll=true;page.Visible=false;
+                page.Controls.Add(Theme.Label(title,16,Theme.Text,true));
+                body.Controls.Add(page);
+                ReferenceServiceTile tile=null;
+                tile=new ReferenceServiceTile(icon,title,description,()=>{
+                    active=page;origin=tile;grid.Hide();page.Show();back.Show();
+                    service.CancelButton=back;back.DialogResult=DialogResult.None;
+                    if(!page.SelectNextControl(null,true,true,true,false))back.Focus();
+                });
+                int index=grid.Controls.Count;
+                tile.TabIndex=index;grid.Controls.Add(tile,index%2,index/2);
+                return page;
+            };
+            Action<Action> choose=action=>{if(Busy)return;selectedAction=action;service.Close();};
+            string vmName=standMode&&selectedStand!=null?null:selected;
+            var settings=category("dialog:settings","Настройки приложения","Оформление, тема и обновление списка");
+            settings.Controls.Add(Theme.Label("Тема приложения",11,Theme.Text));
+            preview.Choice.Width=320;
+            settings.Controls.Add(preview.Choice);
+            settings.Controls.Add(Theme.Label(Theme.HighContrast?"Включены контрастные цвета Windows.":"Выбор виден сразу. Чтобы сохранить тему, нажмите «Применить».",10,Theme.Muted));
+            settings.Controls.Add(Theme.Button("Применить",()=>{if(preview.Save())back.PerformClick();},true));
+            settings.Controls.Add(preview.Error);
+            settings.Controls.Add(Theme.Button("Обновить список",()=>choose(()=>{if(standMode)LoadStands();else Reload();})));
+            var diagnostics=category("dialog:shield","Диагностика","Проверка QEMU, VM Doctor и помощь");
+            diagnostics.Controls.Add(Theme.Button("QEMU, среда и возможности",()=>choose(()=>RunDoctor(null))));
+            var copies=category("dialog:folder","Копии и перенос","Параметры JSON, архивы ZIP и VirtualBox");
+            copies.Controls.Add(Theme.Button("Копии параметров, импорт и экспорт JSON",()=>choose(()=>CreateVm(true))));
+            var exportZip=Theme.Button("Экспортировать в ZIP · "+(vmName??"выбери VM"),()=>choose(()=>{if(vmName==null)return;Snapshots(vmName);var view=snapshotPage.Tool as SnapshotCatalogView;if(selected==vmName&&view!=null)view.ExportCurrent(vmName);}));exportZip.Enabled=vmName!=null;copies.Controls.Add(exportZip);
+            copies.Controls.Add(Theme.Button("Восстановить ВМ из ZIP",()=>choose(OpenZipRestore)));
+            copies.Controls.Add(Theme.Button("Перенести из VirtualBox",()=>choose(OpenVBoxMove)));
+            var doctorVm=Theme.Button("VM Doctor · "+(vmName??"выбери VM"),()=>choose(()=>RunDoctor(vmName)));doctorVm.Enabled=vmName!=null;diagnostics.Controls.Add(doctorVm);
+            diagnostics.Controls.Add(Theme.Button("Помощь / отчёт",()=>choose(()=>{using(var window=new SupportWindow(this,vmName,true))window.ShowDialog(this);})));
+            if(selectedStand!=null){string id=J.S(selectedStand,"id");diagnostics.Controls.Add(Theme.Button("Отчёт стенда · "+J.S(selectedStand,"name"),()=>choose(()=>ExportStand(id))));}
+            var updates=category("dialog:layers","Обновления","Версия, канал и проверка обновлений");
+            updates.Controls.Add(Theme.Label("QemuM "+AlphaIntegration.Version+" · Канал Alpha",11,Theme.Muted));
+            updates.Controls.Add(Theme.Button("Проверить обновления",()=>choose(()=>AlphaIntegration.Updates(this))));
+            foreach(var page in body.Controls.OfType<FlowLayoutPanel>()){
+                foreach(Control item in page.Controls){
+                    item.Margin=new Padding(6,6,6,4);
+                    if(Busy&&(item is Button||item==preview.Choice))item.Enabled=false;
+                }
+                if(Busy)page.Controls.Add(Theme.Label("Дождитесь завершения текущей операции.",10,Theme.Muted));
+            }
+            var buttons=new TableLayoutPanel{AutoSize=true,ColumnCount=2,RowCount=1};
+            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+            buttons.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            buttons.Controls.Add(back,0,0);
+            buttons.Controls.Add(Theme.Button("Закрыть",service.Close),1,0);
+            Theme.Dialog(service,body,buttons,"Сервис","Инструменты приложения","СЕРВИС");
+            try {service.ShowDialog(this);}
+            finally {preview.Restore();}
         }
-        if(selectedAction!=null)selectedAction();
+        if(selectedAction!=null&&!Busy)selectedAction();
     }
     Panel ToolPage(string title,string actionTitle,Action action){var page=new BufferedPanel{Padding=new Padding(12),BackColor=Theme.Bg};var caption=Theme.Label(title,12,null,true);caption.Dock=DockStyle.Top;var open=Theme.Button(actionTitle,action);open.Dock=DockStyle.Top;page.Controls.Add(open);page.Controls.Add(caption);return page;}
     Panel PreviewPage(ThemedEditor preview,string buttonTitle,Action action) {

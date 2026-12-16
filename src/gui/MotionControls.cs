@@ -530,14 +530,16 @@ sealed class ReferenceServiceTile : PolarButton {
     readonly string icon,heading,description;
     float scale=1;
     protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);}
-    public ReferenceServiceTile(string icon,string heading,string description,Action action){this.icon=icon;this.heading=heading;this.description=description;Text=heading;AccessibleName=heading;AccessibleDescription=description;Dock=DockStyle.Fill;Margin=new Padding(0,0,10,4);Click+=(s,e)=>action();}
+    public ReferenceServiceTile(string icon,string heading,string description,Action action){this.icon=icon;this.heading=heading;this.description=description;Text=heading;AccessibleName=heading;AccessibleDescription=description;Dock=DockStyle.Fill;Margin=new Padding(6);Click+=(s,e)=>action();}
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
-        Color fill=Enabled&&IsPressed?Theme.Pressed:Enabled&&Hovered?Theme.Hover:Theme.Bg;
+        Color fill=Enabled&&IsPressed?Theme.Pressed:Enabled&&(Hovered||Focused)?Theme.Hover:Theme.Surface;
         Color ink=Enabled?Theme.Text:Theme.Disabled;
         Color secondary=Enabled?Theme.Muted:Theme.Disabled;
         g.Clear(fill);g.SmoothingMode=SmoothingMode.AntiAlias;
-        int pad=(int)(8*scale),width=Math.Max(1,Width-2*pad);
+        using(var edge=new Pen(Hovered||Focused?Theme.Focus:Theme.Line,Math.Max(1,scale)))
+            g.DrawRectangle(edge,1,1,Width-3,Height-3);
+        int pad=(int)(20*scale),width=Math.Max(1,Width-2*pad);
         int iconSize=(int)(22*scale),gap=(int)(5*scale);
         var flags=TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis;
         using(var title=UiTypography.Gdi(14*scale,700))

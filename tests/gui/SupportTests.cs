@@ -9,6 +9,12 @@ using System.Windows.Forms;
 static class SupportTests {
     static IEnumerable<Control> All(Control root){foreach(Control child in root.Controls){yield return child;foreach(var item in All(child))yield return item;}}
     static void Check(bool value,string message){if(!value)throw new Exception(message);}
+    static void Capture(Form window,string folder,string name){
+        using(var image=new Bitmap(window.Width,window.Height)){
+            window.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));
+            image.Save(Path.Combine(folder,name+".png"));
+        }
+    }
     [STAThread]static int Main(string[] args){
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Program.TestMode=true;
         try{
@@ -19,15 +25,37 @@ static class SupportTests {
             using(var main=new MainWindow(args[1],null,true,false)){
                 main.Show();main.Demo();Application.DoEvents();
                 var service=All(main).OfType<Button>().Single(button=>button.Text=="Сервис");
-                Exception serviceError=null;main.BeginInvoke((Action)(()=>{var window=Application.OpenForms.Cast<Form>().Single(form=>form.Text=="Service · QemuM");try{Check(All(window).OfType<Button>().Any(button=>button.Text=="Обновления"),"service retains the updates action");Check(All(window).OfType<Button>().Any(button=>button.Text=="Помощь / отчёт"),"service retains support");
-                    Check(All(window).OfType<ReferenceServiceTile>().Any(button=>button.Text=="Копии параметров"),"service exposes VM configuration copies");
-                    Check(All(window).OfType<ScrollSurface>().All(surface=>!surface.ScrollBar.Visible),"service actions fit without scrolling "+String.Join(" ",All(window).Where(c=>c is ScrollSurface||c is TableLayoutPanel||c is FlowLayoutPanel).Select(c=>c.GetType().Name+c.Bounds+" preferred="+c.GetPreferredSize(new Size(c.Width,0)))));
-                    foreach(var button in All(window).OfType<Button>()){
-                        for(Control parent=button.Parent;parent!=null&&parent!=window;parent=parent.Parent)
-                            Check(parent.RectangleToScreen(parent.ClientRectangle).Contains(button.RectangleToScreen(button.ClientRectangle)),"service action is fully visible: "+button.Text);
-                    }
-                    using(var image=new Bitmap(window.Width,window.Height)){window.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(args[0],"service-fit.png"));}
-                    }catch(Exception error){serviceError=error;}finally{window.Close();}}));service.PerformClick();if(serviceError!=null)throw serviceError;
+                foreach(var mode in new[]{ThemeMode.Light,ThemeMode.Dark}){
+                    Theme.SetMode(mode);
+                    Exception serviceError=null;
+                    main.BeginInvoke((Action)(()=>{
+                        var window=Application.OpenForms.Cast<Form>().Single(form=>form.Text=="Service · QemuM");
+                        try{
+                            var tiles=All(window).OfType<ReferenceServiceTile>().OrderBy(t=>t.TabIndex).ToArray();
+                            Check(tiles.Length==4&&tiles[2].Text=="Копии и перенос","four service categories");
+                            var expected=new[]{"Обновить список","Помощь / отчёт","Перенести из VirtualBox","Проверить обновления"};
+                            foreach(int scale in new[]{100,125,150}){
+                                float factor=scale==125?1.25f:1.2f;
+                                if(scale!=100)window.Scale(new SizeF(factor,factor));
+                                string prefix="service-"+mode+"-"+scale;
+                                Check(tiles.All(t=>t.Visible&&t.Height>=t.Parent.Height*.4),"full-height service grid");
+                                Capture(window,args[0],prefix);
+                                for(int i=0;i<tiles.Length;i++){
+                                    tiles[i].PerformClick();
+                                    var actions=All(window).OfType<Button>().Where(b=>b.Visible).ToArray();
+                                    Check(!tiles.Any(t=>t.Visible)&&actions.Any(b=>b.Text==expected[i]),"page "+i);
+                                    foreach(var button in actions)
+                                        Check(button.Parent.ClientRectangle.Contains(button.Bounds),"clipped "+button.Text+" "+button.Bounds+" "+button.Parent.Size);
+                                    if(i==2)Capture(window,args[0],prefix+"-copies");
+                                    if(i%2==0)actions.Single(b=>b.Text=="← Назад в Сервис").PerformClick();
+                                    else typeof(MotionDialog).GetMethod("ProcessDialogKey",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(window,new object[]{Keys.Escape});
+                                    Check(tiles[i].Visible&&window.DialogResult==DialogResult.None,"return from "+i);
+                                }
+                            }
+                        }catch(Exception error){serviceError=error;}finally{window.Close();}
+                    }));
+                    service.PerformClick();if(serviceError!=null)throw serviceError;
+                }
                 using(var faq=new FaqWindow()){
                     faq.Show();Application.DoEvents();
                     Check(FaqWindow.Entries.Length>=35,"FAQ covers application features");

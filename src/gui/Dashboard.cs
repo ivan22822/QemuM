@@ -428,14 +428,11 @@ sealed class DashboardView : UserControl {
         power.Controls.Add(ActionButton("Открыть консоль",()=>ConsoleWindow(row),"monitor",true));
         power.Controls.Add(ActionButton(paused?"Продолжить":"Пауза",()=>ControlGuest(row,"toggle"),paused?"play":"pause"));
         power.Controls.Add(ActionButton("Перезагрузить",()=>ControlGuest(row,"reset"),null));
-        power.Controls.Add(ActionButton("Выключить",()=>ControlGuest(row,"shutdown"),"power"));
-        Button more=null;
-        more=Theme.Button("Ещё",()=>{
-            var menu=new ContextMenuStrip{Renderer=new NightMenuRenderer(),BackColor=Theme.Panel,ForeColor=Theme.Text};
-            menu.Items.Add("Принудительно остановить QEMU…",null,(s,e)=>ControlGuest(row,"quit")).ForeColor=Theme.Red;
-            menu.Closed+=(s,e)=>menu.Dispose();menu.Show(more,new Point(0,more.Height));
-        });
-        ((PolarButton)more).TrailingIcon="chevron-down";power.Controls.Add(more);
+        var shutdown=Theme.Flow();
+        shutdown.Dock=DockStyle.None;shutdown.AutoSizeMode=AutoSizeMode.GrowAndShrink;shutdown.WrapContents=false;
+        shutdown.Controls.Add(ActionButton("Выключить",()=>ControlGuest(row,"shutdown"),"power"));
+        shutdown.Controls.Add(Theme.Button("Принудительно остановить",()=>ControlGuest(row,"quit"),false,true));
+        power.Controls.Add(shutdown);
         string[] labels={"Снимки","Сменить ISO","События","Диагностика","Следующий запуск"};
         int index=0;
         foreach(string page in new[]{"snapshots","iso","events","doctor","settings"}){

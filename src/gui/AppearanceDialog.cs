@@ -2,25 +2,50 @@
 using System.Drawing;
 using System.Windows.Forms;
 
-// A preview is scoped to this dialog. No data is attached to VM profiles.
+sealed class ThemePreview {
+    ThemeMode saved=Theme.Mode;
+    internal readonly ThemedSelector Choice=Theme.Combo("Светлая","Тёмная","Как в Windows");
+    internal readonly Label Error=Theme.Label("",10,Theme.Red);
+    internal ThemePreview(MotionDialog owner){
+        Error.Visible=false;
+        Choice.SelectedIndex=(int)saved;
+        Choice.AccessibleName="Тема приложения";
+        Choice.SelectedIndexChanged+=(s,e)=>{
+            if(Choice.SelectedIndex<0||owner.ClosingWithMotion)return;
+            Error.Visible=false;
+            Theme.SetMode((ThemeMode)Choice.SelectedIndex);
+        };
+    }
+    internal bool Save(){
+        try {Theme.Save();}
+        catch(Exception ex){
+            if(!(ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException))throw;
+            Error.Text="Не удалось сохранить тему. "+ex.Message;
+            Error.Visible=true;
+            return false;
+        }
+        saved=Theme.Mode;
+        return true;
+    }
+    internal void Restore(){
+        if(Theme.Mode!=saved)Theme.SetMode(saved);
+        Choice.SelectedIndex=(int)saved;
+        Error.Visible=false;
+    }
+}
+
 sealed class AppearanceDialog : MotionDialog {
-    readonly ThemeMode original=Theme.Mode;
-    readonly ThemedSelector choice=Theme.Combo("Светлая","Тёмная","Как в Windows");
-    readonly Label error=Theme.Label("",10,Theme.Red);
-    bool committed,finished;
+    readonly ThemePreview preview;
+    bool finished;
 
     public AppearanceDialog() {
         Text="Настройки приложения";
         Theme.Form(this,720,450);
         MinimumSize=new Size(540,440);
         var body=Theme.Fields();
-        choice.SelectedIndex=(int)original;
-        choice.AccessibleName="Тема приложения";
-        choice.SelectedIndexChanged+=(s,e)=>{
-            if(choice.SelectedIndex<0||ClosingWithMotion)return;
-            error.Visible=false;
-            Theme.SetMode((ThemeMode)choice.SelectedIndex);
-        };
+        preview=new ThemePreview(this);
+        var choice=preview.Choice;
+        var error=preview.Error;
         Theme.Row(body,"Тема приложения",choice,true);
         var message=Theme.Label(Theme.HighContrast
             ?"Сейчас действуют контрастные цвета Windows. Выбранная тема будет видна после отключения высокой контрастности."
@@ -41,21 +66,14 @@ sealed class AppearanceDialog : MotionDialog {
     }
     void Apply() {
         if(ClosingWithMotion||finished)return;
-        try {Theme.Save();}
-        catch(Exception ex) {
-            if(!(ex is System.IO.IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException))throw;
-            error.Text="Не удалось сохранить тему. "+ex.Message;
-            error.Visible=true;
-            return;
-        }
-        committed=true;
+        if(!preview.Save())return;
         DialogResult=DialogResult.OK;
         Close();
     }
     void EndPreview() {
         if(finished)return;
         finished=true;
-        if(!committed && Theme.Mode!=original)Theme.SetMode(original);
+        preview.Restore();
     }
     protected override void OnFormClosed(FormClosedEventArgs args) {EndPreview();base.OnFormClosed(args);}
     protected override void Dispose(bool disposing) {if(disposing)EndPreview();base.Dispose(disposing);}

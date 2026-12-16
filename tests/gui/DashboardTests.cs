@@ -80,10 +80,41 @@ sealed partial class MainWindow {
             image.Save(Path.Combine(folder,name+"-"+view.DeviceDpi+".png"),System.Drawing.Imaging.ImageFormat.Png);
         }
     }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr GetActiveWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr hwnd,System.Text.StringBuilder text,int count);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool PostMessage(IntPtr hwnd,int message,IntPtr wp,IntPtr lp);
+    void CheckPowerCancel(Control view){
+        var stop=DashboardWalk(view).OfType<PolarButton>().Single(b=>b.Text=="Принудительно остановить");
+        var row=stop.Parent.Controls.OfType<Button>();
+        if(!stop.Danger||!row.Any(b=>b.Text=="Выключить"&&b.Top==stop.Top)||DashboardWalk(view).Any(b=>b.Text=="Ещё"))throw new Exception("power actions");
+        bool cancelled=false;
+        using(var timer=new System.Windows.Forms.Timer{Interval=50}){
+            timer.Tick+=(s,e)=>{
+                var hwnd=GetActiveWindow();
+                var title=new System.Text.StringBuilder(100);
+                GetWindowText(hwnd,title,title.Capacity);
+                if(title.ToString()!="Подтверждение")return;
+                timer.Stop();
+                cancelled=PostMessage(hwnd,0x111,new IntPtr(7),IntPtr.Zero); // WM_COMMAND, IDNO
+            };
+            timer.Start();stop.PerformClick();
+        }
+        if(!cancelled||!stop.Enabled||Busy)throw new Exception("quit cancelled");
+    }
+    void CheckLibraryGap(){
+        var add=DashboardWalk(this).OfType<Button>().Single(b=>b.Text=="Новая машина");
+        var open=add.Parent.Controls.OfType<Button>().Single(b=>b.Text=="Открыть дашборд");
+        if(add.Width!=open.Width||add.Height!=open.Height||add.Left!=open.Left||
+            open.Top-add.Bottom!=open.Margin.Top||open.Margin.Top<8||open.Bottom>open.Parent.Height)
+            throw new Exception("library geometry "+add.Bounds+" "+open.Bounds+" "+open.Parent.Size);
+    }
     internal void CheckDashboard(string root,string mode){
         Demo();StartPosition=FormStartPosition.Manual;Location=new Point(-5000,-5000);
         Size=new Size(1024,768);Show();Application.DoEvents();
-        CaptureDashboard(this,root,"manager-"+mode);
+        CheckLibraryGap();CaptureDashboard(this,root,"manager-"+mode);
         BeginDashboardLaunch("lab-node-9");
         if(dashboard.FindForm()!=this||!dashboard.Visible||managerView.Visible)throw new Exception("inline before launch");
         Manager();
@@ -138,7 +169,7 @@ sealed partial class MainWindow {
             if(metric.Text.Contains("1204"))throw new Exception("stale epoch");
             J.D(machines["lab-node-9"])["epoch"]="1";ApplyDashboard(J.O("machines",machines));
             Application.DoEvents();
-            CaptureDashboard(this,root,"dashboard-"+mode);
+            CheckPowerCancel(first);CaptureDashboard(this,root,"dashboard-"+mode);
             DashboardWalk(first).OfType<Button>().Single(b=>b.Text=="← Менеджер").PerformClick();
             if(!managerView.Visible||running.Order.Count!=10)throw new Exception("back to manager");
             OpenRunning("lab-node-9");
@@ -147,7 +178,7 @@ sealed partial class MainWindow {
                 string suffix=factor==1.25f?"-scale125":"-scale150";
                 CaptureDashboard(this,root,"dashboard-"+mode+suffix);
                 Manager();Application.DoEvents();
-                CaptureDashboard(this,root,"manager-"+mode+suffix);
+                CheckLibraryGap();CaptureDashboard(this,root,"manager-"+mode+suffix);
                 OpenRunning("lab-node-9");Application.DoEvents();
             }
             first.Shortcut(Keys.Control|Keys.Tab);
