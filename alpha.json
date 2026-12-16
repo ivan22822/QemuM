@@ -2,8 +2,8 @@
   "schema": 1,
   "min_launcher_protocol": 1,
   "version": "0.1.0-alpha.7",
-  "build": 11,
+  "build": 12,
   "channel": "alpha",
-  "url": "https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-build.11-app.zip",
-  "sha256": "9873faa345eef5dc823ac1ee4e896d3640a19e46631f480d9c80490d30af7926"
+  "url": "https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-build.12-app.zip",
+  "sha256": "b67c5d7ec39feaada6e9230e692700936e110d9e85d022ac78b235562b6b97bf"
 }
