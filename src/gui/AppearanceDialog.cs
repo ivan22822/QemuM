@@ -11,7 +11,7 @@ sealed class AppearanceDialog : MotionDialog {
 
     public AppearanceDialog() {
         Text="Настройки приложения";
-        Theme.Form(this,720,550);
+        Theme.Form(this,720,450);
         MinimumSize=new Size(540,440);
         var body=Theme.Fields();
         choice.SelectedIndex=(int)original;

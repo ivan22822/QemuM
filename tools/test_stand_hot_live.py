@@ -91,6 +91,9 @@ def run(root,report,live):
                           mac=MAC[:-1]+str(i+1))],extra_args=['-display','none','-monitor','none',
                           '-serial','tcp:127.0.0.1:'+str(listener.getsockname()[1]),'-kernel',str(kernel),
                           '-initrd',str(initrd),'-append','console=ttyS0 panic=1 net.ifnames=0'])
+                if report.get('dash_net') and i<2:
+                    data['network_adapters'].append(dict(id='aux',type='user',model='virtio-net-pci',
+                        mac='52:54:00:78:00:0'+str(i+1)))
                 (root/'machines'/(name+'.json')).write_text(json.dumps(data),encoding='utf-8')
         row=upgrade(create('Hot test',names))
         row.update(schema_version=6,multicast=[],switches=[])
@@ -100,8 +103,11 @@ def run(root,report,live):
                 members=[dict(vm=n,nic='lan') for n in names[i*2:i*2+2]],
                 ipv4=dict(mode='dhcp-reserved',subnet=prefix+'0/24',server=prefix+'1',
                           pool_start=prefix+'10',pool_end=prefix+'19',reservations=[dict(mac=MAC,ip=prefix+'50')])))
+        if report.get('dash_net'):
+            from stand_dash_net import prepare
+            prepare(root,row,names)
         row=Store(root).save(row,0)
-        a,b=[g['id'] for g in row['switches']]
+        a,b=[g['id'] for g in row['switches'][:2]]
         rpc=dict(id=row['id'],revision=row['revision'])
         service=Service(root)
         service.switch_helper=root/'helper/QemuM.Switch.exe'
@@ -121,6 +127,7 @@ def run(root,report,live):
         try:
             nic=report.get('nic')
             opts=dict(prepare_nic=dict(vm=names[0],network_id=b)) if nic else dict(hot=dict(vm=names[0],nic='lan'))
+            if report.get('dash_net'):opts={}
             plan=service.stand_plan(dict(id=row['id'],**opts))
             if nic:
                 assert plan['nic_slot']['port_id']==2 and b+'-2' in plan['ports']
@@ -138,11 +145,15 @@ def run(root,report,live):
             assert MAC in initial,initial
             acquire(guest,'eth0','10.38.1.50')
             guest.run('ping -c 1 -W 2 10.38.1.70')
-            if not nic:
+            if not nic and not report.get('dash_net'):
                 state=service.stand_hot_network(rpc)
                 assert state['choice']==a and state['connected'],state
             nat_process=None
-            if report.get('nic_cases'):
+            if report.get('dash_net'):
+                from stand_dash_net import exercise
+                snapshot=(root/'machines'/(names[0]+'.json')).read_bytes()
+                permanent,temporary=exercise(root,service,row,names,guest,neighbor,report)
+            elif report.get('nic_cases'):
                 from stand_nic_cases import run_cases
                 old_request=run_cases(root,service,rpc,names,guest,right,initial,guest_identity,report)
                 neighbor.run('ping -c 1 -W 2 10.38.2.70')
@@ -245,6 +256,17 @@ def run(root,report,live):
                 assert not any(final.get(k) for k in ('nic_attached','nic_slot','nic_pending','switches'))
                 assert not list((root/'stand-runtime/active').glob('*.lock'))
                 report['checks'].append('temporary relay, switches and markers cleared')
+            if report.get('dash_net'):
+                assert not list((root/'stand-runtime/active').glob('*.lock'))
+                finish(service.stand_plan(rpc))
+                cold=[Serial(sock,stack) for sock in consoles]
+                cold[0].run('grep -q '+permanent+' /sys/class/net/*/address && ! grep -q '+temporary+' /sys/class/net/*/address')
+                assert not service.stand_hot_network(dict(rpc,endpoint=dict(vm=names[0],nic='aux')))['cable']
+                assert snapshot==(root/'machines'/(names[0]+'.json')).read_bytes()
+                finish(service.stand_plan(dict(id=row['id'],action='stop',force=True)))
+                for child in children:child.wait(8)
+                assert not list((root/'stand-runtime/active').glob('*.lock'))
+                report['checks'].append('saved MAC and cable restored, temporary absent, profile unchanged, markers clear')
             if 'T10' in report.get('nic_cases',[]):
                 from stand_nic_cases import denied, Conflict
                 denied(lambda: service.stand_nic_add(old_request),'Запуск или сеть стенда изменились',Conflict)
@@ -252,12 +274,12 @@ def run(root,report,live):
                 report['checks'].append('T10: old plan rejected after actual shutdown')
             if report.get('remove'):
                 plan=service.stand_plan(dict(id=row['id']))
-                assert 'nic_slot' not in plan and b+'-2' not in plan['ports']
+                assert 'nic_slot' not in plan  # cold auto-preparation may expose free slots
                 finish(plan)
                 cold=[Serial(sock,stack) for sock in consoles]
                 cold[0].run('test -e /sys/class/net/eth0 && ! grep -q '+mac+' /sys/class/net/*/address')
                 assert snapshot==(root/'machines'/(names[0]+'.json')).read_bytes()
-                assert 'nic_hotplug' not in service.stand_overview(rpc)
+                assert not service.stand_overview(rpc).get('nic_hotplug',{}).get('adapters')
                 finish(service.stand_plan(dict(id=row['id'],action='stop',force=True)))
                 for child in children:child.wait(8)
                 assert not list((root/'stand-runtime/active').glob('*.lock'))
@@ -293,12 +315,17 @@ if __name__=='__main__':
     parser.add_argument('--recovery-gui',action='store_true',help='recover interrupted removal from a new MainWindow process')
     from stand_nic_cases import CASES
     parser.add_argument('--nic-cases',nargs='+',choices=CASES,help='selected 5B acceptance cases on one temporary stand')
+    parser.add_argument('--dash-net',action='store_true',help='interactive build 9 delta, opens MainWindow twice')
+    parser.add_argument('--external',action='store_true',help='explicitly allow outbound DNS/HTTPS in --dash-net')
     args=parser.parse_args()
+    if args.external and not args.dash_net:parser.error('--external requires --dash-net')
+    if args.dash_net and (not args.live or args.faults or args.nic or args.remove or args.nic_cases or args.recovery_gui):
+        parser.error('use --live --dash-net separately')
     if args.nic_cases:
         if not args.live or args.remove or args.recovery_gui or args.faults:
             parser.error('--nic-cases requires --live without --remove, --recovery-gui or --faults')
         args.nic=True
-    if args.route_gui and (not args.live or args.nic or args.nic_cases or args.remove or args.faults or args.recovery_gui):
+    if args.route_gui and (args.dash_net or not args.live or args.nic or args.nic_cases or args.remove or args.faults or args.recovery_gui):
         parser.error('--route-gui requires --live alone')
     if args.recovery_gui:
         if not args.live:parser.error('--recovery-gui requires --live')
@@ -307,8 +334,12 @@ if __name__=='__main__':
     if args.nic and args.faults:parser.error('choose one test')
     if not __debug__:parser.error('Assertions must be enabled')
     folder=Path('C:/workspace/qemum-5b' if args.nic else 'C:/workspace/qemum-4b')/uuid.uuid4().hex
-    folder.mkdir(parents=True)
+    if args.dash_net:folder=Path(tempfile.mkdtemp(prefix='qemum-dash-')).resolve()
+    else:folder.mkdir(parents=True)
     report=dict(passed=False,checks=[],route_gui=args.route_gui,live=args.live,faults=args.faults,nic=args.nic,remove=args.remove,recovery_gui=args.recovery_gui,nic_cases=list(dict.fromkeys(args.nic_cases or [])))
+    if args.dash_net:
+        report.update(dash_net=True,external=args.external)
+        print(folder,flush=True)
     try:
         with tempfile.TemporaryDirectory(dir=folder) as temp:run(Path(temp),report,args.live)
     except Exception:

@@ -3,29 +3,30 @@ import re
 from copy import deepcopy
 import vm
 from vm_hot_network import RelayControl
-from vm_nic_add import Addition, require, selection, vacant
+from vm_nic_add import Addition, require, selection, vacant, find_slot, active_key
 from vm_nic_hotplug import binding, inspect_card, validate
 from vm_stands import identifier
 
 
-def preview(row,journal):
-    plan=selection(row,journal)
+def preview(row,journal,slot=None):
+    slot=slot or journal.get('nic_slot')
+    plan=selection(row,journal,slot)
     if not plan:
         return None
-    active=journal.get('nic_attached',{}).get(plan['vm_id'])
+    active=journal.get('nic_attached',{}).get(active_key(plan))
     if not active or journal.get('nic_pending'):
         return None
     saved=active['binding']
     if any(saved.get(k)!=v for k,v in binding(plan).items()):
         return None
     plan=dict(saved,action='remove',plan_revision=row['revision'])
-    return dict(plan=plan,network_name=journal['nic_slot']['network_name'],
+    return dict(plan=plan,network_name=slot['network_name'],
                 warning=(f"{plan['vm_id']} · {plan['device_id']} · {plan['mac']} · "
-                         f"{journal['nic_slot']['network_name']}. "
+                         f"{slot['network_name']}. "
                          "Связь через карту и зависящие от неё пробросы прервутся. "
                          "Аренда DHCP может сохраняться до истечения срока. "
                          "Проверь другой канал управления. Маршрут гостя неизвестен. "
-                         "Загрузочные и постоянные карты меняются после выключения."))
+                         "Загрузочные карты меняются после выключения."))
 
 
 class Removal(Addition):
@@ -56,10 +57,10 @@ class Removal(Addition):
         self.check_identity()
 
     def prepare(self,row,journal):
-        offer=preview(row,journal)
+        offer=preview(row,journal,find_slot(journal,self.request))
         require(offer and dict(offer['plan'],operation_id=self.request['operation_id'])==self.request,
                 'Выбери временную карту текущего запуска. Другие карты меняются после остановки.')
-        active=journal['nic_attached'][self.request['vm_id']]
+        active=journal['nic_attached'][active_key(self.request)]
         self.load(journal,journal['nic_operations'][active['claim']])
         return offer['plan']
 
@@ -139,7 +140,7 @@ class Removal(Addition):
         if self.request['action']=='add':
             original=old
         else:
-            active=journal['nic_attached'][self.request['vm_id']]
+            active=journal['nic_attached'][active_key(self.request)]
             original=journal['nic_operations'][active['claim']]
         self.load(journal,original)
         outcome=self.runtime._nic_observe(journal,old)

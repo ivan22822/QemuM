@@ -3,7 +3,7 @@ import re
 import time
 import uuid
 from vm_hot_network import RelayControl
-from vm_nic_hotplug import NicConflict, epoch, inspect_card
+from vm_nic_hotplug import NicConflict, epoch, inspect_card, active_key
 from vm_stands import identifier
 
 
@@ -12,13 +12,13 @@ def require(condition, reason):
         raise NicConflict(reason)
 
 
-def preparation(choice,row,configs):
+def preparation(choice,row,configs,*,dedicated=False):
     require(type(choice) is dict and set(choice)=={'vm','network_id'},'Выбери ВМ и обычный коммутатор.')
     name=choice['vm']
     key=identifier(choice['network_id'])
     group=next((g for g in row.get('switches',[]) if g['id']==key),None)
     require(isinstance(name,str) and name in configs and group and 'segments' not in group
-            and len(group['members'])<64 and all(e['vm']!=name for e in group['members']),
+            and len(group['members'])<64 and (dedicated or all(e['vm']!=name for e in group['members'])),
             'Нужен отдельный коммутатор без VLAN со свободным портом.')
     data=configs[name]
     require(data.get('launch_profile')=='tcg','Для подготовки NIC выбери профиль TCG.')
@@ -31,8 +31,12 @@ def preparation(choice,row,configs):
     return dict(vm=name,network_id=key,network_name=group['name'],port_id=len(group['members']),slot='rp1')
 
 
-def selection(row,journal):
-    slot=journal.get('nic_slot')
+def find_slot(journal,req):
+    return next((s for s in journal.get('nic_slots',[]) if s['vm']==req['vm_id'] and s['slot']==req['slot']),journal.get('nic_slot'))
+
+
+def selection(row,journal,slot=None):
+    slot=slot or journal.get('nic_slot')
     if not slot:
         return None
     owner=journal.get('owned',{}).get(slot['vm'])
@@ -41,7 +45,7 @@ def selection(row,journal):
         return None
     return dict(stand_id=row['id'],vm_id=slot['vm'],vm_epoch=epoch(owner['identity']),
                 run_id=switch['run_id'],network_id=slot['network_id'],port_id=slot['port_id'],
-                plan_revision=row['revision'],slot='rp1',model='virtio-net-pci',mode='temporary',action='add')
+                plan_revision=row['revision'],slot=slot.get('slot','rp1'),model='virtio-net-pci',mode='temporary',action='add')
 
 
 def request_for(plan,operation):
@@ -50,24 +54,24 @@ def request_for(plan,operation):
                 mac='52:54:00:'+':'.join(token[i:i+2] for i in (0,2,4)))
 
 
-def view(row,journal):
-    plan=selection(row,journal)
+def view(row,journal,slot=None):
+    plan=selection(row,journal,slot)
     if not plan:
         return None
     pending=journal.get('nic_pending')
-    active=journal.get('nic_attached',{}).get(plan['vm_id'])
+    active=journal.get('nic_attached',{}).get(active_key(plan))
     return dict(plan=plan,operation_id=pending,state='unknown' if pending else 'attached' if active else 'available',
                 adapters=[active['binding']] if active else [],guest='unknown',next_launch='unchanged')
 
 
 def vacant(query,request):
     devices=query('qom-list',{'path':'/machine/peripheral'})
-    require(any(x.get('name')=='rp1' and x.get('type')=='child<pcie-root-port>' for x in devices),
-            'Нет подготовленного PCIe-порта rp1.')
+    require(any(x.get('name')==request['slot'] and x.get('type')=='child<pcie-root-port>' for x in devices),
+            'Нет подготовленного PCIe-порта.')
     require(not any(x['name'] in (request['device_id'],request['netdev_id']) for x in devices),
             'ID устройства занят.')
     bridges=[d['pci_bridge'] for bus in query('query-pci') for d in bus['devices']
-             if d.get('qdev_id')=='rp1' and 'pci_bridge' in d]
+             if d.get('qdev_id')==request['slot'] and 'pci_bridge' in d]
     require(len(bridges)==1 and not bridges[0].get('devices'),'PCIe-порт занят.')
     network=query('human-monitor-command',{'command-line':'info network'})
     require(isinstance(network,str) and 'type=nic,' in network and request['mac'] not in network.lower()
@@ -82,6 +86,14 @@ def options(runtime,args):
     state=runtime.overview(key)
     require(row['revision']==state['revision']==args.get('revision'),'Стенд изменился. Открой его заново.')
     nic=state.get('nic_hotplug')
+    if state.get('nic_slots') and not (nic or {}).get('operation_id'):
+        if 'select' not in args:
+            return dict(action='choose',choices=[dict(vm=c['plan']['vm_id'],slot=c['plan']['slot'],
+                        network=c['network'],state=c['state']) for c in state['nic_slots']])
+        choice=args['select']
+        nic=next((c for c in state['nic_slots'] if c['plan']['vm_id']==choice.get('vm')
+                  and c['plan']['slot']==choice.get('slot') and c['network']==choice.get('network')),None)
+        require(nic,'Слот изменился.')
     if nic:
         plan=nic['plan']
         network=next(g for g in row['switches'] if g['id']==plan['network_id'])
@@ -128,7 +140,7 @@ class Addition:
         self.op=self.request['operation_id']
 
     def prepare(self,row,journal):
-        plan=selection(row,journal)
+        plan=selection(row,journal,find_slot(journal,self.request))
         require(plan and request_for(plan,self.op)==self.request,'План NIC устарел.')
         self.name=plan['vm_id']
         self.host=self.runtime.host
@@ -149,6 +161,8 @@ class Addition:
         for name in row['members']:
             for adapter in self.host.config(name).get('network_adapters') or []:
                 require((adapter.get('mac') or '').lower()!=self.request['mac'],'MAC уже задан в стенде.')
+        require(all(a['binding']['mac']!=self.request['mac'] for a in journal.get('nic_attached',{}).values()),
+                'MAC уже занят другой картой.')
         port=self.port()
         require(not port['connected'] and not port['authorized'] and not port.get('claim'),'Порт уже занят.')
         require(self.request['netdev_id']+':' not in vacant(self.query,self.request),'ID бэкенда занят.')
@@ -208,14 +222,16 @@ class Addition:
                 time.sleep(.05)
             target=dict(kind='switch',network=req['network_id'],port=self.switch['ports'][self.index],
                         pid=self.switch['pid'],created=self.switch['created'])
-            self.control.move(self.relay,self.op,0,target)
+            state=self.control.move(self.relay,self.op,0,target)
+            if getattr(self,'initial_cable',True) is False:
+                self.control._command(self.relay,'cable',epoch=state['epoch'],cable_epoch=state['cable_epoch'],up=False)
             step('backend_ready')
             self.check_identity()
             require(req['netdev_id']+':' in vacant(self.query,req),'Бэкенд недоступен.')
             require(self.port().get('claim')==self.op,'Потерян резерв сети.')
             uncertain=True
             self.query('device_add',dict(driver=req['model'],id=req['device_id'],netdev=req['netdev_id'],
-                       mac=req['mac'],bus='rp1',addr='0x0'))
+                       mac=req['mac'],bus=req['slot'],addr='0x0'))
             self.check_identity()
             require(inspect_card(req,self.query,self.port(),self.op)=='attached','Требуется сверка новой карты.')
             step('attached')

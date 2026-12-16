@@ -199,7 +199,7 @@ sealed class SetupWindow : Form {
         BootstrapUI.Style(this,"Установка QemuM · Alpha",760);open.Enabled=false;
         path.Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"QemuM Alpha");
         path.BackColor=BootstrapUI.Bg;path.ForeColor=BootstrapUI.Text;
-        var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(28,24,28,0)};
+        var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(16,14,16,0)};
         var intro=BootstrapUI.Header("Установка Alpha");
         var cards=new TableLayoutPanel{Dock=DockStyle.Top,Height=324,ColumnCount=1,RowCount=3,Padding=new Padding(0,20,0,0)};
         foreach(string name in new[]{"Python","QEMU","QemuM"}){var card=new ComponentProgress(name){Dock=DockStyle.Fill};components.Add(name,card);cards.Controls.Add(card);}

@@ -32,7 +32,7 @@ static class EditLayoutTests {
    Check(stage.Region!=null&&!stage.Region.IsVisible(0,0),"state stage clips square corners");
    var ready=Stopwatch.StartNew();while(!stage.BackgroundReady&&ready.ElapsedMilliseconds<5000){Application.DoEvents();System.Threading.Thread.Sleep(2);}using(var image=WindowFrame.Capture(form))image.Save(Path.Combine(args[1],"stand-clean-stage.png"));
    stage.Visible=false;var inspector=new ConfigurationInspector("Параметры",()=>{});foreach(string key in new[]{"Память","Процессор","Ускорение","Диск","ISO","Сеть"})inspector.Value(key,"Проверка");var disclosure=new ConfigurationDisclosure(inspector){Location=new Point(350,0)};form.Controls.Add(disclosure);disclosure.Expanded=true;Application.DoEvents();
-   Check(All(inspector).OfType<RoundedZone>().Count()==6,"all parameter cells share rounded surfaces");
+   Check(All(inspector).OfType<RoundedZone>().Count(c=>c.Plain)==6,"all parameter cells share a flat surface");
    using(var image=new Bitmap(inspector.Width,inspector.Height)){inspector.DrawToBitmap(image,inspector.ClientRectangle);image.Save(Path.Combine(args[1],"rounded-parameters.png"));}disclosure.Expanded=false;
    form.Close();
   }

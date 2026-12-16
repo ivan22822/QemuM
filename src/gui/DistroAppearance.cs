@@ -163,7 +163,7 @@ sealed class AppearanceView : UserControl {
     int version;
     public string Choice {get{var item=selector.SelectedItem as Distro;return item==null?"auto":item.Id;}}
     public AppearanceView(AppearanceStore store,Func<object> context,Func<string> vmName,string current="auto"){
-        this.store=store;this.context=context;this.vmName=vmName;Dock=DockStyle.Fill;Padding=new Padding(24);BackColor=Theme.Bg;
+        this.store=store;this.context=context;this.vmName=vmName;Dock=DockStyle.Fill;Padding=Theme.ContentInset;BackColor=Theme.Bg;
         var flow=Theme.Flow(true);flow.Dock=DockStyle.Fill;
         flow.Controls.Add(Theme.Label("Значок системы",20,null,true));
         var note=Theme.Label("Только оформление. Выбор системы не меняет параметры запуска VM.\r\nАвтоматически: имя ISO, его метка тома, затем название машины.",10,Theme.Muted);note.MaximumSize=new Size(650,0);flow.Controls.Add(note);

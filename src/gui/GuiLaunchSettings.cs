@@ -302,7 +302,7 @@ sealed class ExtraHelpView : UserControl {
     readonly Label articleTitle=Theme.Label("",19,null,true),exampleCaption=Theme.Label("Пример для вставки",9,Theme.Muted);
     readonly Button insertButton,copyButton;
     public ExtraHelpView(Action<ExtraExample> insert){
-        this.insert=insert;Dock=DockStyle.Fill;BackColor=Theme.Bg;Padding=new Padding(24);topics.ItemHeight=44;topics.Font=UiTypography.Make(9.5F,500);
+        this.insert=insert;Dock=DockStyle.Fill;BackColor=Theme.Bg;Padding=Theme.ContentInset;topics.ItemHeight=44;topics.Font=UiTypography.Make(9.5F,500);
         body.BackColor=Theme.Bg;body.BorderVisible=false;body.ReadOnly=true;body.Font=UiTypography.Points(10F);body.Padding=new Padding(0,12,10,8);
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=Padding.Empty};layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,254));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         var left=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,0,25,0),Margin=Padding.Empty};

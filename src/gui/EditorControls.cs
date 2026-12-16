@@ -67,7 +67,7 @@ class FieldInput : UserControl {
     public string Placeholder {get{return input.Cue;}set{input.Cue=value;}}
     protected virtual bool InvalidValue {get{return false;}}
     public bool SearchIcon {get;set;}
-    public int CornerRadius=4;
+    public int CornerRadius=Theme.ControlRadius;
     internal TextBox Input {get{return input;}}
     public override string Text {get{return input==null?base.Text:input.Text;}set{if(input==null)base.Text=value;else input.Text=value??"";}}
     public FieldInput(){
@@ -175,7 +175,7 @@ sealed class ThemedSelector : UserControl,IThemeAware {
     readonly ThemedList choices=new ThemedList{BackColor=Theme.Field,ItemHeight=38};
     readonly ToolStripControlHost host;
     int selected=-1;bool updating;
-    public int CornerRadius=4;
+    public int CornerRadius=Theme.ControlRadius;
     internal int TextOffsetY;
     ComboBoxStyle style=ComboBoxStyle.DropDownList;
     public ItemCollection Items {get;private set;}
@@ -342,7 +342,7 @@ class ThemedList : UserControl {
     int hoverIndex=-1;
     ToolTip rowTip;
     protected int HoverIndex {get{return hoverIndex;}}
-    protected float RowScale {get{return Math.Max(DeviceDpi/96F,logicalScale);}}
+    protected virtual float RowScale {get{return Math.Max(DeviceDpi/96F,logicalScale);}}
     protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
         logicalScale*=factor.Height;
         base.ScaleControl(factor,specified);

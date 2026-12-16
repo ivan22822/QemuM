@@ -11,8 +11,41 @@ static class DisksDriversTests {
     }
 
     static void Capture(Form form, string outputPath) {
+        var dlg = (DisksAndDriversDialog)form;
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        while (!dlg.VirtioStatusLabel.Text.Contains("virtio-win.iso") && wait.ElapsedMilliseconds < 5000) {
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(10);
+        }
+        Check(dlg.VirtioStatusLabel.Text.Contains("Подключён"), "saved ISO loaded and attached");
+        foreach(float factor in new[]{1f,1.25f,1.2f}) {
+            if(factor!=1f)form.Scale(new SizeF(factor,factor));
+            CaptureFrame(form, factor==1f?outputPath:outputPath.Replace(".png",factor==1.25f?"-scale125.png":"-scale150.png"));
+        }
+    }
+
+    static void CaptureFrame(Form form, string outputPath) {
         form.PerformLayout();
         Application.DoEvents();
+        var dlg = (DisksAndDriversDialog)form;
+        var actions = new[]{dlg.AddIsoButton, dlg.AddDiskButton, dlg.AddFolderButton, dlg.RemoveButton};
+        int edge = -8;
+        foreach (var button in actions) {
+            Check(button.Visible && button.Top == actions[0].Top && button.Left >= edge + 8,
+                  "media row gap: " + button.Text);
+            Check(button.Parent.ClientRectangle.Contains(button.Bounds), "media action clipped: " + button.Text);
+            edge = button.Right;
+        }
+        Check(!dlg.MediaList.Scrollable, "four rows should fit in the table " + dlg.MediaList.Height + " / " + dlg.MediaList.ItemHeight);
+        var list = dlg.MediaList.RectangleToScreen(dlg.MediaList.ClientRectangle);
+        var row = actions[0].RectangleToScreen(actions[0].ClientRectangle);
+        var driver = dlg.VirtioButton.RectangleToScreen(dlg.VirtioButton.ClientRectangle);
+        var apply = dlg.ApplyButton.RectangleToScreen(dlg.ApplyButton.ClientRectangle);
+        Check(row.Top >= list.Bottom + 8 && driver.Top >= row.Bottom + 16, "section spacing");
+        foreach (Control child in dlg.MediaList.Parent.Controls) {
+            if (child.Visible) Check(child.RectangleToScreen(child.ClientRectangle).Bottom <= apply.Top - 12,
+                                    "footer overlaps content: " + child.Text);
+        }
         using (var bmp = new Bitmap(Math.Max(1, form.Width), Math.Max(1, form.Height))) {
             form.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
             bmp.Save(outputPath);

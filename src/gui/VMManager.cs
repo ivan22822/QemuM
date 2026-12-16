@@ -89,7 +89,7 @@ sealed class Backend : IDisposable {
     }
     internal static int ReadTimeoutMilliseconds=15000,WriteTimeoutMilliseconds=120000,QueueTimeoutMilliseconds=15000;
     Task<string> pendingReply;int pendingId;bool pendingWrite;
-    internal static bool ReadOnlyCommand(string command){return new[]{"vbox_transfer_preview","vbox_transfer_status","zip_restore_preview","ping","list","states","logs","snapshots","stand_list","stand_activity","stand_overview","stand_status","snapshot_job_status","doctor","snapshot_history","get","template_list","network_validate","media_settings_get","media_validate","stand_report_preview","delete_plan"}.Contains(command);}
+    internal static bool ReadOnlyCommand(string command){return new[]{"network_import","snapshot_chain_plan","stand_nic_options","profile_list","vbox_transfer_preview","vbox_transfer_status","zip_restore_preview","ping","list","states","logs","snapshots","stand_list","stand_activity","stand_overview","stand_status","snapshot_job_status","doctor","snapshot_history","get","template_list","network_validate","media_settings_get","media_validate","stand_report_preview","delete_plan"}.Contains(command);}
     object Receive(int timeout){
         if(!pendingReply.Wait(timeout))throw new TimeoutException(pendingWrite?"Служба не подтвердила результат операции. Перед повтором проверь журнал и обнови состояние; операция может продолжаться.":"Служба не ответила за отведённое время. Повтори чтение; работающие машины продолжают работу.");
         string line=pendingReply.GetAwaiter().GetResult();pendingReply=null;
@@ -172,19 +172,19 @@ sealed partial class MainWindow : SmoothForm {
         machineMenu=BuildMenu("Диагностика VM",(Action)(()=>RunDoctor(selected)),"Перезагрузка",(Action)(()=>ControlVm(selected,"reset")),"Остановить QEMU",(Action)(()=>ControlVm(selected,"quit")),"Удалить VM",(Action)(()=>DeleteVm(selected)));
         Text="QEMU VM Manager";Theme.Form(this,1280,800);MinimumSize=new Size(920,680);
         var working=Screen.FromPoint(Cursor.Position).WorkingArea;MinimumSize=new Size(Math.Min(920,working.Width),Math.Min(680,working.Height));Size=new Size(Math.Min(Width,working.Width),Math.Min(Height,working.Height));if(!Program.TestMode){StartPosition=FormStartPosition.Manual;Location=new Point(working.Left+(working.Width-Width)/2,working.Top+(working.Height-Height)/2);}
-        var top=new BufferedPanel { Dock=DockStyle.Top,Height=78,Padding=new Padding(24,0,24,0) };
+        var top=new BufferedPanel { Dock=DockStyle.Top,Height=78,Padding=new Padding(16,0,16,0) };
         var section=Theme.Label("",8,Theme.Muted);section.Dock=DockStyle.Top;section.Height=34;section.AutoSize=false;top.Controls.Add(section);
         var support=Theme.Flow();support.Dock=DockStyle.Right;support.AutoSize=false;support.Width=160;support.WrapContents=false;support.FlowDirection=FlowDirection.RightToLeft;
         var serviceButton=Theme.Button("Сервис",()=>ShowService());serviceButton.Margin=Padding.Empty;serviceButton.Padding=Padding.Empty;serviceButton.MinimumSize=Size.Empty;serviceButton.AutoSize=false;serviceButton.Size=new Size(118,30);support.Controls.Add(serviceButton);
         support.Dock=DockStyle.Bottom;support.Height=36;top.Controls.Add(support);breadcrumb.Dock=DockStyle.Bottom;breadcrumb.Height=36;breadcrumb.AutoSize=false;breadcrumb.TextAlign=ContentAlignment.MiddleLeft;top.Controls.Add(breadcrumb);
-        var bottom=new Panel { Dock=DockStyle.Bottom,Height=32,Padding=new Padding(20,7,16,0) };
+        var bottom=new Panel { Dock=DockStyle.Bottom,Height=32,Padding=new Padding(16,7,16,0) };
         footer.Dock=DockStyle.Fill;bottom.Controls.Add(footer);bottom.Controls.Add(progress);
         SelectionMotion.AccentOnShow(bottom,Theme.Line);
         // Status text changes inside a permanently reserved strip. Reads and
         // writes must never resize the workspace while a dialog is opening.
         bottom.Visible=true;
         var content=new WorkspaceSplit { Dock=DockStyle.Fill,Size=new Size(1000,600),SplitterWidth=1,IsSplitterFixed=true,BackColor=Theme.Line,Panel1MinSize=195,Panel2MinSize=420 };
-        var left=new BufferedPanel { Dock=DockStyle.Fill,Padding=new Padding(18,10,18,16),BackColor=Theme.Panel };
+        var left=new BufferedPanel { Dock=DockStyle.Fill,Padding=new Padding(12,10,12,12),BackColor=Theme.Panel };
         var libraryHeader=new Panel { Dock=DockStyle.Top,Height=140,BackColor=Theme.Panel };libraryHeaderPanel=libraryHeader;
         var category=Theme.Label("",8,Theme.Muted);category.Location=new Point(0,0);category.Visible=false;
         var library=Theme.Label("Мои машины",20,null,true);library.Location=new Point(0,0);
@@ -200,8 +200,10 @@ sealed partial class MainWindow : SmoothForm {
         cards.SizeChanged+=(sender,args)=>{foreach(Control card in cards.Controls){int width=Math.Max(1,cards.Width-card.Margin.Horizontal);if(standMode&&card is Button&&card.MaximumSize.Width!=width)card.MaximumSize=new Size(width,0);if(card.Width!=width)card.Width=width;}};
         var tools=Theme.Flow(true);tools.Dock=DockStyle.Bottom;tools.BackColor=Theme.Panel;tools.Padding=new Padding(0,20,0,0);
         var add=Theme.Button("Новая машина",()=>{if(!standMode)CreateVm();});add.AutoSize=false;add.Size=new Size(208,42);add.Padding=new Padding(8,5,8,5);add.Margin=Padding.Empty;tools.Controls.Add(add);
+        var runningButton=Theme.Button("Открыть дашборд",()=>OpenRunning(null));
+        runningButton.AccessibleName="Открыть дашборд запущенных ВМ";tools.Controls.Add(runningButton);
         left.Controls.Add(libraryScroll);left.Controls.Add(libraryHeader);left.Controls.Add(tools);
-        detail.Dock=DockStyle.Fill;detail.Padding=new Padding(24,0,24,12);detail.BackColor=Theme.Bg;
+        detail.Dock=DockStyle.Fill;detail.Padding=new Padding(16,0,16,10);detail.BackColor=Theme.Bg;
 
         breadcrumb.Visible=false;breadcrumb.Margin=Padding.Empty;
         var hero=new TableLayoutPanel {AutoSize=true,Dock=DockStyle.Top,ColumnCount=2,RowCount=2,Padding=new Padding(0,0,0,18),Margin=Padding.Empty};
@@ -216,7 +218,7 @@ sealed partial class MainWindow : SmoothForm {
         var primary=Theme.Flow();
         startButton=Theme.Button("▶ Запустить",()=>StartVm(selected),true);startButton.MinimumSize=new Size(0,33);primary.Controls.Add(startButton);
         actionTips=Theme.ToolTip(uiComponents);
-        consoleButton=Theme.Button("Открыть консоль",()=>{},true);consoleButton.Enabled=false;((PolarButton)consoleButton).IconName="monitor";consoleButton.AccessibleDescription="Открытие гостевой консоли пока не поддерживается приложением.";actionTips.SetToolTip(consoleButton,consoleButton.AccessibleDescription);primary.Controls.Add(consoleButton);
+        consoleButton=Theme.Button("К дашборду",()=>OpenRunning(selected),true);((PolarButton)consoleButton).IconName="monitor";consoleButton.AccessibleDescription="Перейти на вкладку работающей машины.";actionTips.SetToolTip(consoleButton,consoleButton.AccessibleDescription);primary.Controls.Add(consoleButton);
         pauseButton=Theme.Button("Пауза / продолжить",()=>ControlVm(selected,"toggle"));primary.Controls.Add(pauseButton);
         shutdownButton=Theme.Button("Выключить",()=>{var menu=BuildMenu("Выключить",(Action)(()=>ControlVm(selected,"shutdown")),"Перезагрузить",(Action)(()=>ControlVm(selected,"reset")),"Принудительно выключить",(Action)(()=>ControlVm(selected,"quit")));menu.Closed+=(s,e)=>{if(IsHandleCreated&&!Disposing)BeginInvoke((Action)menu.Dispose);};menu.Show(shutdownButton,new Point(0,shutdownButton.Height));});primary.Controls.Add(shutdownButton);((PolarButton)shutdownButton).IconName="power";((PolarButton)shutdownButton).TrailingIcon="chevron-down";
 
@@ -272,7 +274,7 @@ sealed partial class MainWindow : SmoothForm {
             libraryHeader.Height=search.Bottom+(int)(14*layoutScale);
         };
         libraryHeader.SizeChanged+=(s,e)=>fitLibrary();library.TextChanged+=(s,e)=>fitLibrary();Shown+=(s,e)=>fitLibrary();
-        var chrome=new BufferedPanel{Dock=DockStyle.Top,Height=91,Padding=new Padding(27,20,27,20),BackColor=Theme.Bg};
+        var chrome=new BufferedPanel{Dock=DockStyle.Top,Height=72,Padding=new Padding(16,12,16,9),BackColor=Theme.Bg};
         var brand=new ReferenceBrand();brand.Dock=DockStyle.Left;brand.AutoSize=false;brand.Width=173;
         var serviceHost=new BufferedPanel{Dock=DockStyle.Left,Width=142,BackColor=Theme.Bg};serviceHost.Controls.Add(serviceButton);Action placeService=()=>serviceButton.Location=new Point((int)(12*layoutScale),Math.Max(0,(int)Math.Round(brand.VisualCenterY-serviceButton.Height/2F)));serviceHost.Resize+=(s,e)=>placeService();brand.SizeChanged+=(s,e)=>placeService();chrome.Layout+=(s,e)=>placeService();placeService();chrome.Controls.Add(serviceHost);chrome.Controls.Add(brand);
         BackColor=Theme.Bg;Padding=Padding.Empty;Controls.Add(content);Controls.Add(bottom);Controls.Add(chrome);
@@ -294,10 +296,10 @@ sealed partial class MainWindow : SmoothForm {
         if(DialogLaunch.Defer(this,ShowService))return;
         Action selectedAction=null;
         using(var service=new MotionDialog()){
-            service.Text="Service · QemuM";Theme.Form(service,1000,750);
+            service.Text="Service · QemuM";Theme.Form(service,1000,580);
             var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=3,Margin=Padding.Empty};
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute,119));body.RowStyles.Add(new RowStyle(SizeType.Absolute,119));body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute,108));body.RowStyles.Add(new RowStyle(SizeType.Absolute,108));body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Action<Action> choose=action=>{selectedAction=action;service.Close();};
             string vmName=standMode&&selectedStand!=null?null:selected;
             var settings=new ReferenceServiceTile("dialog:settings","Настройки приложения","Оформление и тема",()=>{
@@ -308,7 +310,7 @@ sealed partial class MainWindow : SmoothForm {
             body.Controls.Add(new ReferenceServiceTile("dialog:shield","Диагностика","QEMU, среда и возможности",()=>choose(()=>RunDoctor(null))),1,0);
             body.Controls.Add(new ReferenceServiceTile("dialog:folder","Копии параметров","Копии, импорт и экспорт JSON",()=>choose(()=>CreateVm(true))),0,1);
             body.Controls.Add(new ReferenceServiceTile("dialog:layers","Обновления","Версия и канал обновлений",()=>choose(()=>AlphaIntegration.Updates(this))),1,1);
-            var extras=Theme.Flow();extras.Margin=new Padding(0,16,0,0);
+            var extras=Theme.Flow();extras.Margin=new Padding(0,10,0,0);
             extras.Controls.Add(Theme.Button("Обновить список",()=>choose(()=>{if(standMode)LoadStands();else Reload();})));
             var exportZip=Theme.Button("Экспортировать в ZIP · "+(vmName??"выбери VM"),()=>choose(()=>{if(vmName==null)return;Snapshots(vmName);var view=snapshotPage.Tool as SnapshotCatalogView;if(selected==vmName&&view!=null)view.ExportCurrent(vmName);}));exportZip.Enabled=vmName!=null;extras.Controls.Add(exportZip);
             extras.Controls.Add(Theme.Button("Восстановить ВМ из ZIP",()=>choose(OpenZipRestore)));
@@ -322,7 +324,7 @@ sealed partial class MainWindow : SmoothForm {
         }
         if(selectedAction!=null)selectedAction();
     }
-    Panel ToolPage(string title,string actionTitle,Action action){var page=new BufferedPanel{Padding=new Padding(20),BackColor=Theme.Field};var caption=Theme.Label(title,12,null,true);caption.Dock=DockStyle.Top;var open=Theme.Button(actionTitle,action);open.Dock=DockStyle.Top;page.Controls.Add(open);page.Controls.Add(caption);return page;}
+    Panel ToolPage(string title,string actionTitle,Action action){var page=new BufferedPanel{Padding=new Padding(12),BackColor=Theme.Bg};var caption=Theme.Label(title,12,null,true);caption.Dock=DockStyle.Top;var open=Theme.Button(actionTitle,action);open.Dock=DockStyle.Top;page.Controls.Add(open);page.Controls.Add(caption);return page;}
     Panel PreviewPage(ThemedEditor preview,string buttonTitle,Action action) {
         var page=new Panel { Padding=new Padding(0,20,0,0),BackColor=Theme.Bg };
         preview.ReadOnly=true;preview.BorderVisible=false;preview.BackColor=Theme.Bg;
@@ -399,9 +401,10 @@ sealed partial class MainWindow : SmoothForm {
     async void SaveLaunchMode(){
         if(modeSaving)return;modeSaving=true;modeUnconfirmed=false;SelectVm(selected);
         try{
-            while(requestedMode!=null){string value=requestedMode;requestedMode=null;if(value==mode)continue;await Task.Run(()=>Backend.Call("mode",J.O("value",value)));mode=value;}
+            Program.EnsureUiContext();
+            while(requestedMode!=null){string value=requestedMode;requestedMode=null;if(value==mode)continue;await Task.Run(()=>Backend.Call("mode",J.O("value",value)));if(IsDisposed)return;mode=value;}
             footer.Text="";
-        }catch(Exception error){requestedMode=null;modeUnconfirmed=true;footer.Text="Режим запуска не подтверждён. Обнови библиотеку: "+error.Message;updatingMode=true;launchMode.SelectedIndex=mode=="snapshot"?1:0;updatingMode=false;}
+        }catch(Exception error){if(IsDisposed)return;requestedMode=null;modeUnconfirmed=true;footer.Text="Режим запуска не подтверждён. Обнови библиотеку: "+error.Message;updatingMode=true;launchMode.SelectedIndex=mode=="snapshot"?1:0;updatingMode=false;}
         finally{modeSaving=false;if(!IsDisposed){if(!standMode||selectedStand==null)SelectVm(selected);launchMode.Invalidate();}}
     }
     public void Run(string message,Func<object> operation,Action<object> done=null,Action<Exception> failed=null,bool notifyError=true) {
@@ -501,7 +504,7 @@ sealed partial class MainWindow : SmoothForm {
         machineStage.Context(name??"",row==null?"—":J.N(data,"ram_mb")+" МБ",row==null?"—":J.N(data,"cores").ToString());
         machineStateText.Text=row==null?"Выбери машину в библиотеке":!fresh?"Проверка состояния QEMU…":vmState=="running"?"Машина работает":vmState=="paused"?"Выполнение приостановлено":vmState=="stopped"?"Машина выключена":status.Text;
         machineStage.Present(row==null?(rows.Count==0?"empty":"select"):fresh?vmState:"checking");machineStage.Acceleration(J.S(J.V(data,"launch_profile_settings"),"accelerator",J.S(data,"launch_profile","auto")).ToUpperInvariant());
-        consoleButton.Visible=false;
+        consoleButton.Visible=consoleButton.Enabled=fresh&&new[]{"running","paused"}.Contains(vmState);
         startButton.Visible=!fresh||!new[]{"running","paused"}.Contains(vmState);
         pauseButton.Visible=fresh&&new[]{"running","paused"}.Contains(vmState);
         shutdownButton.Visible=fresh&&new[]{"running","paused"}.Contains(vmState);
@@ -526,8 +529,16 @@ sealed partial class MainWindow : SmoothForm {
     }
     async void Poll() {
         if(Backend==null || Busy || polling || closing)return;polling=true;int generation=stateGeneration;
-        try{object result=await Backend.CallAsync("states",null,true);if(!IsDisposed&&!closing&&generation==stateGeneration)ApplyStates(result);}
-        catch(Exception error){if(!IsDisposed&&!closing&&generation==stateGeneration){stateReadFailed=true;footer.Text="Не удалось обновить состояние: "+error.Message;SelectVm(selected);PaintStandStatus();}}finally{polling=false;}
+        try{
+            Program.EnsureUiContext();
+            object result=await Backend.CallAsync("states",DashboardRequest(),true);
+            if(!IsDisposed&&!closing&&generation==stateGeneration){
+                var values=J.V(result,"states");
+                ApplyStates(values??result);
+                if(values!=null)ApplyDashboard(result);
+            }
+        }
+        catch(Exception error){if(!IsDisposed&&!closing&&generation==stateGeneration){stateReadFailed=true;DashboardUnknown();footer.Text="Не удалось обновить состояние: "+error.Message;SelectVm(selected);PaintStandStatus();}}finally{polling=false;}
     }
     internal void ApplyStates(object result) {
         lastStateUtc=DateTime.UtcNow;stateReadFailed=false;
@@ -597,7 +608,7 @@ sealed partial class MainWindow : SmoothForm {
         if(standMode&&selectedStand!=null){PlanStand(J.S(selectedStand,"id"),"start",replacePreview:true);return;}
         string name=standMode?standSelectedVm:selected;
         if(name==null||Row(name)==null)return;
-        if(State(name)=="paused"&&pauseButton.Enabled)ControlVm(name,"toggle");
+        if(State(name)=="running"||State(name)=="paused")OpenRunning(name);
         else if(startButton.Enabled&&startButton.Visible)StartVm(name,quick:true);
     }
     public void StartVm(string name,object snapshot=null,bool quick=false) {
@@ -608,7 +619,7 @@ sealed partial class MainWindow : SmoothForm {
         bool iso=!String.IsNullOrEmpty(J.S(data,"iso_path",J.S(data,"kind")=="iso"?J.S(data,"path"):""));
         if(!quick&&snapshot==null && boot=="disk" && iso) { using(var choice=new ChoiceDialog("Источник загрузки",new[]{"Виртуальный диск","Установочный / Live ISO"})) {if(choice.ShowDialog(this)!=DialogResult.OK)return;boot=choice.Selected==0?"disk":"iso";} }
         if(snapshot!=null)boot="disk";
-        stateGeneration++;stateReadFailed=true;Run("Подготавливаю запуск…",()=>Backend.Call("start",J.O("name",name,"boot",boot,"snapshot",snapshot)),result=>{stateReadFailed=true;footer.Text=J.B(result,"attached")?"VM уже работает · управление справа":"QEMU запущен · "+J.S(result,"accelerator").ToUpperInvariant();OpenPanel(name);Poll();},error=>{stateReadFailed=true;SelectVm(selected);Poll();});
+        stateGeneration++;stateReadFailed=true;Run("Подготавливаю запуск…",()=>Backend.Call("start",J.O("name",name,"boot",boot,"snapshot",snapshot)),result=>{stateReadFailed=true;footer.Text=J.B(result,"attached")?"VM уже работает · управление справа":"QEMU запущен · "+J.S(result,"accelerator").ToUpperInvariant();OpenPanel(name);OpenRunning(name,J.N(result,"pid"));},error=>{stateReadFailed=true;SelectVm(selected);Poll();});
     }
     public void ControlVm(string name,string action) {
         if(name==null||Backend==null||Busy)return;
@@ -625,7 +636,7 @@ sealed partial class MainWindow : SmoothForm {
         if(DialogLaunch.Defer(this,()=>Snapshots(name,true)))return;
         var cached=CachedSnapshots(name);var dialog=new SnapshotsWindow(this,name,cached,true);bootSnapshotsName=name;bootSnapshots=dialog;if(cached!=null)dialog.Shown+=async(sender,args)=>await dialog.Reload();dialog.Show(this);
     }
-    void EditVm(string name,string page=null) {if(name==null||Backend==null)return;DialogLaunch.Open(this,async active=>{var result=await ReadAsync("machine/"+name,()=>Backend.Call("get",J.O("name",name)));if(selected!=name||!active())return;var dialog=new EditDialog(this,name,result);dialog.OpenPage(page);dialog.Show(this);});}
+    void EditVm(string name,string page=null) {if(name==null||Backend==null)return;DialogLaunch.Open(this,async active=>{Program.EnsureUiContext();var result=await ReadAsync("machine/"+name,()=>Backend.Call("get",J.O("name",name)));if(IsDisposed||selected!=name||!active())return;var dialog=new EditDialog(this,name,result);dialog.OpenPage(page);dialog.Show(this);});}
     void CreateVm() {CreateVm(false);}
     void ImportVmConfigs() {
         if(Backend==null||Busy)return;
@@ -680,23 +691,23 @@ sealed partial class MainWindow : SmoothForm {
     }
     void CreateVm(bool fromBackup) {
         if(Backend==null)return;
-        DialogLaunch.Open(this,async active=>{var result=await ReadAsync("create/templates",()=>Backend.Call("template_list"));if(!active())return;
+        DialogLaunch.Open(this,async active=>{Program.EnsureUiContext();var result=await ReadAsync("create/templates",()=>Backend.Call("template_list"));if(IsDisposed||!active())return;
             if(fromBackup){
                 var library=new TemplatesWindow(result,id=>new CreateDialog(this,result,false,id).Show(this),ImportVmConfigs,ExportVmConfigs,OpenZipRestore);
                 library.Show(this);
             }else new CreateDialog(this,result).Show(this);
         });
     }
-    void DeleteVm(string name) {if(name==null||Backend==null)return;DialogLaunch.Open(this,async active=>{var result=await ReadAsync("delete-plan/"+name,()=>Backend.Call("delete_plan",J.O("name",name,"remove_files",false)));if(selected!=name||!active())return;var dialog=new DeleteDialog(this,result);dialog.Show(this);});}
-    public void RunDoctor(string name) {if(Backend==null)return;DialogLaunch.Open(this,async active=>{var result=await ReadAsync("doctor/"+name,()=>Backend.Call("doctor",name==null?J.O():J.O("name",name)));if(!active())return;var dialog=new DoctorWindow(this,result);dialog.Show(this);});}
+    void DeleteVm(string name) {if(name==null||Backend==null)return;DialogLaunch.Open(this,async active=>{Program.EnsureUiContext();var result=await ReadAsync("delete-plan/"+name,()=>Backend.Call("delete_plan",J.O("name",name,"remove_files",false)));if(IsDisposed||selected!=name||!active())return;var dialog=new DeleteDialog(this,result);dialog.Show(this);});}
+    public void RunDoctor(string name) {if(Backend==null)return;DialogLaunch.Open(this,async active=>{Program.EnsureUiContext();var result=await ReadAsync("doctor/"+name,()=>Backend.Call("doctor",name==null?J.O():J.O("name",name)));if(IsDisposed||!active())return;var dialog=new DoctorWindow(this,result);dialog.Show(this);});}
     void OnClosing(object sender,FormClosingEventArgs args) {
         if(demo)return;
         if(modeSaving){args.Cancel=true;footer.Text="Сохраняем режим запуска…";return;}
         var snapshots=snapshotPage.Tool as SnapshotCatalogView;
-        if(Busy||SnapshotJobs>0||StandJobs>0||snapshots!=null&&snapshots.WriteBusy||bootSnapshots!=null&&!bootSnapshots.IsDisposed&&bootSnapshots.View.WriteBusy){args.Cancel=true;if(!Program.TestMode)MessageBox.Show(this,"Дождись завершения операции. Для стенда можно отменить будущие этапы в окне его состояния, затем закрыть менеджер.","VM Manager");return;}
+        if(Busy||this.running.Busy.Count>0||SnapshotJobs>0||StandJobs>0||snapshots!=null&&snapshots.WriteBusy||bootSnapshots!=null&&!bootSnapshots.IsDisposed&&bootSnapshots.View.WriteBusy){args.Cancel=true;if(!Program.TestMode)MessageBox.Show(this,"Дождись завершения операции. Для стенда можно отменить будущие этапы в окне его состояния, затем закрыть менеджер.","VM Manager");return;}
         bool running=rows.Any(row=>State(J.S(row,"name"))!="stopped"&&State(J.S(row,"name"))!="error");
         if(!Program.TestMode && !closing && running && MessageBox.Show(this,"Закрыть менеджер? Работающие VM продолжат работу. Если статус неизвестен, VM также может быть запущена.","Закрытие менеджера",MessageBoxButtons.YesNo,MessageBoxIcon.Information)!=DialogResult.Yes){args.Cancel=true;return;}
-        closing=true;timer.Stop();CancelReads();foreach(var window in logs.Values.ToArray())window.CloseImmediately();if(Backend!=null)Backend.Dispose();
+        closing=true;if(dashboard!=null)dashboard.Close();timer.Stop();CancelReads();foreach(var window in logs.Values.ToArray())window.CloseImmediately();if(Backend!=null)Backend.Dispose();
     }
     protected override void Dispose(bool disposing) {
         if(disposing){CancelReads();timer.Dispose();uiComponents.Dispose();Visuals.Dispose();}
@@ -709,9 +720,9 @@ sealed class ChoiceDialog : MotionDialog {
     public int Selected { get { return choices.SelectedIndex; } }
     readonly ThemedList choices=Theme.ListBox(11);
     public ChoiceDialog(string title,string[] values) {
-        Text=title;Theme.Form(this,600,440);MinimumSize=new Size(520,400);var panel=new Panel { Dock=DockStyle.Fill,Padding=new Padding(22) };
+        Text=title;Theme.Form(this,600,Math.Min(580,Math.Max(360,236+44*values.Length)));MinimumSize=new Size(520,340);var panel=new Panel { Dock=DockStyle.Fill,Padding=Theme.ContentInset };
         choices.Items.AddRange(values);if(values.Length>0)choices.SelectedIndex=0;panel.Controls.Add(choices);
-        var buttons=Theme.Flow();buttons.Dock=DockStyle.Bottom;buttons.Padding=new Padding(22,10,10,8);
+        var buttons=Theme.Flow();buttons.Dock=DockStyle.Bottom;buttons.Padding=new Padding(16,10,8,8);
         var accept=Theme.Button("Выбрать",()=>{if(Selected>=0){DialogResult=DialogResult.OK;Close();}},true);var cancel=Theme.Button("Отмена",()=>{DialogResult=DialogResult.Cancel;Close();});buttons.Controls.Add(accept);buttons.Controls.Add(cancel);AcceptButton=accept;CancelButton=cancel;Theme.AuxiliaryDialog(this,panel,buttons,title,"Выбери один из доступных вариантов.");
     }
 }
@@ -723,7 +734,7 @@ sealed class LogsWindow : MotionDialog,IToolVisibility {
     public LogsWindow(MainWindow main,string name,bool demo=false,bool embedded=false){
         Text="Живые логи | "+name;Theme.Form(this,1000,660,!embedded,Theme.VmColor(main.Row(name)));
         View=new LiveLogsView(main,name,demo,embedded);
-        if(embedded)Controls.Add(View);else{var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Закрыть",Close));Theme.AuxiliaryDialog(this,View,buttons,"Живые логи",name+" · события менеджера и вывод QEMU","ЖУРНАЛ СОБЫТИЙ");View.Padding=Padding.Empty;}
+        if(embedded)Controls.Add(View);else{var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Закрыть",Close));Theme.AuxiliaryDialog(this,View,buttons,"Живые логи",name+" · события менеджера и вывод QEMU","ЖУРНАЛ СОБЫТИЙ");View.Padding=new Padding(Theme.Gutter,10,Theme.Gutter,0);}
         Shown+=(s,e)=>SetHostVisible(true);VisibleChanged+=(s,e)=>SetHostVisible(Visible);Resize+=(s,e)=>SetHostVisible(Visible);
     }
     public void SetHostVisible(bool visible){View.SetHostVisible(visible&&WindowState!=FormWindowState.Minimized);}
@@ -739,7 +750,7 @@ sealed class LiveLogsView : UserControl,IToolVisibility {
     string file="";long offset,eventId;Decoder decoder=Encoding.UTF8.GetDecoder();
     public LiveLogsView(MainWindow main,string name,bool demo=false,bool embedded=false) {
         this.main=main;this.name=name;live=!demo;this.embedded=embedded;Dock=DockStyle.Fill;BackColor=Theme.Bg;
-        var top=Theme.Flow();top.Padding=new Padding(22,8,18,8);top.Dock=DockStyle.Top;foreach(var box in new[]{follow,pause}){box.AutoSize=false;box.Size=new Size(190,40);box.Margin=new Padding(0,0,12,0);box.Padding=new Padding(10,6,10,6);box.TextAlign=ContentAlignment.MiddleCenter;}top.Controls.Add(follow);top.Controls.Add(pause);top.Visible=!embedded;top.Padding=new Padding(0,0,0,16);
+        var top=Theme.Flow();top.Padding=new Padding(12,8,12,8);top.Dock=DockStyle.Top;foreach(var box in new[]{follow,pause}){box.AutoSize=false;box.Size=new Size(190,40);box.Margin=new Padding(0,0,12,0);box.Padding=new Padding(10,6,10,6);box.TextAlign=ContentAlignment.MiddleCenter;}top.Controls.Add(follow);top.Controls.Add(pause);top.Visible=!embedded;top.Padding=new Padding(0,0,0,16);
         var tabs=new WorkspaceTabs { Dock=DockStyle.Fill };var qemuTab=new PageView("Вывод QEMU") { BackColor=Theme.Panel };var eventsTab=new PageView("События менеджера") { BackColor=Theme.Panel };
         foreach(var text in new[]{qemu,events}){text.ReadOnly=true;text.Font=UiTypography.Points(10F);}
         qemuTab.Controls.Add(qemu);eventsTab.Controls.Add(events);tabs.Add("События менеджера",eventsTab);tabs.Add("Вывод QEMU",qemuTab);
@@ -747,9 +758,9 @@ sealed class LiveLogsView : UserControl,IToolVisibility {
         qemuTab.BackColor=eventsTab.BackColor=Theme.Field;qemuTab.Padding=eventsTab.Padding=Padding.Empty;
         tabs.CompactLogsPresentation();
         foreach(var pair in new[]{new{Page=qemuTab,Editor=qemu,Hint="Вывод QEMU появится после запуска машины."},new{Page=eventsTab,Editor=events,Hint="Событий пока нет. Здесь появятся сообщения менеджера."}}){
-            var hint=Theme.Label(pair.Hint,10,Theme.Muted);hint.AutoSize=false;hint.Dock=DockStyle.Fill;hint.TextAlign=ContentAlignment.MiddleCenter;hint.BackColor=Theme.Field;hint.Padding=new Padding(24);pair.Page.Controls.Add(hint);hint.BringToFront();var editor=pair.Editor;editor.TextChanged+=(sender,eventArgs)=>hint.Visible=editor.TextLength==0;hint.Visible=editor.TextLength==0;
+            var hint=Theme.Label(pair.Hint,10,Theme.Muted);hint.AutoSize=false;hint.Dock=DockStyle.Fill;hint.TextAlign=ContentAlignment.MiddleCenter;hint.BackColor=Theme.Field;hint.Padding=Theme.ContentInset;pair.Page.Controls.Add(hint);hint.BringToFront();var editor=pair.Editor;editor.TextChanged+=(sender,eventArgs)=>hint.Visible=editor.TextLength==0;hint.Visible=editor.TextLength==0;
         }
-        var bottom=new Panel { Dock=DockStyle.Bottom,Height=24,Padding=new Padding(2,4,2,0) };info.AutoEllipsis=true;info.AutoSize=false;info.Dock=DockStyle.Fill;bottom.Controls.Add(info);var journalCard=new RoundedZone{Dock=DockStyle.Fill,BackColor=Theme.Bg,Padding=new Padding(1,10,1,1)};journalCard.Controls.Add(tabs);Controls.Add(journalCard);Controls.Add(top);Controls.Add(bottom);
+        var bottom=new Panel { Dock=DockStyle.Bottom,Height=24,Padding=new Padding(2,4,2,0) };info.AutoEllipsis=true;info.AutoSize=false;info.Dock=DockStyle.Fill;bottom.Controls.Add(info);tabs.Dock=DockStyle.Fill;Controls.Add(tabs);Controls.Add(top);Controls.Add(bottom);
         timer.Tick+=(sender,args)=>Read();VisibleChanged+=VisibilityChanged;Resize+=VisibilityChanged;main.Resize+=VisibilityChanged;main.VisibleChanged+=VisibilityChanged;pause.CheckedChanged+=VisibilityChanged;
         if(demo){qemu.Text="QEMU запущен с WHPX\r\nЖурнал обновляется во время работы VM.\r\n";events.Text="12:00:01  Выбрано ускорение WHPX\r\n12:00:02  Запущен QEMU\r\n";info.Text="Демонстрация окна логов";}
 
@@ -771,7 +782,7 @@ sealed class LiveLogsView : UserControl,IToolVisibility {
     }
     async void Read() {
         if(!active||pending||main.Busy||main.Backend==null||lifetime==null)return;pending=true;int generation=readGeneration;
-        try{object value=await main.Backend.CallAsync("logs",J.O("name",name,"file",file,"offset",offset,"event",eventId),true,lifetime.Token);
+        try{Program.EnsureUiContext();object value=await main.Backend.CallAsync("logs",J.O("name",name,"file",file,"offset",offset,"event",eventId),true,lifetime.Token);
             if(IsDisposed||!active||generation!=readGeneration)return;string next=J.S(value,"file");if(next!=file){file=next;decoder.Reset();qemu.Clear();}
             offset=J.L(value,"offset");byte[] bytes=Convert.FromBase64String(J.S(value,"content"));char[] chars=new char[Encoding.UTF8.GetMaxCharCount(bytes.Length)];int count=decoder.GetChars(bytes,0,bytes.Length,chars,0,false);Append(qemu,new string(chars,0,count));
             var batch=new StringBuilder();foreach(object item in J.A(J.V(value,"events"))){eventId=J.L(item,"id");batch.Append(J.S(item,"text")).Append(Environment.NewLine);if(batch.Length>2000000)batch.Remove(0,batch.Length-1500000);}Append(events,batch.ToString());
@@ -812,7 +823,7 @@ sealed class EditDialog : MotionDialog {
         diskBus.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();profile.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();vga.SelectedIndexChanged+=(s,e)=>RefreshMediaSummary();
         RefreshMediaSummary();
         var note=Theme.Label("Применится при следующем запуске.\r\nПеред сохранением создаётся копия параметров.",10,Theme.Muted);Theme.Row(fields,"",note);common.Controls.Add(Theme.FieldsView(fields));
-        raw=Theme.Editor(J.S(original,"raw"));raw.Font=UiTypography.Points(10F);advanced.Padding=new Padding(24);advanced.Controls.Add(raw);tabs.Pages.Add(common);
+        raw=Theme.Editor(J.S(original,"raw"));raw.Font=UiTypography.Points(10F);advanced.Padding=Theme.ContentInset;advanced.Controls.Add(raw);tabs.Pages.Add(common);
         launchSettings=new LaunchSettingsUi(main,this,tabs,FieldsData,EnsureVisual);launchSettings.Load(data,J.V(original,"network_view"));
         appearance=new AppearanceView(main.Visuals,()=>J.O("iso_path",iso.Text,"label",label.Text,"disk_path",disk.Text),()=>name,main.Visuals.Choice(name));
         var appearancePage=new PageView("Оформление");appearancePage.Controls.Add(appearance);tabs.Pages.Add(appearancePage);tabs.Pages.Add(advanced);
@@ -859,6 +870,7 @@ sealed class EditDialog : MotionDialog {
         }catch(Exception error){MessageBox.Show(this,error.Message,"Диски и драйверы",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
     }
     public void OpenPage(string page) {
+        if(page=="iso")Shown+=(s,e)=>iso.Focus();
         if(page=="network")tabs.SelectedPage=launchSettings.NetworkPage;
         else if(page=="extra")tabs.SelectedPage=launchSettings.ExtraPage;
     }
@@ -1042,7 +1054,7 @@ sealed class TemplatesWindow : MotionDialog {
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2};
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,300));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        var library=new Panel{Dock=DockStyle.Fill,Padding=new Padding(18),BackColor=Theme.Panel};
+        var library=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12),BackColor=Theme.Panel};
         foreach(object item in templates)list.Items.Add(J.S(item,"backup_name",J.S(item,"id")));
         list.BackColor=Theme.Panel;
         library.Controls.Add(list);
@@ -1050,7 +1062,7 @@ sealed class TemplatesWindow : MotionDialog {
             var restore=Theme.Button("Восстановить ВМ из ZIP",()=>ContinueWith(restoreZip));
             restore.Dock=DockStyle.Bottom;library.Controls.Add(restore);
         }
-        var details=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(24)};
+        var details=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=Theme.ContentInset};
         details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         details.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         details.RowStyles.Add(new RowStyle(SizeType.Absolute,100));
@@ -1119,7 +1131,7 @@ sealed class DeleteDialog : MotionDialog {
     }
     async void LoadPlan(){
         if(main.Backend==null)return;bool removeFiles=mode.SelectedIndex==1;plan=null;planning=true;mode.Enabled=false;ValidateChoice();
-        try{var result=await Task.Run(()=>main.Backend.Call("delete_plan",J.O("name",vmName,"remove_files",removeFiles)));if(!IsDisposed&&!ClosingWithMotion){plan=result;Render();}}
+        try{Program.EnsureUiContext();var result=await Task.Run(()=>main.Backend.Call("delete_plan",J.O("name",vmName,"remove_files",removeFiles)));if(!IsDisposed&&!ClosingWithMotion){plan=result;Render();}}
         catch(Exception error){if(!IsDisposed&&!ClosingWithMotion)MessageBox.Show(this,error.Message,"Проверка удаления",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
         finally{if(!IsDisposed){planning=false;mode.Enabled=true;ValidateChoice();}}
     }
@@ -1133,7 +1145,7 @@ sealed class DeleteDialog : MotionDialog {
 sealed class DoctorWindow : MotionDialog {
     public DoctorWindow(MainWindow main,object report) {
         Text="VM Doctor";Theme.Form(this,960,780);
-        var output=Theme.Flow(true);output.Padding=new Padding(24,8,24,8);var scroll=new ScrollSurface(output);
+        var output=Theme.Flow(true);output.Padding=Padding.Empty;var scroll=new ScrollSurface(output);
         foreach(object item in J.A(J.V(report,"checks")))output.Controls.Add(new DiagnosticCard(item));
         output.SizeChanged+=(sender,args)=>{int width=Math.Max(260,output.ClientSize.Width-output.Padding.Horizontal);foreach(Control card in output.Controls)card.Width=width;};
         var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Сохранить отчёт",()=>RunWrite(main,"Сохраняю обезличенный отчёт…",()=>main.Backend.Call("report_save",J.O("token",J.S(report,"token"))),result=>MessageBox.Show(this,J.S(result,"path"),"Отчёт сохранён")),true));buttons.Controls.Add(Theme.Button("Закрыть",Close));Theme.AuxiliaryDialog(this,scroll,buttons,"VM Doctor","Проверки компьютера и конфигурации виртуальных машин.","ДИАГНОСТИКА");
@@ -1141,6 +1153,10 @@ sealed class DoctorWindow : MotionDialog {
 }
 
 static class Program {
+    internal static void EnsureUiContext(){
+        if(!(SynchronizationContext.Current is WindowsFormsSynchronizationContext))
+            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+    }
     internal static bool TestMode=false;
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     // A pinned running window targets VMManager.exe rather than the installation loader.

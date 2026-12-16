@@ -290,6 +290,7 @@ sealed class ReferenceDialogBackdrop : IDisposable {
         var cancellation = lifetime.Token;
         var timing = NetworkOpenTiming.For(dialog);
         try {
+            Program.EnsureUiContext();
             await worker.WaitAsync(cancellation);
             entered = true;
             if (cancellation.IsCancellationRequested || exiting || ownerInteractive || owner.IsDisposed) return;
@@ -314,7 +315,7 @@ sealed class ReferenceDialogBackdrop : IDisposable {
                 () => blur != null ? blur(source, 10 * dpi / 96F) :
                       overlay.A == 0 ? (Bitmap)source.Clone() :
                       BoundedBackdropBlur.Render(source, 10 * dpi / 96F, overlay), cancellation));
-            if (cancellation.IsCancellationRequested || exiting || request != version || target.IsDisposed ||
+            if (cancellation.IsCancellationRequested || exiting || request != version || target.IsDisposed || sourceOwner.IsDisposed ||
                 sourceOwner.ClientSize != size || sourceOwner.DeviceDpi != dpi) return;
             bool first = !target.Visible;
             target.SetFrames(client, image);
@@ -417,12 +418,12 @@ sealed class ReferenceDialogChrome : NativeWindow,IDisposable {
     readonly Form form;
     [DllImport("user32.dll")]static extern bool ReleaseCapture();
     [DllImport("user32.dll")]static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wParam,IntPtr lParam);
-    public ReferenceDialogChrome(Form form,Control header){this.form=form;form.FormBorderStyle=FormBorderStyle.None;form.Padding=new Padding(1);form.HandleCreated+=(s,e)=>{AssignHandle(form.Handle);Shape();};form.HandleDestroyed+=(s,e)=>ReleaseHandle();form.SizeChanged+=(s,e)=>Shape();form.Disposed+=(s,e)=>Dispose();header.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){ReleaseCapture();SendMessage(form.Handle,0xA1,new IntPtr(2),IntPtr.Zero);}};form.Paint+=(s,e)=>{using(var path=Drawing.Rounded(new Rectangle(0,0,form.Width-1,form.Height-1),(int)(16*form.DeviceDpi/96F)))using(var pen=new Pen(Theme.Border))e.Graphics.DrawPath(pen,path);};if(form.IsHandleCreated)AssignHandle(form.Handle);Shape();}
+    public ReferenceDialogChrome(Form form,Control header){this.form=form;form.FormBorderStyle=FormBorderStyle.None;form.Padding=new Padding(1);form.HandleCreated+=(s,e)=>{AssignHandle(form.Handle);Shape();};form.HandleDestroyed+=(s,e)=>ReleaseHandle();form.SizeChanged+=(s,e)=>Shape();form.Disposed+=(s,e)=>Dispose();header.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){ReleaseCapture();SendMessage(form.Handle,0xA1,new IntPtr(2),IntPtr.Zero);}};form.Paint+=(s,e)=>{using(var path=Drawing.Rounded(new Rectangle(0,0,form.Width-1,form.Height-1),(int)(Theme.WindowRadius*form.DeviceDpi/96F)))using(var pen=new Pen(Theme.Border))e.Graphics.DrawPath(pen,path);};if(form.IsHandleCreated)AssignHandle(form.Handle);Shape();}
     [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
-    internal static bool SmoothCorners(Control window){try{int preference=2;return DwmSetWindowAttribute(window.Handle,33,ref preference,4)>=0;}catch(DllNotFoundException){return false;}catch(EntryPointNotFoundException){return false;}}
+    internal static bool SmoothCorners(Control window){try{int preference=3;return DwmSetWindowAttribute(window.Handle,33,ref preference,4)>=0;}catch(DllNotFoundException){return false;}catch(EntryPointNotFoundException){return false;}}
     void Shape(){if(form.Width<1||form.Height<1)return;
         if(form.IsHandleCreated&&SmoothCorners(form)){var previous=form.Region;form.Region=null;if(previous!=null)previous.Dispose();return;}
-using(var path=Drawing.Rounded(new Rectangle(0,0,form.Width,form.Height),(int)(16*form.DeviceDpi/96F))){var old=form.Region;form.Region=new Region(path);if(old!=null)old.Dispose();}}
+using(var path=Drawing.Rounded(new Rectangle(0,0,form.Width,form.Height),(int)(Theme.WindowRadius*form.DeviceDpi/96F))){var old=form.Region;form.Region=new Region(path);if(old!=null)old.Dispose();}}
     protected override void WndProc(ref Message message){
         if(message.Msg==0x84){int value=message.LParam.ToInt32();Point p=form.PointToClient(new Point((short)(value&0xffff),(short)(value>>16)));int edge=Math.Max(4,(int)(6*form.DeviceDpi/96F));bool left=p.X<edge,right=p.X>=form.Width-edge,top=p.Y<edge,bottom=p.Y>=form.Height-edge;int hit=top?(left?13:right?14:12):bottom?(left?16:right?17:15):left?10:right?11:0;if(hit!=0){message.Result=new IntPtr(hit);return;}}
         base.WndProc(ref message);
@@ -447,7 +448,7 @@ sealed class ReferenceHeader : BufferedPanel, IThemeAware {
         if(lower.Contains("журнал")||lower.Contains("событ"))return "EVENTS";
         return "TOOLS";
     }
-    public void Compact(string ghost,float size=38){compact=true;ghostText=network?"NETWORK":EnglishGhost(ghost);compactSize=network?31:size;Height=(int)((network?160:155)*scale);PrepareGhost();Invalidate();}
+    public void Compact(string ghost,float size=38){compact=true;ghostText=network?"NETWORK":EnglishGhost(ghost);compactSize=network?31:size;Height=(int)((network?160:120)*scale);PrepareGhost();Invalidate();}
     public void NetworkPresentation(){network=true;Compact("СЕТЬ",31);Height=(int)(160*scale);}
     public void Present(string title,string subtitle,string eyebrow){this.title=title;this.subtitle=subtitle;this.eyebrow=eyebrow;PrepareGhost();AccessibleName=title+" / "+subtitle;Invalidate();}
     protected override void ScaleControl(SizeF factor,BoundsSpecified specified){
@@ -472,7 +473,7 @@ sealed class ReferenceHeader : BufferedPanel, IThemeAware {
         return ghostReady==null?System.Threading.Tasks.Task.FromResult(true):ghostReady.Task;
     }
     public ReferenceHeader(string title,string subtitle,string eyebrow){
-        this.title=title;this.subtitle=subtitle;this.eyebrow=eyebrow;AccessibleName=title+" / "+subtitle;Height=166;Dock=DockStyle.Top;
+        this.title=title;this.subtitle=subtitle;this.eyebrow=eyebrow;AccessibleName=title+" / "+subtitle;Height=134;Dock=DockStyle.Top;
         close=Theme.Button("",()=>{var form=FindForm();if(form!=null)form.Close();});close.AutoSize=false;close.MinimumSize=Size.Empty;close.Size=new Size(34,34);close.AccessibleName="Закрыть";((PolarButton)close).IconName="dialog:close";Controls.Add(close);
         VisibleChanged+=(s,e)=>PrepareGhost();HandleCreated+=(s,e)=>PrepareGhost();
     }
@@ -494,9 +495,10 @@ sealed class ReferenceHeader : BufferedPanel, IThemeAware {
         ghostCancellation=source;
         var token=source.Token;
         try{
+            Program.EnsureUiContext();
             image=await System.Threading.Tasks.Task.Run(()=>GraphicsResources.WithCancellation(
                 ()=>MotionPaint.Ghost(text,pixels*dpi,spacing*dpi,tint,3*dpi),token),token);
-            if(!ghostDisposed&&!token.IsCancellationRequested&&wantedGhost==key){
+            if(!ghostDisposed&&!IsDisposed&&!token.IsCancellationRequested&&wantedGhost==key){
                 if(GraphicsResources.TryDecor(ghostOwner,GraphicsResources.ImageBytes(image))){
                     var old=ghost;ghost=image;image=null;
                     if(old!=null)old.Dispose();
@@ -515,7 +517,7 @@ sealed class ReferenceHeader : BufferedPanel, IThemeAware {
             else ghostReady.TrySetResult(ghostKey==wantedGhost);
         }
     }
-    protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);if(close!=null)close.Location=new Point(Math.Max(0,Width-(int)(56*scale)),(int)(21*scale));}
+    protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);if(close!=null)close.Location=new Point(Math.Max(0,Width-(int)(50*scale)),(int)(14*scale));}
     protected override void OnPaintBackground(PaintEventArgs e){
         e.Graphics.Clear(Theme.Panel);
     }
@@ -523,25 +525,25 @@ sealed class ReferenceHeader : BufferedPanel, IThemeAware {
         base.OnPaint(e);var g=e.Graphics;var paintState=g.Save();g.ScaleTransform(scale,scale);float logicalWidth=Width/scale,logicalHeight=Height/scale;g.SmoothingMode=SmoothingMode.AntiAlias;
         if(GhostReady&&!Theme.HighContrast){
             var saved=g.Save();float w=ghost.Width/scale,h=ghost.Height/scale;
-            g.TranslateTransform(logicalWidth-(network?65:80)-w/2,(network?34:29)+h/2);
+            g.TranslateTransform(logicalWidth-(network?65:80)-w/2,(network?34:12)+h/2);
             g.RotateTransform(-5);
             g.DrawImage(ghost,-w/2,-h/2,w,h);
             g.Restore(saved);
         }
-        using(var mono=MotionPaint.Font("Courier New",9))using(var ink=new SolidBrush(Theme.Muted))g.DrawString(eyebrow,mono,ink,network?32:30,network?24:27);
+        using(var mono=MotionPaint.Font("Courier New",9))using(var ink=new SolidBrush(Theme.Muted))g.DrawString(eyebrow,mono,ink,Theme.Gutter,network?24:14);
 
-        float size=compact?compactSize:logicalWidth<=740?37:56, width;
-        float left=network?32:compact?27:30;
+        float size=compact?compactSize:logicalWidth<=740?35:44, width;
+        float left=Theme.Gutter;
         float available=Math.Max(1,logicalWidth-left-65);
         using(var path=MotionPaint.TextPath(title,size,-size*.032F,out width,compact?800:900))
         using(var ink=new SolidBrush(Theme.Text))
         using(var transform=new Matrix()){
             var bounds=path.GetBounds();
             float fit=Math.Min(1,available/Math.Max(1,bounds.Width));
-            transform.Translate(left-bounds.Left*fit,(network?58:compact?55:64)-bounds.Top*fit);
+            transform.Translate(left-bounds.Left*fit,(network?58:37)-bounds.Top*fit);
             transform.Scale(fit,fit);path.Transform(transform);g.FillPath(ink,path);
         }
-        float center=network?113:compact?115:136;
+        float center=network?113:compact?94:105;
         if(!String.IsNullOrWhiteSpace(subtitle)){
             using(var ink=new SolidBrush(Theme.Green))g.FillEllipse(ink,left,center-3,6,6);
             using(var ink=new SolidBrush(Theme.Muted))
@@ -616,7 +618,7 @@ sealed class OperationSurface : BufferedPanel {
     public void Report(string text,long? done,long? total){phase.Text=text??"";determinate=done.HasValue&&total.HasValue&&total>0;from=current;target=determinate?Math.Max(0,Math.Min(1,(double)done.Value/total.Value)):0;transition.Restart();if(MotionPaint.Reduced)current=target;Clock();bar.Invalidate();}
     public void Finish(string state){finished=true;if(state=="completed"){determinate=true;from=current;target=1;transition.Restart();word.Word="SAVED";word.Suffix="ED";}else{word.Word=state=="cancelled"?"CANCELLED":"ERROR";word.Suffix="";}Clock();bar.Invalidate();}
     public void Message(string text){phase.Text=text;}
-    void Clock(){AnimationClock.Run(this,motion=>{if(!motion){current=target;bar.Invalidate();word.Invalidate();return false;}Advance();return word.Animating||determinate&&Math.Abs(current-target)>.00001||!determinate&&!finished;});}
+    void Clock(){AnimationClock.Run(this,motion=>{if(!motion){current=target;bar.Invalidate();word.Invalidate();return false;}Advance();return word.Animating||determinate&&current!=target||!determinate&&!finished;});}
     void Advance(){current=from+(target-from)*MotionPaint.Ease((float)transition.Elapsed.TotalMilliseconds/180);if(determinate&&transition.ElapsedMilliseconds>=180)current=target;if(painted.ElapsedMilliseconds>=33||determinate&&current==target){painted.Restart();bar.Invalidate();word.Invalidate();}}
     void PaintProgress(object sender,PaintEventArgs e){e.Graphics.Clear(Theme.Line);using(var ink=new SolidBrush(Theme.Accent)){if(determinate)e.Graphics.FillRectangle(ink,0,0,(float)(bar.Width*current),bar.Height);else if(!finished){float offset=MotionPaint.Reduced?0:(float)(unknown.Elapsed.TotalSeconds%1.5/1.5);e.Graphics.FillRectangle(ink,(bar.Width+bar.Width*.25F)*offset-bar.Width*.25F,0,bar.Width*.25F,bar.Height);}}}
     protected override void OnLayout(LayoutEventArgs e){base.OnLayout(e);if(word==null)return;int pad=(int)(24*scale),width=Math.Max(1,Width-2*pad);kind.SetBounds(pad,(int)(32*scale),width,(int)(18*scale));word.SetBounds(pad,(int)(56*scale),width,(int)(86*scale));bar.SetBounds(pad,(int)(155*scale),width,Math.Max(1,(int)(4*scale)));phase.SetBounds(pad,(int)(178*scale),width,(int)(24*scale));}
@@ -642,7 +644,7 @@ sealed class ReferenceOperationWindow : MotionDialog {
         foreach(Control control in phases.Controls.Cast<Control>().ToArray())control.Dispose();phases.Controls.Clear();
         float scale=DeviceDpi/96F;
         for(int i=0;i<observed.Count;i++){
-            int left=(int)(30*scale);
+            int left=(int)(Theme.Gutter*scale);
             var row=new BufferedPanel{Width=Math.Max(200,ClientSize.Width-(int)(80*scale)),Height=(int)(30*scale)};
             bool done=i<observed.Count-1||!active;
             var icon=new PictureBox{Width=(int)(18*scale),Height=(int)(18*scale),Visible=done};
@@ -676,20 +678,20 @@ sealed class ReferenceDataCard : Control {
     }
     public void Present(string[] labels,string[] values){
         this.labels=labels;this.values=values;
-        Height=(int)((40+labels.Length*38)*scale);
+        Height=(int)((12+labels.Length*34)*scale);
         AccessibleName=String.Join("; ",labels.Select((label,index)=>label+": "+values[index]));
         tips.SetToolTip(this,String.Join(Environment.NewLine,labels.Select((label,index)=>label+": "+values[index])));
         Invalidate();
     }
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);
-        int pad=(int)(12*scale),right=Width-pad;
+        int pad=0,right=Width;
         int split=Math.Min(Width/2,(int)(212*scale));
         var flags=TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine;
         using(var font=UiTypography.Gdi(11.5F*scale))
         using(var pen=new Pen(Theme.Line)){
             for(int i=0;i<labels.Length;i++){
-                int y=(int)((20+i*38)*scale),height=(int)(38*scale);
+                int y=(int)((6+i*34)*scale),height=(int)(34*scale);
                 var key=new Rectangle(pad,y,Math.Max(1,split-2*pad),height);
                 var value=new Rectangle(split,y,Math.Max(1,right-split),height);
                 var trim=(values[i]??"").IndexOfAny(new[]{'\\','/'})>=0?TextFormatFlags.PathEllipsis:TextFormatFlags.EndEllipsis;
@@ -706,14 +708,14 @@ sealed class ReferenceServiceTile : PolarButton {
     readonly string icon,heading,description;
     float scale=1;
     protected override void ScaleControl(SizeF factor,BoundsSpecified specified){scale*=factor.Width;base.ScaleControl(factor,specified);}
-    public ReferenceServiceTile(string icon,string heading,string description,Action action){this.icon=icon;this.heading=heading;this.description=description;Text=heading;AccessibleName=heading;AccessibleDescription=description;Dock=DockStyle.Fill;Margin=new Padding(0,0,12,12);Click+=(s,e)=>action();}
+    public ReferenceServiceTile(string icon,string heading,string description,Action action){this.icon=icon;this.heading=heading;this.description=description;Text=heading;AccessibleName=heading;AccessibleDescription=description;Dock=DockStyle.Fill;Margin=new Padding(0,0,10,4);Click+=(s,e)=>action();}
     protected override void OnPaint(PaintEventArgs e){
         var g=e.Graphics;
-        Color fill=Enabled&&IsPressed?Theme.Pressed:Enabled&&Hovered?Theme.Hover:Theme.Panel;
+        Color fill=Enabled&&IsPressed?Theme.Pressed:Enabled&&Hovered?Theme.Hover:Theme.Bg;
         Color ink=Enabled?Theme.Text:Theme.Disabled;
         Color secondary=Enabled?Theme.Muted:Theme.Disabled;
         g.Clear(fill);g.SmoothingMode=SmoothingMode.AntiAlias;
-        int pad=(int)(18*scale),width=Math.Max(1,Width-2*pad);
+        int pad=(int)(8*scale),width=Math.Max(1,Width-2*pad);
         int iconSize=(int)(22*scale),gap=(int)(5*scale);
         var flags=TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis;
         using(var title=UiTypography.Gdi(14*scale,700))
@@ -773,7 +775,7 @@ sealed class ConfigurationDisclosure : BufferedPanel,IMessageFilter,IThemeAware 
         int height=Math.Min(screen.Height,Math.Min((int)(500*scale),card==null?(int)(350*scale):card.CardHeight));
         popup.Size=new Size(width,height);host.Size=popup.Size;inspector.Size=popup.Size;
         bool animate=!Program.TestMode&&!MotionPaint.Reduced;
-        using(var path=Drawing.Rounded(popup.ClientRectangle,(int)Math.Round(12*scale)))SetRegion(new Region(path));
+        using(var path=Drawing.Rounded(popup.ClientRectangle,(int)Math.Round(Theme.WindowRadius*scale)))SetRegion(new Region(path));
         popup.Opacity=animate?0:1;
         var anchor=new Point(Width-width,Height);
         inspector.Visible=true;
@@ -1003,6 +1005,6 @@ sealed class StateStage : BufferedPanel,IThemeAware {
             }
         }return frame;}catch{frame.Dispose();throw;}
     }
-    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(Width<1||Height<1)return;using(var path=Drawing.Rounded(ClientRectangle,(int)(12*scale))){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}}
+    protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(Width<1||Height<1)return;using(var path=Drawing.Rounded(ClientRectangle,(int)(Theme.WindowRadius*scale))){var old=Region;Region=new Region(path);if(old!=null)old.Dispose();}}
     protected override void Dispose(bool disposing){if(disposing){backgroundDisposed=true;if(backgroundCancellation!=null)backgroundCancellation.Cancel();AnimationClock.Cancel(this);if(backdropFrame!=null){backdropFrame.Dispose();backdropFrame=null;}GraphicsResources.Set(backgroundOwner,"frame",0);}base.Dispose(disposing);}
 }

@@ -41,7 +41,8 @@ sealed class HotNetworkRelay : IDisposable {
     long guestCreated;
     TcpClient guest,upstream;
     HotRelayTarget confirmed;
-    long epoch;
+    long epoch,cableEpoch;
+    bool cable=true;
     Guid lastOperation;
 
     internal HotNetworkRelay(Action<object> save,int port=0,Func<TcpClient,int,long,bool> peerMatches=null){
@@ -70,8 +71,17 @@ sealed class HotNetworkRelay : IDisposable {
         }
     }
 
+    internal void Cable(long expectedRoute,long expectedCable,bool up){
+        lock(gate){
+            RequireOpen();
+            if(expectedRoute!=epoch||expectedCable!=cableEpoch)throw new IOException("relay-changed");
+            cable=up;
+            cableEpoch++;
+        }
+    }
+
     internal object Status(){
-        lock(gate)return new{epoch=epoch,operation=lastOperation.ToString("N"),
+        lock(gate)return new{epoch=epoch,cable=cable,cable_epoch=cableEpoch,operation=lastOperation.ToString("N"),
             target=confirmed==null?null:confirmed.Describe(),connected=upstream!=null,guest_connected=guest!=null};
     }
 
@@ -180,10 +190,10 @@ sealed class HotNetworkRelay : IDisposable {
                 stream.ReadTimeout=System.Threading.Timeout.Infinite;
                 int first=stream.ReadByte();
                 if(first<0)return;
-                long route;
+                long route,link;
                 lock(gate){
                     if(!ReferenceEquals(source,fromGuest?guest:upstream))return;
-                    route=epoch;
+                    route=epoch;link=cableEpoch;
                 }
                 stream.ReadTimeout=Timeout;
                 var header=new byte[4];header[0]=(byte)first;
@@ -196,7 +206,7 @@ sealed class HotNetworkRelay : IDisposable {
                 lock(gate){
                     if(!ReferenceEquals(source,fromGuest?guest:upstream))return;
                     var destination=fromGuest?upstream:guest;
-                    if(route!=epoch||destination==null)continue;
+                    if(!cable||link!=cableEpoch||route!=epoch||destination==null)continue;
                     try{destination.GetStream().Write(frame,0,frame.Length);}
                     catch(IOException){Disconnect(destination,!fromGuest);}
                     catch(SocketException){Disconnect(destination,!fromGuest);}

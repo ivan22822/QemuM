@@ -10,7 +10,7 @@ import hashlib
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'build' / 'app'
 GUI = ROOT / 'src' / 'gui'
-SOURCES = [GUI / name for name in ('VMManager.cs', 'BackendRequests.cs', 'GraphicsResources.cs', 'AnimationClock.cs', 'DialogMotion.cs', 'GuiLaunchSettings.cs', 'PolarTheme.cs', 'ThemePalette.cs', 'ThemeRuntime.cs', 'AppearanceDialog.cs',
+SOURCES = [GUI / name for name in ('VMManager.cs', 'Dashboard.cs', 'BackendRequests.cs', 'GraphicsResources.cs', 'AnimationClock.cs', 'DialogMotion.cs', 'GuiLaunchSettings.cs', 'PolarTheme.cs', 'ThemePalette.cs', 'ThemeRuntime.cs', 'AppearanceDialog.cs',
     'WorkspaceView.cs', 'VirtualLibrary.cs', 'MotionControls.cs', 'UiTypography.cs', 'ReferenceIcons.cs', 'EditorControls.cs', 'DistroAppearance.cs', 'SupportWindow.cs', 'SnapshotsUi.cs', 'VirtualBoxMove.cs', 'StandsUi.cs', 'StandNetworkEditor.cs', 'StandIpv4Dialog.cs', 'StandDiagramLayout.cs', 'DisksAndDriversDialog.cs', 'AssemblyInfo.cs')]
 REFERENCES = ['/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
               '/reference:System.Web.Extensions.dll']

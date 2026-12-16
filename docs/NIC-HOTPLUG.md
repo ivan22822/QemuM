@@ -1,5 +1,7 @@
 # Temporary network adapters in QemuM
 
+See [the dashboard guide](DASH-NET.md) for automatic preparation and saved cards. The instructions below describe the older explicit single-slot plan.
+
 [Русский и технические подробности](NIC-HOTPLUG.ru.md)
 
 This experimental feature adds a second VirtIO adapter for the current stand session. The Windows test configuration uses QEMU 11.1.1, q35, TCG and Alpine Linux. Other guest systems, standalone VMs and other accelerators have not been qualified.

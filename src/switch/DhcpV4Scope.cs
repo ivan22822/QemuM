@@ -136,7 +136,10 @@ sealed class DhcpV4Scope {
                 else if(row.Offered)offered++;
                 else leased++;
             }
-            return new{vlan,leased,offered,declined};
+            // Keep the pipe response bounded even with 64 DHCP scopes.
+            var addresses=bindings.Where(x=>x.Value.Until>now&&x.Value.Mac!=null&&!x.Value.Offered)
+                .Take(6).Select(x=>new{mac=x.Value.Mac,ip=String.Join(".",x.Key>>24,(x.Key>>16)&255,(x.Key>>8)&255,x.Key&255)}).ToArray();
+            return new{vlan,leased,offered,declined,addresses};
         }
     }
     bool InPool(uint ip){return ip>=first&&ip<=last&&!excluded.Contains(ip)&&!reserved.Contains(ip);}

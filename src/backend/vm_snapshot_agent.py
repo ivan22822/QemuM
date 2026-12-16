@@ -19,6 +19,7 @@ COMMANDS={'guest-info','guest-sync-delimited','guest-fsfreeze-status','guest-fsf
 
 
 class AgentChannel:
+    required=COMMANDS
     def __init__(self,port,pid,created):
         if type(port) is not int or not 1024<=port<=65535:raise ValueError('Некорректный локальный порт Guest Agent.')
         self.owner=watch_qmp_process(port)
@@ -31,12 +32,16 @@ class AgentChannel:
             if self.call('guest-sync-delimited',dict(id=token),prefix=True)!=token:raise ValueError('Guest Agent не подтвердил синхронизацию канала.')
             info=self.call('guest-info')
             enabled={row['name'] for row in info.get('supported_commands',[]) if row.get('enabled')}
-            if not COMMANDS<=enabled:raise ValueError('Guest Agent не поддерживает необходимые freeze/thaw команды.')
+            self.enabled=enabled
+            if not self.required<=enabled:raise ValueError('Guest Agent не поддерживает необходимые команды.')
         except BaseException:
             self.close();raise
 
     def call(self,command,arguments=None,prefix=False):
         if command not in COMMANDS:raise ValueError('Произвольные команды гостя запрещены.')
+        return self._exchange(command,arguments,prefix)
+
+    def _exchange(self,command,arguments=None,prefix=False):
         payload=dict(execute=command)
         if arguments is not None:payload['arguments']=arguments
         self.socket.sendall((b'\xff' if prefix else b'')+json.dumps(payload).encode()+b'\n')

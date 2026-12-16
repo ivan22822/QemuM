@@ -107,7 +107,7 @@ sealed class LegacySnapshotUiService : ISnapshotUiService,ISnapshotReadLifetime 
 }
 sealed class SnapshotPlanDialog : MotionDialog {
     public SnapshotPlanDialog(string text){
-        Text="План снимка";Theme.Form(this,820,640);var content=new Panel{Dock=DockStyle.Fill,Padding=new Padding(24)};
+        Text="План снимка";Theme.Form(this,820,640);var content=new Panel{Dock=DockStyle.Fill,Padding=Theme.ContentInset};
         var details=Theme.Editor(text);details.ReadOnly=true;content.Controls.Add(details);var buttons=Theme.Flow();
         var accept=Theme.Button("Подтвердить действие",()=>{DialogResult=DialogResult.OK;Close();},true);var cancel=Theme.Button("Отмена",Close);
         buttons.Controls.Add(accept);buttons.Controls.Add(cancel);AcceptButton=accept;CancelButton=cancel;
@@ -134,15 +134,15 @@ sealed class SnapshotDetailsCard : BufferedPanel {
     int Measure(string text,int width,float pixels,int weight){if(String.IsNullOrWhiteSpace(text))return 0;using(var font=UiTypography.Gdi(pixels*DeviceDpi/96F,weight))return TextRenderer.MeasureText(text,font,new Size(Math.Max(1,width),Int32.MaxValue),wrap).Height;}
     int TitleHeight(int width){return entry==null?0:Math.Min(Px(96),Measure(entry.Name,width,15,600));}
     public override Size GetPreferredSize(Size proposedSize){
-        int width=Math.Max(1,proposedSize.Width-2*Px(18));int description=entry==null?0:Measure(entry.Description,width,11,400);
-        return new Size(Math.Max(1,proposedSize.Width),Px(18+18+8+12+4*32+18)+TitleHeight(width)+(description>0?Px(12)+description:0));
+        int width=Math.Max(1,proposedSize.Width-2*Px(10));int description=entry==null?0:Measure(entry.Description,width,11,400);
+        return new Size(Math.Max(1,proposedSize.Width),Px(10+18+8+12+4*32+10)+TitleHeight(width)+(description>0?Px(12)+description:0));
     }
     public void ShowEntry(SnapshotUiEntry value){bool selectionChanged=entry==null||value==null||entry.Id!=value.Id;entry=value;AccessibleName=value==null?Text:SnapshotUiText.Details(value,null);
         for(Control parent=Parent;parent!=null;parent=parent.Parent){var scroll=parent as ScrollSurface;if(scroll!=null){scroll.PerformLayout();if(selectionChanged)scroll.ScrollOffset=0;break;}}Invalidate();}
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);if(Width<2||Height<2)return;var g=e.Graphics;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         if(entry==null)return;
-        float dpi=DeviceDpi/96F;int pad=Px(18),width=Math.Max(1,Width-2*pad),top=pad;
+        float dpi=DeviceDpi/96F;int pad=Px(10),width=Math.Max(1,Width-2*pad),top=pad;
         using(var font=UiTypography.Gdi(10*dpi,500))TextRenderer.DrawText(g,"СНИМОК",font,new Rectangle(pad,top,width,Px(18)),Theme.Muted,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.VerticalCenter);
         top+=Px(18+8);int titleHeight=TitleHeight(width);
         using(var font=UiTypography.Gdi(15*dpi,600))TextRenderer.DrawText(g,entry.Name,font,new Rectangle(pad,top,width,titleHeight),Theme.Text,wrap|TextFormatFlags.EndEllipsis);
@@ -404,11 +404,11 @@ sealed class SnapshotCatalogView : UserControl,IToolVisibility,IToolNavigationGu
     internal SnapshotCatalogView(ISnapshotUiService service,string name,object initial=null,bool boot=false,bool embedded=false){
         this.service=service;this.name=name;this.boot=boot;catalog=initial;refreshOnFirstActivation=embedded;Dock=DockStyle.Fill;BackColor=Theme.Bg;
         sortChoices.Bind(sort);search.AccessibleName="Поиск снимков";filter.AccessibleName="Тип снимка";
-        var content=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(24,8,24,0)};
+        var content=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(16,8,16,0)};
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.AutoSize));content.RowStyles.Add(new RowStyle(SizeType.Absolute,64));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         state.Visible=summary.Visible=false;
-        var toolbar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=Padding.Empty};toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));search.CornerRadius=filter.CornerRadius=10;filter.TextOffsetY=-2;search.Margin=new Padding(0,0,12,0);filter.Margin=Padding.Empty;search.Dock=DockStyle.Top;search.Height=40;filter.Dock=DockStyle.Top;filter.Height=40;toolbar.Controls.Add(search,0,0);toolbar.Controls.Add(filter,1,0);content.Controls.Add(toolbar,0,1);
-        var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=Padding.Empty};body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,320));var listPanel=new RoundedZone{Dock=DockStyle.Fill,Margin=new Padding(0,0,16,0),Padding=new Padding(8),BackColor=Theme.Panel};list.Margin=Padding.Empty;list.BackColor=Theme.Panel;listPanel.Controls.Add(list);empty.BackColor=Color.Transparent;empty.AutoSize=false;empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;empty.Padding=new Padding(20);listPanel.Controls.Add(empty);body.Controls.Add(listPanel,0,0);detail.Font=MotionPaint.Font("Segoe UI",11);detail.Margin=Padding.Empty;detailScroll=new ScrollSurface(detail){Dock=DockStyle.Fill,Margin=Padding.Empty,BackColor=Theme.Bg};body.Controls.Add(detailScroll,1,0);content.Controls.Add(body,0,2);
+        var toolbar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=Padding.Empty};toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,190));search.CornerRadius=filter.CornerRadius=Theme.ControlRadius;filter.TextOffsetY=-2;search.Margin=new Padding(0,0,12,0);filter.Margin=Padding.Empty;search.Dock=DockStyle.Top;search.Height=40;filter.Dock=DockStyle.Top;filter.Height=40;toolbar.Controls.Add(search,0,0);toolbar.Controls.Add(filter,1,0);content.Controls.Add(toolbar,0,1);
+        var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=Padding.Empty};body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,320));var listPanel=new RoundedZone{Plain=true,Dock=DockStyle.Fill,Margin=new Padding(0,0,10,0),Padding=Padding.Empty,BackColor=Theme.Panel};list.Margin=Padding.Empty;list.BackColor=Theme.Panel;listPanel.Controls.Add(list);empty.BackColor=Color.Transparent;empty.AutoSize=false;empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;empty.Padding=new Padding(20);listPanel.Controls.Add(empty);body.Controls.Add(listPanel,0,0);detail.Font=MotionPaint.Font("Segoe UI",11);detail.Margin=Padding.Empty;detailScroll=new ScrollSurface(detail){Dock=DockStyle.Fill,Margin=Padding.Empty,BackColor=Theme.Bg};body.Controls.Add(detailScroll,1,0);content.Controls.Add(body,0,2);
         note.Margin=new Padding(0,12,0,8);note.Dock=DockStyle.Top;content.Controls.Add(note,0,3);
         create=Theme.Button("Создать снимок",()=>OpenOperation("create"),true);((PolarButton)create).IconName="dialog:plus";refresh=Theme.Button("Обновить",async()=>await Reload());restore=Theme.Button("Восстановить",()=>OpenOperation("restore"));remove=Theme.Button("Удалить",()=>OpenOperation("delete"),false,true);
         more=Theme.Button("Ещё…",()=>menu.Show(more,new Point(0,more.Height)));cancel=Theme.Button("Отменить операцию",async()=>await Cancel());cancel.Visible=false;
@@ -522,7 +522,7 @@ sealed class SnapshotCatalogView : UserControl,IToolVisibility,IToolNavigationGu
 sealed class SnapshotInformationDialog : MotionDialog {
     public SnapshotInformationDialog(string mode,SnapshotUiEntry entry,object catalog){
         Text=mode=="config"?"Параметры VM":mode=="history"?"История снимков":mode=="help"?"О снимках":"Подробности снимка";Theme.Form(this,920,710);
-        var content=new Panel{Dock=DockStyle.Fill,Padding=new Padding(24)};var buttons=Theme.Flow();
+        var content=new Panel{Dock=DockStyle.Fill,Padding=Theme.ContentInset};var buttons=Theme.Flow();
         if(mode=="config"){
             var table=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=3};table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));table.RowStyles.Add(new RowStyle(SizeType.AutoSize));table.RowStyles.Add(new RowStyle(SizeType.AutoSize));table.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             var difference=Theme.Label(SnapshotUiText.ConfigurationDiff(J.V(catalog,"context"),entry==null?null:J.V(entry.Raw,"parameters")),10,Theme.Yellow);table.Controls.Add(difference,0,0);table.SetColumnSpan(difference,2);table.SizeChanged+=(sender,args)=>difference.MaximumSize=new Size(Math.Max(1,table.Width),0);table.Controls.Add(Theme.Label("Текущие параметры",10,Theme.Muted),0,1);table.Controls.Add(Theme.Label("В выбранном снимке",10,Theme.Muted),1,1);

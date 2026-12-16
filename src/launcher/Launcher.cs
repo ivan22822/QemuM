@@ -137,7 +137,7 @@ abstract class UpdateForm : Form {
 sealed class RecoveryDetails : UpdateForm {
     public RecoveryDetails(string summary,string details,string root=null){
         BootstrapUI.Style(this,"Диагностика установки QemuM",320);
-        var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(22,18,22,12)};
+        var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(16,14,16,12)};
         var text=new TextBox{ReadOnly=true,Multiline=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.None,
             WordWrap=true,BorderStyle=BorderStyle.None,BackColor=BootstrapUI.Field,Font=UiTypography.Make(11),
             Text=summary+(String.IsNullOrEmpty(details)?"":Environment.NewLine+Environment.NewLine+details)};
@@ -195,7 +195,7 @@ sealed class UpdateWindow : UpdateForm {
         this.download=download;
         this.confirm=confirm;
         this.root=root;BootstrapUI.Style(this,"Обновления QemuM · Alpha",430);ClientSize=new Size(660,430);MinimumSize=SizeFromClientSize(new Size(660,430));MaximizeBox=false;install.Enabled=false;
-        var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(22,18,22,10)};
+        var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(16,14,16,10)};
         var header=BootstrapUI.Header("Обновления",true);
         status.BackColor=BootstrapUI.Panel;status.Padding=Padding.Empty;status.Font=UiTypography.Make(12);status.Text="Нажми «Проверить», чтобы найти новую сборку.";
         installed.Dock=DockStyle.Top;installed.AutoSize=false;installed.Height=38;installed.ForeColor=BootstrapUI.Muted;installed.Font=UiTypography.Make(10.5F);installed.TextAlign=ContentAlignment.MiddleLeft;
@@ -208,7 +208,7 @@ sealed class UpdateWindow : UpdateForm {
         foreach(var button in new[]{check,install,close})button.Font=UiTypography.Make(10.5F,500);
         progressHost.Controls.Add(progress);
         body.Controls.Add(message);body.Controls.Add(progressHost);body.Controls.Add(installed);body.Controls.Add(header);
-        var footer=BootstrapUI.Buttons(check,install,close);footer.Padding=new Padding(22,12,22,12);footer.Height=68;
+        var footer=BootstrapUI.Buttons(check,install,close);footer.Padding=new Padding(16,12,16,12);footer.Height=68;
         Controls.Add(body);Controls.Add(footer);
         UsePalette(root,()=>{
             body.BackColor=header.BackColor=progressHost.BackColor=Theme.Bg;

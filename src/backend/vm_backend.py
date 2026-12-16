@@ -139,6 +139,18 @@ class Service:
     def stand_hot_network(self,args):
         return self.stand_runtime.hot_network(args)
 
+    def guest_network(self,args):
+        from vm_guest_network import query
+        return query(self,args)
+
+    def stand_slot_cable(self,args):
+        from vm_network_plan import slot_cable
+        return slot_cable(self.stand_runtime,args)
+
+    def stand_save_slot(self,args):
+        from vm_network_plan import save_slot
+        return save_slot(self.stand_runtime,args)
+
     def stand_nic_options(self,args):
         from vm_nic_add import options
         return options(self.stand_runtime,args)
@@ -197,7 +209,7 @@ class Service:
         journal=self.stand_runtime._journal(row['id'])
         from vm_nic_hotplug import guard
         guard(journal)
-        if journal.get('vlan_move'):raise ValueError('Сначала обнови состояние VLAN и выполни сверку.')
+        if journal.get('access_save') or journal.get('vlan_move'):raise ValueError('Сначала обнови состояние VLAN и выполни сверку.')
         for record in journal.get('switches',{}).values():
             if record.get('pending'):raise ValueError('Сначала выполни сверку неподтверждённой общей сети.')
             if self.stand_runtime.host.switch_manager().check(record):raise ValueError('Сначала останови общую сеть стенда перед изменением определения.')
@@ -239,6 +251,7 @@ class Service:
         from vm_snapshot_jobs import Jobs
         self.snapshot_jobs=Jobs(self)
         self.reports = {}
+        self.guest_addresses={}
         self.inventory = None
         self.inventory_time = 0
         self.inventory_running = False
@@ -357,7 +370,11 @@ class Service:
                 session['reported_exit'] = True
                 self.event(name, 'QEMU завершён, код ' + str(session['process'].returncode))
             return name, state
-        return dict(self.pool.map(one, vm.menu_rows(vm.entries())))
+        states=dict(self.pool.map(one, vm.menu_rows(vm.entries())))
+        if args.get('dashboard'):
+            from vm_dashboard import snapshot
+            return snapshot(self,states,args)
+        return states
 
     def get(self, args):
         name = self.name(args)
@@ -608,7 +625,9 @@ class Service:
                 if 'network_adapters' in stand_data:candidate['network_adapters']=stand_data['network_adapters']
                 if prepare_nic:
                     if accelerator!='tcg':raise ValueError('Горячая карта требует TCG.')
-                    candidate['extra_args']=list(candidate.get('extra_args',[]))+['-device','pcie-root-port,id=rp1,chassis=1,slot=1']
+                    candidate['extra_args']=list(candidate.get('extra_args',[]))
+                    for number in range(1,int(prepare_nic)+1):
+                        candidate['extra_args']+=['-device',f'pcie-root-port,id=rp{number},chassis={number},slot={number}']
                 validate_network(candidate);data=candidate
             if backup:
                 self.event(name, 'QMP-порт {} недоступен; выбран {}. Копия: {}'.format(old_port, port, backup.name))
@@ -696,7 +715,14 @@ class Service:
             from vm_nic_hotplug import vm_guard
             vm_guard(vm.ROOT,name)
             data = vm.load(name)
+            if 'vm_epoch' in args:
+                from vm_nic_hotplug import epoch
+                owner=self.stand_runtime.host.identity(name,data)
+                if not owner or args['vm_epoch']!=epoch(owner):
+                    raise ValueError('Изменился запуск ВМ. Обнови дашборд.')
             current = self.query(name, data)
+            if 'expected_state' in args and args['expected_state']!=current.get('status'):
+                raise ValueError('Состояние изменилось. Обнови дашборд.')
             request = lambda command, arguments=None: self.query(name, data, command, arguments, timeout=8)
             if action == 'toggle':
                 if not current['running']:
@@ -1197,7 +1223,7 @@ COMMANDS = {'zip_restore_preview','snapshot_export_plan','snapshot_job_start','s
             'snapshots', 'snapshot_plan', 'snapshot_offline_plan', 'snapshot_operation_plan', 'snapshot_execute', 'snapshot_recover', 'snapshot_adopt', 'snapshot_metadata', 'snapshot_schedule', 'snapshot_chain_plan', 'snapshot_ram_restore', 'delete_plan', 'delete', 'mode', 'doctor', 'report_save', 'logs', 'support_export'}
 
 
-COMMANDS |= {'stand_list', 'stand_save','stand_plan','stand_execute','stand_status','stand_cancel','stand_overview','stand_move_vlan','stand_discard','stand_activity','stand_hot_network','stand_nic_options','stand_nic_add','stand_nic_remove','stand_nic_recover'}
+COMMANDS |= {'stand_list', 'stand_save','stand_plan','stand_execute','stand_status','stand_cancel','stand_overview','stand_move_vlan','stand_discard','stand_activity','stand_hot_network','stand_save_slot','stand_slot_cable','guest_network','stand_nic_options','stand_nic_add','stand_nic_remove','stand_nic_recover'}
 COMMANDS.update(('vbox_transfer','vbox_transfer_preview','vbox_transfer_status'))
 COMMANDS |= {'stand_remove','stand_duplicate','stand_reconcile','stand_report_preview','stand_report_save'}
 

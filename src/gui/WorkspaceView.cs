@@ -334,7 +334,7 @@ sealed class ConfigurationInspector : RoundedZone {
     readonly TableLayoutPanel rows=new TableLayoutPanel{AutoSize=true,ColumnCount=2,BackColor=Theme.Surface,Margin=Padding.Empty};
     readonly Dictionary<string,Label> values=new Dictionary<string,Label>();readonly ToolTip tips=Theme.ToolTip();
     public ConfigurationInspector(string title,Action edit=null){
-        BackColor=Theme.Surface;Padding=new Padding(18,10,18,16);
+        Plain=true;BackColor=Theme.Surface;Padding=new Padding(10,8,10,10);
         rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
         rows.RowCount=1;rows.RowStyles.Add(new RowStyle(SizeType.Absolute,TitleHeight));
         var heading=new InspectorText(13,700){Text=title,ForeColor=Theme.Text,Dock=DockStyle.Fill,Margin=Padding.Empty};
@@ -591,7 +591,7 @@ class RoundedZone : BufferedPanel {
         if(Parent==null)e.Graphics.Clear(Theme.Bg);
         else{var saved=e.Graphics.Save();e.Graphics.TranslateTransform(-Left,-Top);using(var parentPaint=new PaintEventArgs(e.Graphics,new Rectangle(Left,Top,Width,Height))){InvokePaintBackground(Parent,parentPaint);InvokePaint(Parent,parentPaint);}e.Graphics.Restore(saved);}
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-        using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),12))using(var fill=new SolidBrush(BackColor))using(var pen=new Pen(Theme.Line)){e.Graphics.FillPath(fill,path);e.Graphics.DrawPath(pen,path);}
+        using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),Theme.ControlRadius))using(var fill=new SolidBrush(BackColor))using(var pen=new Pen(Theme.Line)){e.Graphics.FillPath(fill,path);e.Graphics.DrawPath(pen,path);}
     }
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);if(Region!=null){var previous=Region;Region=null;previous.Dispose();}}
 
@@ -767,13 +767,13 @@ sealed class NightMenuRenderer : ToolStripProfessionalRenderer {
         var bounds=new Rectangle(3,2,width-7,e.Item.Height-4);
         if(e.Item.Selected&&e.Item.Enabled&&bounds.Width>0&&bounds.Height>0){
             e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var path=Drawing.Rounded(bounds,4))using(var brush=new SolidBrush(e.Item.Pressed&&!Theme.HighContrast?Theme.Pressed:Theme.Selected))e.Graphics.FillPath(brush,path);
+            using(var path=Drawing.Rounded(bounds,Theme.ControlRadius))using(var brush=new SolidBrush(e.Item.Pressed&&!Theme.HighContrast?Theme.Pressed:Theme.Selected))e.Graphics.FillPath(brush,path);
         }
         var item=e.Item as ToolStripMenuItem;
         if(item!=null&&(item.Checked||item.Selected&&item.Enabled))
             using(var brush=new SolidBrush(item.Checked?Theme.Accent:Theme.Focus))e.Graphics.FillRectangle(brush,4,8,3,Math.Max(1,e.Item.Height-16));
     }
-    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e){e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(var path=Drawing.Rounded(new Rectangle(0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1),10))using(var pen=new Pen(Theme.Line))e.Graphics.DrawPath(pen,path);}
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e){e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(var path=Drawing.Rounded(new Rectangle(0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1),Theme.WindowRadius))using(var pen=new Pen(Theme.Line))e.Graphics.DrawPath(pen,path);}
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e){}
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e){
         var item=e.Item as MenuCommand;
@@ -798,7 +798,7 @@ sealed class NightMenuRenderer : ToolStripProfessionalRenderer {
             int x=(int)Math.Round(16*scale),y=(int)Math.Round(10*scale);
             foreach(var command in menu.Items.OfType<MenuCommand>())command.Padding=new Padding(x,y,x,y);
         };
-        Action round=()=>{if(menu.Width<1||menu.Height<1)return;using(var path=Drawing.Rounded(menu.ClientRectangle,10)){var old=menu.Region;menu.Region=new Region(path);if(old!=null)old.Dispose();}};
+        Action round=()=>{if(menu.Width<1||menu.Height<1)return;using(var path=Drawing.Rounded(menu.ClientRectangle,Theme.WindowRadius)){var old=menu.Region;menu.Region=new Region(path);if(old!=null)old.Dispose();}};
         style();
         menu.SizeChanged+=(s,e)=>round();
         menu.Opening+=(s,e)=>style();
@@ -894,7 +894,7 @@ sealed class LaunchModeSelector : PolarButton, IThemeAware {
         base.OnPaint(e);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         if(!Primary&&!Theme.HighContrast&&Width>2&&Height>2){
-            int radius=Math.Min(Height/2,(int)Math.Round(7*ModeScale));
+            int radius=Math.Min(Height/2,(int)Math.Round(Theme.ControlRadius*ModeScale));
             using(var outline=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),radius))
             using(var pen=new Pen(Theme.Line))e.Graphics.DrawPath(pen,outline);
         }
@@ -966,7 +966,7 @@ sealed class ChoiceStrip : UserControl {
         };
         table.SizeChanged+=(s,e)=>balance();
         choices=new Button[labels.Length];
-        for(int i=0;i<labels.Length;i++){int index=i;var button=Theme.Button(labels[i],()=>SelectedIndex=index);button.AutoSize=false;button.MinimumSize=System.Drawing.Size.Empty;button.Dock=DockStyle.Fill;button.Margin=new Padding(0,0,6,6);button.Font=UiTypography.Make(9,500);((PolarButton)button).CornerRadius=5;button.AccessibleName=labels[i];choices[i]=button;table.Controls.Add(button,i%count,i/count);}
+        for(int i=0;i<labels.Length;i++){int index=i;var button=Theme.Button(labels[i],()=>SelectedIndex=index);button.AutoSize=false;button.MinimumSize=System.Drawing.Size.Empty;button.Dock=DockStyle.Fill;button.Margin=new Padding(0,0,6,6);button.Font=UiTypography.Make(9,500);((PolarButton)button).CornerRadius=Theme.ControlRadius;button.AccessibleName=labels[i];choices[i]=button;table.Controls.Add(button,i%count,i/count);}
         Controls.Add(table);balance();if(labels.Length>0)SelectedIndex=0;
     }
     public void Bind(ThemedSelector selector){

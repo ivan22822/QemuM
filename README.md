@@ -12,6 +12,8 @@ Run individual virtual machines or complete multi-VM labs, manage their networks
 
 ![A lab with three virtual machines in QemuM](docs/screenshots/workspace.png)
 
+[Running machines and networking](docs/DASH-NET.md) · [NIC hotplug](docs/NIC-HOTPLUG.md)
+
 ## Appearance and live lab connections
 
 Open **Service → Application settings → Appearance** (Сервис → Настройки приложения → Оформление). Preview changes in open windows. Apply saves the choice. Cancel, Esc and the close button restore the last saved theme. System follows the Windows app colour mode. Windows high contrast takes priority. Windows controls native file dialogs, message boxes and parts of the title bar.

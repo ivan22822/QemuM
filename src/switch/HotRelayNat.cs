@@ -22,7 +22,18 @@ sealed class HotRelayNat : IDisposable {
     internal readonly Guid Operation;
     internal readonly Stopwatch Age=Stopwatch.StartNew();
 
-    internal HotRelayNat(int guestPid,long created,Guid operation){
+    internal HotRelayNat(int guestPid,long created,Guid operation,bool external=false,string rules=""){
+        // Only canonical loopback forwards. Never pass a caller's QEMU options through.
+        string user="user,id=nat,restrict="+(external?"off":"on");
+        if(!String.IsNullOrEmpty(rules)){
+            if(!external||rules.Length>2048)throw new IOException("nat-rules-invalid");
+            foreach(string rule in rules.Split(';')){
+                var match=System.Text.RegularExpressions.Regex.Match(rule,@"\A(tcp|udp):127\.0\.0\.1:([1-9][0-9]{0,4})-:([1-9][0-9]{0,4})\z");
+                if(!match.Success||Int32.Parse(match.Groups[2].Value)>65535||Int32.Parse(match.Groups[3].Value)>65535)
+                    throw new IOException("nat-rule-invalid");
+                user+=",hostfwd="+rule;
+            }
+        }
         string exe;
         using(var guest=Process.GetProcessById(guestPid)){
             if(guest.StartTime.ToUniversalTime().ToFileTimeUtc()!=created)throw new IOException("nat-owner-changed");
@@ -43,7 +54,7 @@ sealed class HotRelayNat : IDisposable {
             if(IntPtr.Size!=8||job==IntPtr.Zero||!SetInformationJobObject(job,9,limits,limits.Length))
                 throw new IOException("nat-job-unavailable");
             string args="-no-user-config -machine none -nodefaults -display none -monitor none -serial none"+
-                " -netdev user,id=nat,restrict=on -netdev hubport,id=router,hubid=0,netdev=nat"+
+                " -netdev "+user+" -netdev hubport,id=router,hubid=0,netdev=nat"+
                 " -netdev socket,id=tcp,listen=127.0.0.1:"+port+" -netdev hubport,id=edge,hubid=0,netdev=tcp";
             child=Process.Start(new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(exe)});
             if(!AssignProcessToJobObject(job,child.Handle))throw new IOException("nat-job-attach");

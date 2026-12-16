@@ -30,10 +30,9 @@ sealed class ExtraDiskOptionsDialog : MotionDialog {
         busCombo.SelectedIndex = 0;
         busChoices = new ChoiceStrip(3, "VirtIO", "SATA", "IDE");
         busChoices.Bind(busCombo);
-        readOnlyCheck = new CheckBox {
+        readOnlyCheck = new CheckBox { ForeColor = Theme.Text,
             Text = "Только чтение (безопасно для одновременного подключения к нескольким ВМ)",
             AutoSize = true,
-            ForeColor = Theme.Text,
             BackColor = Color.Transparent,
             Checked = false
         };
@@ -88,11 +87,54 @@ sealed class ExtraDiskOptionsDialog : MotionDialog {
     }
 }
 
+sealed class MediaTable : ThemedList {
+    internal const int LogicalHeight = 182;
+    // This fixed-height table can receive more than one ScaleControl pass per resize.
+    protected override float RowScale { get { return Math.Max(1f, Height / (float)LogicalHeight); } }
+    internal sealed class Entry {
+        internal string[] Cells;
+        internal string Path;
+        public override string ToString() { return String.Join(" · ", Cells) + "  (" + Path + ")"; }
+    }
+    protected override int HeaderHeight { get { return (int)Math.Round(32 * RowScale); } }
+    protected override string RowHint(int index) { return Items[index].ToString(); }
+
+    void DrawCells(Graphics g, Rectangle row, string[] cells, bool header, bool selected) {
+        int pad = (int)(12 * RowScale);
+        int[] stops = { 0, 34, 52, 66, 85, 100 };
+        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
+            TextFormatFlags.EndEllipsis | TextFormatFlags.PreserveGraphicsClipping;
+        using (var font = UiTypography.Gdi((header ? 10 : 11) * RowScale, header ? 500 : 400)) {
+            for (int i = 0; i < cells.Length; i++) {
+                int left = row.Width * stops[i] / 100;
+                int right = row.Width * stops[i + 1] / 100;
+                var area = new Rectangle(left + pad, row.Top, Math.Max(1, right - left - pad), row.Height);
+                var ink = header ? Theme.Muted : selected ? Theme.OnSelected : Theme.Text;
+                if (!header && i == 4) ink = cells[i] == "Найден" ? Theme.Green : Theme.Red;
+                TextRenderer.DrawText(g, cells[i], font, area, ink, flags);
+            }
+        }
+    }
+    protected override void DrawHeader(Graphics g) {
+        var row = new Rectangle(0, 0, ContentWidth, HeaderHeight);
+        DrawCells(g, row, new[]{"Носитель", "Тип", "Шина", "Доступ", "Файл"}, true, false);
+        using (var pen = new Pen(Theme.Line)) g.DrawLine(pen, 0, HeaderHeight-1, ContentWidth, HeaderHeight-1);
+        if (Items.Count == 0 && Height > HeaderHeight)
+            TextRenderer.DrawText(g, "Добавьте ISO, диск или папку с драйверами", Font,
+                new Rectangle(0, HeaderHeight, ContentWidth, Height - HeaderHeight), Theme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+    protected override void DrawItem(Graphics g, int index, Rectangle bounds, bool active) {
+        DrawSelection(g, index, bounds, active);
+        DrawCells(g, bounds, ((Entry)Items[index]).Cells, false, active);
+    }
+}
+
 sealed class DisksAndDriversDialog : MotionDialog {
     readonly Backend backend;
     readonly Dictionary<string, object> vmContext;
     readonly List<Dictionary<string, object>> items = new List<Dictionary<string, object>>();
-    internal readonly ThemedList MediaList = Theme.ListBox(10);
+    internal readonly ThemedList MediaList = new MediaTable();
     internal readonly CheckBox AutounattendCheck;
     internal readonly Label WarningLabel;
     internal readonly Label VirtioStatusLabel;
@@ -150,15 +192,17 @@ sealed class DisksAndDriversDialog : MotionDialog {
         }
 
         Text = "Диски и драйверы";
-        Theme.Form(this, 880, 740);
+        Theme.Form(this, 940, 760);
         Disposed += (s, e) => { try { cts.Cancel(); cts.Dispose(); } catch (ObjectDisposedException) { } };
 
         var body = Theme.Flow(true);
         body.Dock = DockStyle.Top;
         body.Padding = new Padding(0);
 
-        MediaList.Height = 190;
-        MediaList.ItemHeight = 34;
+        MediaList.BackColor = Theme.Panel;
+        MediaList.AccessibleName = "Дополнительные носители";
+        MediaList.Height = MediaTable.LogicalHeight;
+        MediaList.ItemHeight = 36;
         MediaList.Dock = DockStyle.None;
         MediaList.Margin = new Padding(0, 0, 0, 12);
 
@@ -166,64 +210,63 @@ sealed class DisksAndDriversDialog : MotionDialog {
         actionRow.Dock = DockStyle.None;
         actionRow.Margin = new Padding(0, 0, 0, 10);
         AddIsoButton = Theme.Button("Добавить ISO…", () => Safe(AddIso));
-        AddDiskButton = Theme.Button("Добавить диск/дискету…", () => Safe(AddDiskOrFloppy));
-        AddFolderButton = Theme.Button("Добавить папку драйверов…", () => Safe(AddFolder));
-        VirtioButton = Theme.Button("Драйверы Windows (virtio-win)…", () => Safe(AttachVirtioWin), true);
-        RemoveButton = Theme.Button("Удалить", () => Safe(RemoveSelected), false, true);
+        AddDiskButton = Theme.Button("Диск или дискета…", () => Safe(AddDiskOrFloppy));
+        AddFolderButton = Theme.Button("Папка драйверов…", () => Safe(AddFolder));
+        VirtioButton = Theme.Button("Подключить virtio-win.iso…", () => Safe(AttachVirtioWin));
+        RemoveButton = Theme.Button("Убрать из списка", () => Safe(RemoveSelected), false, true);
         actionRow.Controls.Add(AddIsoButton);
         actionRow.Controls.Add(AddDiskButton);
         actionRow.Controls.Add(AddFolderButton);
-        actionRow.Controls.Add(VirtioButton);
+        ((PolarButton)AddIsoButton).IconName = "plus";
+        ((PolarButton)AddFolderButton).IconName = "dialog:folder";
         actionRow.Controls.Add(RemoveButton);
 
-        VirtioStatusLabel = Theme.Label("Сохранённый virtio-win.iso: не задан", 9, Theme.Muted);
-        VirtioStatusLabel.Margin = new Padding(0, 0, 0, 14);
+        foreach (Control button in actionRow.Controls) button.Margin = new Padding(0, 0, 10, 8);
+        var drivers = Theme.Flow();
+        drivers.Dock = DockStyle.None;
+        VirtioButton.Margin = new Padding(0, 0, 16, 10);
+        VirtioStatusLabel = Theme.Label(backend == null ? "Образ не выбран" : "Проверка сохранённого образа…", 10, Theme.Muted);
+        VirtioStatusLabel.Margin = new Padding(0, 10, 0, 10);
+        drivers.Controls.Add(VirtioButton);
+        drivers.Controls.Add(VirtioStatusLabel);
 
-        AutounattendCheck = new CheckBox {
+        AutounattendCheck = new CheckBox { ForeColor = Theme.Text,
             Text = "Автоподготовка драйверов Windows (autounattend.xml)",
             AutoSize = true,
-            ForeColor = Theme.Text,
             BackColor = Color.Transparent,
             Checked = autounattend,
             Margin = new Padding(0, 4, 0, 4)
         };
-        AutounattendCheck.CheckedChanged += (s, e) => UpdateState();
-
         var autoHint = Theme.Label(
-            "Генерирует минимальный read-only образ с autounattend.xml: только DriverPaths для viostor\\w11\\amd64 и viostor\\w10\\amd64, " +
-            "плюс тихая установка virtio-win-guest-tools.exe при первом входе (язык, разметка диска и учётная запись не меняются).\r\n" +
-            "Важно: на кастомных сборках Windows ISO со встроенным autounattend.xml галочку лучше НЕ включать.",
-            9, Theme.Muted);
-        autoHint.Margin = new Padding(22, 0, 0, 12);
-
+            "Установщик получит пути к viostor для Windows 10 и 11 x64. При первом входе запустится тихая установка virtio-win-guest-tools.exe. " +
+            "Язык, разделы и учётная запись не изменятся. Если в ISO уже есть autounattend.xml, отключите эту опцию.", 10, Theme.Muted);
         var manualHint = Theme.Label(
-            "Ручная установка Windows на VirtIO: подключи virtio-win.iso кнопкой выше, на экране выбора диска в установщике Windows нажми " +
-            "«Загрузить драйвер» → Обзор → папка viostor\\w11\\amd64 (или viostor\\w10\\amd64). После установки Windows запусти virtio-win-guest-tools.exe с того же диска.",
-            9, Theme.Muted);
-        manualHint.Margin = new Padding(0, 0, 0, 12);
-
-        WarningLabel = Theme.Label("", 9, Theme.Yellow);
-        WarningLabel.Margin = new Padding(0, 0, 0, 8);
-
-        body.Controls.Add(Theme.Label("Подключённые дополнительные носители (CD-ROM, диски, дискеты, папки драйверов)", 10, Theme.Text, true));
-        body.Controls.Add(MediaList);
-        body.Controls.Add(actionRow);
-        body.Controls.Add(VirtioStatusLabel);
-        body.Controls.Add(AutounattendCheck);
-        body.Controls.Add(autoHint);
-        body.Controls.Add(manualHint);
-        body.Controls.Add(WarningLabel);
-
-        body.SizeChanged += (s, e) => {
-            int w = Math.Max(300, body.ClientSize.Width - 6);
-            var max = new Size(w, 0);
-            if (MediaList.Width != w) MediaList.Width = w;
-            actionRow.MaximumSize = max;
-            VirtioStatusLabel.MaximumSize = max;
-            autoHint.MaximumSize = max;
-            manualHint.MaximumSize = max;
-            WarningLabel.MaximumSize = max;
+            "В установщике Windows выберите «Загрузить драйвер» и укажите viostor\\w11\\amd64 или viostor\\w10\\amd64 на ISO. " +
+            "После установки запустите virtio-win-guest-tools.exe с этого же диска.", 10, Theme.Muted);
+        foreach (var hint in new[]{autoHint, manualHint}) hint.Margin = new Padding(21, 4, 0, 10);
+        Action instructions = () => {
+            autoHint.Visible = AutounattendCheck.Checked;
+            manualHint.Visible = !AutounattendCheck.Checked;
         };
+        AutounattendCheck.CheckedChanged += (s, e) => { instructions(); UpdateState(); };
+        instructions();
+        WarningLabel = Theme.Label("", 10, Theme.Yellow);
+        WarningLabel.Margin = new Padding(0, 2, 0, 0);
+
+        var mediaTitle = Theme.Label("Дополнительные носители", 13, null, true);
+        var driversTitle = Theme.Label("Драйверы Windows", 13, null, true);
+        mediaTitle.Margin = driversTitle.Margin = new Padding(0, 0, 0, 12);
+        body.Controls.AddRange(new Control[]{mediaTitle, MediaList, actionRow, driversTitle, drivers,
+            AutounattendCheck, autoHint, manualHint, WarningLabel});
+        Action fit = () => {
+            int w = Math.Max(300, body.ClientSize.Width);
+            if (MediaList.Width != w) MediaList.Width = w;
+            foreach (var block in new Control[]{actionRow, drivers, AutounattendCheck, autoHint, manualHint, WarningLabel})
+                block.MaximumSize = new Size(w - block.Margin.Horizontal, 0);
+            int available = w - VirtioButton.PreferredSize.Width - VirtioButton.Margin.Horizontal - 4;
+            VirtioStatusLabel.MaximumSize = new Size(available > 200 ? available : w, 0);
+        };
+        body.SizeChanged += (s, e) => fit();
 
         var buttons = Theme.Flow();
         ApplyButton = Theme.Button("Применить", () => Safe(ApplyChanges), true);
@@ -232,7 +275,10 @@ sealed class DisksAndDriversDialog : MotionDialog {
         buttons.Controls.Add(CloseCancelButton);
 
         Theme.AuxiliaryDialog(this, new ScrollSurface(body), buttons, "Диски и драйверы",
-            "Дополнительные ISO, диски, дискеты и драйверы Windows без правки Extra args.");
+            "Подключите носители для следующего запуска виртуальной машины.");
+        mediaTitle.Font = UiTypography.Make(13, 600);
+        driversTitle.Font = UiTypography.Make(13, 600);
+        Shown += (s, e) => fit();
 
         MediaList.SelectedIndexChanged += (s, e) => RemoveButton.Enabled = MediaList.SelectedIndex >= 0;
         RenderList();
@@ -253,13 +299,17 @@ sealed class DisksAndDriversDialog : MotionDialog {
         Action load = async () => {
             if (IsDisposed || token.IsCancellationRequested) return;
             try {
+                Program.EnsureUiContext();
                 object res = await Task.Run(() => Backend.WithReadCancellation(() => backend.Call("media_settings_get", J.O()), token));
                 if (IsDisposed || token.IsCancellationRequested) return;
                 cachedVirtioPath = J.S(res, "virtio_win_iso", "");
                 string url = J.S(res, "download_url", "");
                 if (!String.IsNullOrEmpty(url)) virtioDownloadUrl = url;
                 UpdateVirtioLabel();
-            } catch (Exception) { }
+            } catch (Exception) {
+                if (!IsDisposed && !token.IsCancellationRequested)
+                    VirtioStatusLabel.Text = "Не удалось прочитать путь к образу. Выберите ISO вручную.";
+            }
         };
         if (Presentation != null) Presentation.Presented += load;
         else Shown += (s, e) => load();
@@ -267,10 +317,11 @@ sealed class DisksAndDriversDialog : MotionDialog {
 
     void UpdateVirtioLabel() {
         if (String.IsNullOrEmpty(cachedVirtioPath)) {
-            VirtioStatusLabel.Text = "Сохранённый virtio-win.iso: не задан (путь хранится в настройках приложения, отдельно от конфигов ВМ)";
+            VirtioStatusLabel.Text = "Образ не выбран. Выберите файл или откройте страницу загрузки.";
         } else {
             bool exists = File.Exists(cachedVirtioPath);
-            VirtioStatusLabel.Text = "Сохранённый virtio-win.iso: " + cachedVirtioPath + (exists ? " · найден" : " · файл не найден");
+            bool attached = items.Any(m => String.Equals(J.S(m, "path"), cachedVirtioPath, StringComparison.OrdinalIgnoreCase));
+            VirtioStatusLabel.Text = (!exists ? "Файл не найден" : attached ? "Подключён" : "Сохранённый образ") + "   ·   " + cachedVirtioPath;
         }
     }
 
@@ -359,13 +410,15 @@ sealed class DisksAndDriversDialog : MotionDialog {
                 string kind = J.S(item, "kind", "disk");
                 string path = J.S(item, "path", "");
                 bool ro = IsReadOnly(item, kind);
-                string bus = kind == "iso" || kind == "folder" ? "CD-ROM (авто)" : kind == "floppy" ? "Floppy" : J.S(item, "bus", "virtio").ToUpperInvariant();
-                string kindText = kind == "iso" ? "ISO" : kind == "floppy" ? "Дискета" : kind == "folder" ? "Папка → RO ISO" : "Доп. диск";
+                string bus = kind == "iso" || kind == "folder" ? "CD-ROM" : kind == "floppy" ? "Floppy" : J.S(item, "bus", "virtio").ToUpperInvariant();
+                string kindText = kind == "iso" ? "ISO" : kind == "floppy" ? "Дискета" : kind == "folder" ? "Папка → ISO" : "Доп. диск";
                 bool exists = kind == "folder" ? Directory.Exists(path) : File.Exists(path);
-                string status = exists ? "OK" : "НЕ НАЙДЕН";
+                string status = exists ? "Найден" : "Не найден";
                 string shortName = Path.GetFileName(path.TrimEnd('\\', '/'));
                 if (String.IsNullOrEmpty(shortName)) shortName = path;
-                MediaList.Items.Add(String.Format("[{0}] {1}  ·  {2}  ·  {3}  ·  {4}  ({5})", kindText, shortName, ro ? "RO" : "RW", bus, status, path));
+                MediaList.Items.Add(new MediaTable.Entry {
+                    Path = path, Cells = new[]{shortName, kindText, bus, ro ? "Чтение" : "Чтение и запись", status}
+                });
             }
             if (items.Count > 0) {
                 MediaList.SelectedIndex = Math.Max(0, Math.Min(prev < 0 ? 0 : prev, items.Count - 1));
@@ -374,6 +427,7 @@ sealed class DisksAndDriversDialog : MotionDialog {
             MediaList.EndUpdate();
         }
         RemoveButton.Enabled = MediaList.SelectedIndex >= 0;
+        if (!String.IsNullOrEmpty(cachedVirtioPath)) UpdateVirtioLabel();
     }
 
     void UpdateState() {
@@ -388,8 +442,9 @@ sealed class DisksAndDriversDialog : MotionDialog {
         string compat = CompatibilityHint(diskBus, J.S(vmContext, "launch_profile", "whpx"), J.S(vmContext, "vga", "std"));
         if (!String.IsNullOrEmpty(compat)) notes.Add(compat);
         if (!canAuto) {
-            notes.Add("Автоподготовка (autounattend.xml) станет доступна при выборе контроллера VirtIO и подключении virtio-win.iso (или папки драйверов).");
+            notes.Add("Для автоподготовки выберите контроллер VirtIO и подключите virtio-win.iso или папку драйверов.");
         }
+        WarningLabel.Visible = notes.Count > 0;
         WarningLabel.Text = String.Join("\r\n", notes);
     }
 

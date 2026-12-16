@@ -55,7 +55,7 @@ sealed class SupportWindow : MotionDialog {
     bool collecting;
     public SupportWindow(MainWindow main,string selected,bool snapshotJournalSupported=false) {
         this.main=main;Text="Сообщить о проблеме · QemuM";Theme.Form(this,800,770);MinimumSize=new Size(720,650);
-        var body=Theme.Flow(true);body.Dock=DockStyle.Top;body.Padding=new Padding(24);body.WrapContents=false;
+        var body=Theme.Flow(true);body.Dock=DockStyle.Top;body.Padding=Theme.ContentInset;body.WrapContents=false;
         var instruction=Theme.Label("1. Опиши, что делал и что ожидал.\n2. Выбери данные и сохрани отчёт.\n3. Проверь файлы и приложи ZIP к GitHub Issue.",11,Theme.Muted);
         instruction.Margin=new Padding(0,0,0,12);body.Controls.Add(instruction);
         var faqButton=Theme.Button("FAQ · как пользоваться QemuM",()=>{using(var faq=new FaqWindow())faq.ShowDialog(this);});
@@ -200,7 +200,7 @@ sealed class FaqWindow : MotionDialog {
         Text="FAQ · QemuM";Theme.Form(this,1080,760);MinimumSize=new Size(800,580);
         search.AccessibleName="Поиск по вопросам и ответам FAQ";search.Placeholder="Поиск по справке";search.SearchIcon=true;
         category.AccessibleName="Тема FAQ";questions.AccessibleName="Вопросы FAQ";answer.AccessibleName="Ответ на выбранный вопрос";
-        var content=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(24)};
+        var content=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=Theme.ContentInset};
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.Absolute,54));content.RowStyles.Add(new RowStyle(SizeType.AutoSize));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         var toolbar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=Padding.Empty};toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,65));toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,35));search.Margin=new Padding(0,0,12,12);category.Margin=new Padding(0,0,0,12);toolbar.Controls.Add(search,0,0);toolbar.Controls.Add(category,1,0);content.Controls.Add(toolbar,0,0);content.Controls.Add(count,0,1);
         category.Items.Add("Все темы");foreach(string item in Entries.Select(entry=>entry.Category).Distinct())category.Items.Add(item);category.SelectedIndex=0;

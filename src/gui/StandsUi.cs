@@ -68,7 +68,7 @@ sealed class StandNicDialog : Form {
         string action=J.S(state,"action");
         bool prepare=action=="prepare",remove=action=="remove",recover=action=="recover";
         AutoScaleMode=AutoScaleMode.Dpi;Font=MotionPaint.Font("Segoe UI",12);
-        Theme.Attach(this);Text="Временная карта";ClientSize=new Size(680,500);MinimumSize=new Size(520,410);
+        Theme.Attach(this);Text="Временная карта";ClientSize=new Size(680,430);MinimumSize=new Size(520,410);
         StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;KeyPreview=true;
         var body=Theme.Flow(true);body.BackColor=Theme.Bg;
         var heading=Theme.Label("",12,null,true);
@@ -142,13 +142,21 @@ sealed class StandNicDialog : Form {
 }
 
 sealed partial class MainWindow {
-    void OpenStandNic(object stand,StandNetworkEditorWindow editor){
+    void OpenStandNic(object stand,StandNetworkEditorWindow editor,object slot=null){
         if(Busy||stand==null||Backend==null)return;
         Form owner=editor==null?(Form)this:editor;
         if(standPendingPlan!=null){MessageBox.Show(owner,"Сначала подтверди или отмени открытый план.");return;}
         string id=J.S(stand,"id");
-        Run("Проверяю доступные слоты…",()=>Backend.Call("stand_nic_options",J.O("id",id,"revision",J.N(stand,"revision"))),state=>{
+        var query=J.O("id",id,"revision",J.N(stand,"revision"));
+        if(slot!=null)query["select"]=slot;
+        Run("Проверяю доступные слоты…",()=>Backend.Call("stand_nic_options",query),state=>{
             if(owner.IsDisposed||!owner.Visible||J.S(selectedStand,"id")!=id)return;
+            if(J.S(state,"action")=="choose"){
+                var choices=J.A(J.V(state,"choices"));
+                using(var dialog=new ChoiceDialog("Слоты стенда",choices.Select(c=>J.S(c,"vm")+" · "+J.S(c,"slot")+" · "+J.S(c,"network")+(J.S(c,"state")=="attached"?" · подключена":" · свободно")).ToArray()))
+                    if(dialog.ShowDialog(owner)==DialogResult.OK)OpenStandNic(stand,editor,choices[dialog.Selected]);
+                return;
+            }
             using(var form=new StandNicDialog(state)){
                 form.Submit=()=>{
                     string action=J.S(state,"action"),op=J.S(state,"operation_id");
@@ -280,8 +288,8 @@ sealed partial class MainWindow {
         var row=Row(name);
         string label=J.S(J.V(row,"data"),"label",name);
         if(row==null)return label+" · отсутствует";
-        if(selectedStand!=null&&J.S(selectedStand,"id")==id&&nicMember==name&&State(name)=="running"
-            &&!stateReadFailed&&(DateTime.UtcNow-lastStateUtc).TotalSeconds<=10)return label+" · "+nicCaption;
+        if(selectedStand!=null&&J.S(selectedStand,"id")==id&&SlotCaption(name)!=""
+            &&!stateReadFailed&&(DateTime.UtcNow-lastStateUtc).TotalSeconds<=10)return label+" · "+SlotCaption(name);
         return label;
     }
     Button StandChild(string name,object stand,bool last){
@@ -329,6 +337,7 @@ sealed partial class MainWindow {
     async void UpdateStandStatus(){
         PaintStandStatus();
         if(Backend==null||standActivityPending)return;standActivityPending=true;
+        Program.EnsureUiContext();
         try{object value=await Backend.CallAsync("stand_activity",null,true);if(IsDisposed)return;standActivity=value;standActivityFailed=false;standActivityError="";StandJobs=J.D(value).Values.Count(v=>new[]{"starting","stopping"}.Contains(J.S(v,"state")));PaintStandStatus();}
         catch(Exception error){if(!IsDisposed){standActivity=null;standActivityFailed=true;standActivityError=error.Message;PaintStandStatus();}}finally{standActivityPending=false;}
     }
@@ -357,7 +366,7 @@ sealed partial class MainWindow {
         }finally{cards.ResumeLayout();libraryScroll.ResumeLayout(true);}
         foreach(var entry in standMemberButtons)if(!entry.Value.IsDisposed){var row=Row(entry.Key);entry.Value.Text=J.S(J.V(row,"data"),"label",entry.Key)+(row==null?" · VM отсутствует":" · "+Theme.State(State(entry.Key)));}
         bool memberStatesFresh=demo||(!stateReadFailed&&lastStateUtc!=DateTime.MinValue&&(DateTime.UtcNow-lastStateUtc).TotalSeconds<=10);
-        foreach(var entry in standMemberStatusLabels)if(!entry.Value.IsDisposed)entry.Value.Text=J.S(J.V(Row(entry.Key),"data"),"label",entry.Key)+"\n"+J.N(J.V(Row(entry.Key),"data"),"ram_mb")+" МБ · "+J.N(J.V(Row(entry.Key),"data"),"cores")+" CPU · "+(Row(entry.Key)==null?"VM отсутствует":memberStatesFresh?Theme.State(State(entry.Key))+(nicMember==entry.Key&&State(entry.Key)=="running"?" · "+nicCaption:""):"Состояние не подтверждено");
+        foreach(var entry in standMemberStatusLabels)if(!entry.Value.IsDisposed)entry.Value.Text=J.S(J.V(Row(entry.Key),"data"),"label",entry.Key)+"\n"+J.N(J.V(Row(entry.Key),"data"),"ram_mb")+" МБ · "+J.N(J.V(Row(entry.Key),"data"),"cores")+" CPU · "+(Row(entry.Key)==null?"VM отсутствует":memberStatesFresh?Theme.State(State(entry.Key))+(SlotCaption(entry.Key)!=""?" · "+SlotCaption(entry.Key):""):"Состояние не подтверждено");
         foreach(var pair in memberActions){if(pair.Value.IsDisposed)continue;string current=State(pair.Key);pair.Value.Text=current=="running"?"Открыть VM":current=="paused"?"Продолжить":"Запустить";pair.Value.Enabled=!Busy&&memberStatesFresh&&Row(pair.Key)!=null&&new[]{"stopped","error","paused","running"}.Contains(current);}
         if(standStage!=null&&!standStage.IsDisposed&&selectedStand!=null){var ids=J.A(J.V(selectedStand,"members")).Select(Convert.ToString).ToArray();standStateText.Text=!memberStatesFresh||ids.Any(n=>Row(n)==null)?"CHECKING":ids.Length==0?StandOperationWindow.StateName("empty"):ids.Any(n=>new[]{"error","recovery-required"}.Contains(State(n)))?"ERROR":ids.Any(n=>!new[]{"running","paused","stopped"}.Contains(State(n)))?"CHECKING":ids.All(n=>State(n)=="running")?"RUNNING":ids.All(n=>State(n)=="paused")?"PAUSED":ids.All(n=>State(n)=="stopped")?"STOPPED":"MIXED";standStage.Present(standStateText.Text,true);standStage.Context(J.S(selectedStand,"id"),ids.Sum(n=>(long)J.N(J.V(Row(n),"data"),"ram_mb"))+" МБ",ids.Sum(n=>J.N(J.V(Row(n),"data"),"cores")).ToString());}
         if(standInspector!=null&&!standInspector.IsDisposed&&selectedStand!=null){var names=J.A(J.V(selectedStand,"members")).Select(Convert.ToString);standInspector.Value("Работают",memberStatesFresh?names.Count(n=>State(n)=="running").ToString():"Не подтверждено");standInspector.Value("На паузе",memberStatesFresh?names.Count(n=>State(n)=="paused").ToString():"Не подтверждено");}
@@ -394,8 +403,8 @@ sealed partial class MainWindow {
         var configure=Theme.Flow();configure.MaximumSize=new Size(Math.Max(260,detail.ClientSize.Width-80),0);
         configure.Controls.Add(Theme.Button("Изменить состав и название",()=>EditStand(selectedStand)));
         configure.Controls.Add(Theme.Button("Сеть и соединения",()=>OpenNetworkWorkspace(selectedStand)));
-        if(J.A(J.V(selectedStand,"switches")).Any(g=>J.V(g,"segments")==null))
-            configure.Controls.Add(Theme.Button("Горячая сеть · тест",OpenHotNetwork));
+        if(J.A(J.V(selectedStand,"switches")).Length>0)
+            configure.Controls.Add(Theme.Button("Горячая сеть",OpenHotNetwork));
         configure.Controls.Add(Theme.Button("Временная карта",()=>OpenStandNic(selectedStand,null)));
         stack.Controls.Add(configure);
         string standId=J.S(selectedStand,"id");
@@ -426,7 +435,7 @@ sealed partial class MainWindow {
             var entry=Theme.Label(J.S(data,"label",key)+" · "+Theme.State(State(key)),10);entry.AutoSize=false;entry.AutoEllipsis=true;entry.Dock=DockStyle.Fill;entry.Margin=Padding.Empty;entry.TextAlign=ContentAlignment.MiddleLeft;entry.Cursor=Cursors.Hand;standMemberStatusLabels[key]=entry;
             Action openVm=()=>{standSelectedVm=key;standSelectedParent=restoreStand=standId;selectedStand=null;standDetail.Visible=false;SelectVm(key);PaintStandStatus();};entry.Click+=(s,e)=>openVm();
             var icon=new MachineIcon{Size=new Size(32,32),Anchor=AnchorStyles.None,SizeMode=PictureBoxSizeMode.Zoom};try{icon.Image=Visuals.Logo(Visuals.Resolve(Visuals.Choice(key),J.O("label",J.S(data,"label",key)),key));}catch{}
-            var action=Theme.Button("Запустить",()=>{if(State(key)=="running")openVm();else if(State(key)=="paused")ControlVm(key,"toggle");else StartVm(key);});action.AutoSize=false;action.MinimumSize=Size.Empty;action.Size=new Size(110,36);action.Font=UiTypography.Points(9F);action.Padding=Padding.Empty;action.Margin=Padding.Empty;action.Anchor=AnchorStyles.None;memberActions[key]=action;
+            var action=Theme.Button("Запустить",()=>{if(State(key)=="running"||State(key)=="paused")OpenRunning(key);else StartVm(key);});action.AutoSize=false;action.MinimumSize=Size.Empty;action.Size=new Size(110,36);action.Font=UiTypography.Points(9F);action.Padding=Padding.Empty;action.Margin=Padding.Empty;action.Anchor=AnchorStyles.None;memberActions[key]=action;
             cells.Controls.Add(icon,0,0);cells.Controls.Add(entry,1,0);cells.Controls.Add(action,2,0);row.Controls.Add(cells);
             overview.Controls.Add(row);overview.SizeChanged+=(s,e)=>row.Width=Math.Max(180,overview.ClientSize.Width-12);
         }
@@ -493,9 +502,14 @@ sealed partial class MainWindow {
     }
     int nicSnapshot;
     string nicMember, nicCaption;
+    readonly Dictionary<string,string> slotCaptions=new Dictionary<string,string>();
+    string SlotCaption(string name){
+        if(name==null||State(name)!="running")return "";
+        return slotCaptions.ContainsKey(name)?slotCaptions[name]:nicMember==name?nicCaption:"";
+    }
     void RefreshNicCard(string id){
         int seq=++nicSnapshot;
-        nicMember=null;
+        nicMember=null;slotCaptions.Clear();
         PresentRoute(null);
         if(Backend==null||demo||!standMemberStatusLabels.Keys.Any(n=>State(n)=="running"))return;
         Task.Run(()=>{
@@ -507,6 +521,11 @@ sealed partial class MainWindow {
                 PresentRoute(J.V(value,"hot_route"));
                 var nic=J.V(value,"nic_hotplug");
                 nicMember=J.S(J.V(nic,"plan"),"vm_id");
+                foreach(var group in J.A(J.V(value,"nic_slots")).GroupBy(c=>J.S(J.V(c,"plan"),"vm_id"))){
+                    int attached=group.Sum(c=>J.A(J.V(c,"adapters")).Length);
+                    slotCaptions[group.Key]=J.S(nic,"operation_id")!=""&&group.Key==nicMember?"Нужна сверка карты":
+                        attached>0?"Доп. карт: "+attached:"Слот свободен";
+                }
                 nicCaption=J.S(nic,"state")=="attached"?"Карта до выключения":J.S(nic,"state")=="available"?"Слот свободен":"Нужна сверка карты";
                 PaintStandStatus();
             });
@@ -597,7 +616,7 @@ sealed partial class MainWindow {
             foreach(var row in rows){string key=J.S(row,"name");var c=new CheckBox{Text=J.S(J.V(row,"data"),"label",key),Checked=members.Contains(key),AutoSize=true,ForeColor=Theme.Text,MaximumSize=new Size(540,0)};checks[key]=c;memberChoice(c,row);}
             foreach(string missing in members.Where(key=>!checks.ContainsKey(key))){var c=new CheckBox{Text=missing+" · VM отсутствует",Checked=true,AutoSize=true,ForeColor=Theme.Yellow,MaximumSize=new Size(540,0)};checks[missing]=c;memberChoice(c,null);}
             Action updateCount=()=>membersHeading.Text="Участники стенда · выбрано: "+checks.Values.Count(c=>c.Checked);foreach(var check in checks.Values)check.CheckedChanged+=(s,e)=>updateCount();updateCount();
-            var buttons=Theme.Flow();buttons.Dock=DockStyle.Bottom;buttons.Padding=new Padding(24);
+            var buttons=Theme.Flow();buttons.Dock=DockStyle.Bottom;buttons.Padding=Theme.ContentInset;
             var save=Theme.Button("Сохранить стенд",()=>{},true);buttons.Controls.Add(Theme.Button("Отмена",()=>form.Close()));buttons.Controls.Add(save);
             string originalName=name.Text,originalDescription=description.Text;bool saved=false;
             bool saving=false;form.FormClosing+=(s,e)=>{if(saving){e.Cancel=true;return;}bool changed=name.Text!=originalName||description.Text!=originalDescription||checks.Any(pair=>pair.Value.Checked!=members.Contains(pair.Key));if(!saved&&changed&&!Program.TestMode&&MessageBox.Show(form,"Закрыть без сохранения изменений?","Несохранённый стенд",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)e.Cancel=true;};
@@ -651,7 +670,7 @@ sealed partial class MainWindow {
         var label=Theme.Label(prepare?"Выбери один адаптер перед запуском стенда":J.S(end,"vm")+" / "+J.S(end,"nic")+" · "+J.S(state,"mac"),11,null,true);
         body.Controls.Add(label);body.Controls.Add(pick);
         var hint=Theme.Label(prepare?"Тестовый режим для временных стендов. Коммутаторы без VLAN и изолированный NAT. После остановки вернётся исходная схема.":
-            (J.B(state,"connected")?"Канал подключён":"Канал отключён")+" · "+J.S(options[current],"name")+". При смене сети может понадобиться обновление DHCP. NAT ограничен локальным шлюзом.",10,Theme.Muted);
+            (J.B(state,"connected")?"Канал подключён":"Канал отключён")+" · "+J.S(options[current],"name")+". При смене сети может понадобиться обновление DHCP. Внешний NAT открывает выход наружу. При смене подсети TCP/SSH могут прерваться.",10,Theme.Muted);
         body.Controls.Add(hint);
         pick.Margin=new Padding(0,0,0,12);
         Action fit=()=>{int w=Math.Max(1,body.ClientSize.Width-body.Padding.Horizontal);pick.Width=w;hint.MaximumSize=label.MaximumSize=new Size(w,0);};
@@ -662,16 +681,24 @@ sealed partial class MainWindow {
         form.KeyPreview=true;form.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape)form.Close();};fit();
         return form;
     }
-    void OpenHotNetwork(){
+    void OpenHotNetwork(){PickHotNetwork(null);}
+    void PickHotNetwork(object endpoint){
         if(Busy||selectedStand==null)return;
         if(standPendingPlan!=null){MessageBox.Show(this,"Сначала подтверди или отмени открытый план.");return;}
         string id=J.S(selectedStand,"id");int revision=J.N(selectedStand,"revision");
-        Run("Сверяю подключение…",()=>Backend.Call("stand_hot_network",J.O("id",id,"revision",revision)),state=>{
+        Run("Сверяю подключение…",()=>Backend.Call("stand_hot_network",J.O("id",id,"revision",revision,"endpoint",endpoint)),state=>{
             if(J.S(selectedStand,"id")!=id)return;
+            var adapters=J.A(J.V(state,"adapters"));
+            if(adapters.Length>0){
+                using(var choose=new ChoiceDialog("Карта стенда",adapters.Select(a=>J.S(a,"vm")+" / "+J.S(a,"nic")).ToArray())){
+                    if(choose.ShowDialog(this)==DialogResult.OK)PickHotNetwork(adapters[choose.Selected]);
+                }
+                return;
+            }
             bool prepare=J.V(state,"candidates")!=null;
             PresentRoute(prepare?null:state);
             var options=J.A(J.V(state,prepare?"candidates":"targets"));
-            if(options.Length==0){MessageBox.Show(this,"Для запуска нужен адаптер virtio-net-pci с MAC на коммутаторе без VLAN.");return;}
+            if(options.Length==0){MessageBox.Show(this,"Для Access запусти стенд обычным способом с TCG и VirtIO с явным MAC. Отдельная подготовка доступна на обычном коммутаторе.");return;}
             ThemedSelector pick;
             using(var form=HotNetworkDialog(state,out pick)){
                 if(form.ShowDialog(this)!=DialogResult.OK||pick.SelectedIndex<0)return;
@@ -683,6 +710,12 @@ sealed partial class MainWindow {
                 if(J.B(state,"connected")&&J.S(selectedOption,"id")==J.S(state,"choice"))return;
                 var request=J.O("id",id,"revision",revision,"target",J.S(selectedOption,"id"),"epoch",J.L(state,"epoch"),
                                 "operation",J.S(state,"operation"),"run",J.S(state,"run"));
+                request["endpoint"]=J.V(state,"endpoint");request["cable_epoch"]=J.V(state,"cable_epoch");
+                bool external=J.S(selectedOption,"id")=="external";
+                if(MessageBox.Show(this,J.S(state,"mac")+" → "+J.S(selectedOption,"name")+"\nВозможна смена подсети и потеря TCP/SSH. "+
+                    (external?"Будет выход наружу. Локальные пробросы: "+String.Join(", ",J.A(J.V(state,"rules")).Select(Convert.ToString))+". Несовместимых: "+J.N(state,"dropped"):"Пробросы NAT будут отключены."),
+                    "Смена сети до выключения",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                request["allow_external"]=external;
                 Run("Переключаю сеть…",()=>Backend.Call("stand_hot_network",request),result=>{
                     if(J.S(selectedStand,"id")==id)PresentRoute(result);
                     MessageBox.Show(this,J.B(result,"connected")?"Подключено к «"+J.S(selectedOption,"name")+"». Проверь IP в гостевой ОС и при необходимости обнови DHCP.":"Маршрут записан, но канал отключён. Открой горячую сеть для сверки.","Горячая сеть");
@@ -717,6 +750,7 @@ sealed partial class MainWindow {
         if(standPendingPlan==null||standPendingId!=id||J.S(selectedStand,"id")!=id||Busy)return;
         string token=J.S(standPendingPlan,"id");standConfirmPlan.Enabled=false;
         Run("Начинаю операцию стенда…",()=>Backend.Call("stand_execute",J.O("plan_id",token,"confirm",token)),result=>{
+            if(standPendingAction=="start")WatchStand(J.S(result,"id"),standPendingPlan);
             standPendingPlan=null;standPendingId=null;StandJobs++;standActiveOperationId=J.S(result,"id");standActiveOperationStandId=id;
             standPlanNotice.Text="Операция запущена; ход операции находится во вкладке «Журнал».";standPlanNotice.ForeColor=Theme.Muted;standDiscardPlan.Enabled=false;standIncludeExisting.Enabled=true;
             standOperationPanel.SetOperation(standActiveOperationId);standTabs.SelectedIndex=standJournalTabIndex;
@@ -904,6 +938,7 @@ sealed class StandOperationPanel : Panel {
     async void Request(bool stop){
         if(pending||IsDisposed||String.IsNullOrEmpty(operation))return;pending=true;string current=operation;
         try{
+            Program.EnsureUiContext();
             object result=await (StatusProvider!=null?StatusProvider(stop):Task.Run(()=>backend.Call(stop?"stand_cancel":"stand_status",J.O("operation_id",current))));
             if(IsDisposed||operation!=current)return;string state=J.S(result,"state");
             status.Text=StandOperationWindow.StateName(state)+" · "+J.S(result,"phase")+" · "+J.S(result,"current");status.ForeColor=state=="failed"||state=="error"||state=="interrupted"?Theme.Red:state=="completed"?Theme.Green:Theme.Text;
@@ -923,7 +958,7 @@ sealed class StandOperationWindow : MotionDialog {
     public static string StateName(string value){switch(value){case "empty":return "Нет участников";case "queued":return "В очереди";case "running":return "Работает";case "partial":return "Работает частично";case "starting":return "Запускается";case "stopping":return "Выключается";case "stopped":return "Выключен";case "completed":return "Операция завершена";case "cancelled":return "Отменено";case "interrupted":return "Прервано; нужна сверка";case "error":case "failed":return "Ошибка";default:return "Состояние неизвестно";}}
     public StandOperationWindow(Backend backend,string operation){
         this.backend=backend;this.operation=operation;Theme.Form(this,850,700);Text="Операция стенда";log.ReadOnly=true;
-        var body=new Panel{Dock=DockStyle.Fill,Padding=new Padding(24)};status.Dock=DockStyle.Top;log.Dock=DockStyle.Fill;body.Controls.Add(log);body.Controls.Add(status);
+        var body=new Panel{Dock=DockStyle.Fill,Padding=Theme.ContentInset};status.Dock=DockStyle.Top;log.Dock=DockStyle.Fill;body.Controls.Add(log);body.Controls.Add(status);
         cancel=Theme.Button("Отменить будущие этапы",()=>{if(MessageBox.Show(this,"Остановить будущие этапы? Запущенные VM останутся работать.","Отмена",MessageBoxButtons.YesNo)==DialogResult.Yes)Request(true);});
         var buttons=Theme.Flow();buttons.Controls.Add(cancel);buttons.Controls.Add(Theme.Button("Закрыть",Close));Theme.AuxiliaryDialog(this,body,buttons,"Ход операции","Этапы QEMU; процент загрузки гостевой ОС не измеряется.");
         timer.Tick+=(s,e)=>Request(false);Shown+=(s,e)=>{timer.Start();Request(false);};FormClosed+=(s,e)=>{timer.Stop();timer.Dispose();};
@@ -931,6 +966,7 @@ sealed class StandOperationWindow : MotionDialog {
     async void Request(bool stop){
         if(pending||IsDisposed)return;pending=true;
         try{
+            Program.EnsureUiContext();
             object result=await (StatusProvider!=null?StatusProvider(stop):Task.Run(()=>backend.Call(stop?"stand_cancel":"stand_status",J.O("operation_id",operation))));if(IsDisposed)return;
             string state=J.S(result,"state");status.Text=StateName(state)+" · "+J.S(result,"phase")+" · "+J.S(result,"current");
             log.Text=String.Join("\r\n",J.A(J.V(result,"events")).Select(item=>J.S(item,"vm")+" · "+J.S(item,"phase")))+"\r\n\r\n"+J.S(result,"error");cancel.Enabled=state=="running"||state=="queued";
@@ -1007,6 +1043,7 @@ sealed class StandTopologyCanvas : Control {
     }
     object[] DiagramMembers(object group,object diagnostic){
         var saved=J.A(J.V(group,"members"));
+        if(J.B(diagnostic,"projected"))return J.A(J.V(diagnostic,"members"));
         return diagnostic==null?saved:saved.Concat(J.A(J.V(diagnostic,"members")).Where(m=>J.B(m,"temporary"))).ToArray();
     }
     internal string NetworkDetails(int index){
@@ -1069,7 +1106,7 @@ sealed class StandTopologyCanvas : Control {
         bool active=key==focusedKey,hover=key==hoverKey;
         Color surface=active?Theme.Selected:hover&&!Theme.HighContrast?Theme.Hover:Theme.Surface;
         Color line=active?Theme.Focus:hover?Theme.Link:Theme.Border;
-        using(var path=Drawing.Rounded(r,(int)(7*scale)))using(var fill=new SolidBrush(surface))using(var border=new Pen(line,(active?2:1)*dpiScale)){
+        using(var path=Drawing.Rounded(r,(int)(Theme.ControlRadius*scale)))using(var fill=new SolidBrush(surface))using(var border=new Pen(line,(active?2:1)*dpiScale)){
             g.FillPath(fill,path);g.DrawPath(border,path);
         }
         if(active&&Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(r,-Px(4),-Px(4)),Theme.Focus,surface);
@@ -1086,7 +1123,7 @@ sealed class StandTopologyCanvas : Control {
         TextRenderer.DrawText(g,subtitle,detail,new Rectangle(r.X+inset,y+h1+gap,width,h2),active?Theme.OnSelected:status,flags);
     }
     static string PortCaption(string nic,object group,object port){
-        if(J.B(port,"temporary"))return "NIC · до выключения";
+        if(J.B(port,"temporary"))return "NIC · "+J.S(port,"mac");
         if(group==null||J.S(port,"mode").Length==0)return nic;
         var ids=new HashSet<string>(J.A(J.V(port,"segments")).Select(Convert.ToString));
         var tags=J.A(J.V(group,"segments")).Where(seg=>ids.Contains(J.S(seg,"id"))).Select(seg=>J.N(seg,"vlan"));
@@ -1244,6 +1281,7 @@ sealed class StandNetworksWindow : MotionDialog {
     async void Read(){
         if(pending||IsDisposed)return;pending=true;refresh.Enabled=false;
         try{
+            Program.EnsureUiContext();
             object value=StatusProvider!=null?await StatusProvider():await Task.Run(()=>backend.Call("stand_overview",J.O("id",stand)));
             if(IsDisposed)return;int previous=selector.SelectedIndex;networks=J.A(J.V(value,"network_diagnostics"));selector.Items.Clear();
             foreach(var network in networks)selector.Items.Add(J.S(network,"name"));if(networks.Length>0)selector.SelectedIndex=Math.Min(Math.Max(0,previous),networks.Length-1);Render();
@@ -1267,7 +1305,7 @@ sealed class LibraryModeSwitch : CheckBox {
         var g=e.Graphics;g.Clear(BackColor);if(Width<8||Height<8)return;
         g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         float scale=Math.Min(Width/153F,Height/40F);
-        using(var frame=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),(int)(7*scale)))
+        using(var frame=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),(int)(Theme.ControlRadius*scale)))
         using(var pen=new Pen(Theme.HighContrast?Theme.Text:Theme.Line))g.DrawPath(pen,frame);
         int h=Math.Max(1,(int)(34*scale)),y=(Height-h)/2,pad=Math.Max(1,(int)(2*scale));
         var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine;
@@ -1275,7 +1313,7 @@ sealed class LibraryModeSwitch : CheckBox {
             var bounds=new Rectangle(i*Width/2+pad,y,Math.Max(1,Width/2-2*pad),h);
             bool active=Checked==(i==0);
             Color fill=active?Theme.Selected:Enabled&&i==hovered&&!Theme.HighContrast?(mouse?Theme.Pressed:Theme.Hover):BackColor;
-            using(var path=Drawing.Rounded(bounds,(int)(6*scale)))using(var brush=new SolidBrush(fill)){
+            using(var path=Drawing.Rounded(bounds,(int)(Theme.ControlRadius*scale)))using(var brush=new SolidBrush(fill)){
                 g.FillPath(brush,path);
                 if(active&&Focused&&ShowFocusCues)using(var pen=new Pen(Theme.Focus,Math.Max(1,2*scale)))g.DrawPath(pen,path);
             }

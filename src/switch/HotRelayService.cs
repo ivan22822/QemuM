@@ -96,11 +96,16 @@ sealed class HotRelayService {
                 relay.AuthorizeGuest(pid,created);
                 guestPid=pid;guestCreated=created;
                 break;
+            case "cable":
+                relay.Cable(Number(command,"epoch"),Number(command,"cable_epoch"),(bool)command["up"]);
+                break;
             case "prepare-nat":
                 Guid token=Guid.ParseExact((string)command["operation"],"N");
                 if(token==Guid.Empty||guestPid==0||GuestEnded())throw new IOException("nat-owner-invalid");
                 if(prepared!=null&&prepared.Operation!=token)throw new IOException("nat-busy");
-                if(prepared==null)prepared=new HotRelayNat(guestPid,guestCreated,token);
+                if(prepared==null)prepared=new HotRelayNat(guestPid,guestCreated,token,
+                    command.ContainsKey("external")&&(bool)command["external"],
+                    command.ContainsKey("rules")?(string)command["rules"]:"");
                 return new{port=relay.Port,route=relay.Status(),target=prepared.Target.Describe()};
             case "relay-move":
                 var target=(Dictionary<string,object>)command["target"];

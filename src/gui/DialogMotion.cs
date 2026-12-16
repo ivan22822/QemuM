@@ -151,6 +151,9 @@ sealed class DialogEntrance : IDisposable, IMessageFilter {
             form.PerformLayout();
             if (timing != null) timing.Mark("first_layout");
             ReferenceDialogBackdrop.PrepareFor(form);
+            // Closing a modeless window can remove the WinForms context.
+            // AnimationClock is thread-local and must run on the HWND thread.
+            Program.EnsureUiContext();
             if (Header != null) await Header.WhenPrepared();
             if (!IsCurrent(request)) return;
             if (!animate || liveInput || MotionPaint.Reduced || form.WindowState != FormWindowState.Normal) {
@@ -173,7 +176,7 @@ sealed class DialogEntrance : IDisposable, IMessageFilter {
     }
 
     bool IsCurrent(int request) {
-        return !disposed && pending && request == generation && form.Visible;
+        return !disposed && !form.IsDisposed && !form.Disposing && pending && request == generation && form.Visible;
     }
 
     bool Advance(bool motion) {

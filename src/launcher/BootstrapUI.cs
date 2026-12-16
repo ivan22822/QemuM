@@ -29,7 +29,7 @@ static class BootstrapUI {
             AutoSize=true,MinimumSize=new Size(140,38),Font=UiTypography.Make(9.5F,500),Padding=new Padding(16,8,16,8),Margin=new Padding(0,0,12,0)};
     }
     public static FlowLayoutPanel Buttons(params Button[] buttons){
-        var flow=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=72,Padding=new Padding(28,16,20,16),WrapContents=false,BackColor=ColorTranslator.FromHtml("#f1ece3")};
+        var flow=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=72,Padding=new Padding(16,16,12,16),WrapContents=false,BackColor=ColorTranslator.FromHtml("#f1ece3")};
         flow.Controls.AddRange(buttons);return flow;
     }
     public static Control Header(string text,bool compact=false){return new BootstrapHeader(text,compact);}
@@ -66,12 +66,12 @@ sealed class BootstrapButton : Button {
                 primary?(down?Theme.AccentPressed:Theme.AccentHover):(down?Theme.Pressed:Theme.Hover);
             var rect=new Rectangle(0,0,Math.Max(1,Width-1),Math.Max(1,Height-1));
             e.Graphics.Clear(Parent.BackColor);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-            using(var shape=BootstrapCard.Shape(rect,7))
+            using(var shape=BootstrapCard.Shape(rect,3))
             using(var brush=new SolidBrush(fill)){
                 e.Graphics.FillPath(brush,shape);
                 if(Theme.HighContrast)using(var line=new Pen(ForeColor))e.Graphics.DrawPath(line,shape);
             }
-            if(Focused&&ShowFocusCues)using(var shape=BootstrapCard.Shape(Rectangle.Inflate(rect,-3,-3),5))
+            if(Focused&&ShowFocusCues)using(var shape=BootstrapCard.Shape(Rectangle.Inflate(rect,-3,-3),2))
                 using(var focus=new Pen(primary?Theme.OnAccent:Theme.Focus,2))e.Graphics.DrawPath(focus,shape);
             TextRenderer.DrawText(e.Graphics,Text,Font,rect,Enabled?ForeColor:Theme.Disabled,
                 TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPadding);
@@ -95,7 +95,7 @@ sealed class ComponentProgress : Panel {
     readonly Label title=BootstrapUI.Label("",11,true),detail=BootstrapUI.Label("",9);
     readonly BootstrapProgress bar=new BootstrapProgress{Dock=DockStyle.Bottom,Height=8};
     public ComponentProgress(string name){
-        Height=92;BackColor=BootstrapUI.Panel;Padding=new Padding(18,14,18,14);Margin=new Padding(0,0,0,12);
+        Height=92;BackColor=BootstrapUI.Panel;Padding=new Padding(12,14,12,14);Margin=new Padding(0,0,0,12);
         title.Text=name;title.Dock=DockStyle.Top;detail.Text="Ожидает";detail.ForeColor=BootstrapUI.Muted;detail.Dock=DockStyle.Fill;
         Controls.Add(detail);Controls.Add(title);Controls.Add(bar);
     }
@@ -170,7 +170,7 @@ sealed class BootstrapHeader : Control {
         }
 #endif
         if(compact){
-            using(var path=BootstrapCard.Shape(new RectangleF(0,0,width-1,height-1),16)){
+            using(var path=BootstrapCard.Shape(new RectangleF(0,0,width-1,height-1),4)){
                 using(var fill=new LinearGradientBrush(new RectangleF(0,0,width,height),ColorTranslator.FromHtml("#eee5d8"),BootstrapUI.Bg,15F))g.FillPath(fill,path);
                 using(var pen=new Pen(BootstrapUI.Line))g.DrawPath(pen,path);
             }
@@ -200,7 +200,7 @@ sealed class BootstrapCard : Panel {
         e.Graphics.Clear(Parent==null?BootstrapUI.Bg:Parent.BackColor);
         e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
         if(Width<2||Height<2)return;
-        using(var path=Shape(new RectangleF(0,0,Width-1,Height-1),16)){
+        using(var path=Shape(new RectangleF(0,0,Width-1,Height-1),4)){
             using(var brush=new SolidBrush(BackColor))e.Graphics.FillPath(brush,path);
             using(var pen=new Pen(BootstrapUI.Line))e.Graphics.DrawPath(pen,path);
         }

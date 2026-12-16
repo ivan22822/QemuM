@@ -20,6 +20,63 @@ static class SnapshotUiTests {
     static IEnumerable<Control> All(Control root){foreach(Control child in root.Controls){yield return child;foreach(var nested in All(child))yield return nested;}}
     static void Check(bool value,string message){if(!value)throw new Exception(message);}
     static void Capture(Form form,string path){form.Show();Application.DoEvents();using(var image=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(image,new Rectangle(0,0,form.Width,form.Height));image.Save(path);} }
+    // QueuePresentation awaits header preparation. WM_TIMER is dispatched by the
+    // UI thread, so wall time since Show is not a completion signal.
+    static void PumpUntil(Func<bool> ready,string phase){
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        while(!ready()){
+            Application.DoEvents();
+            if(ready())return;
+            if(watch.ElapsedMilliseconds>=5000)throw new TimeoutException(phase);
+            System.Threading.Thread.Sleep(5);
+        }
+    }
+
+    static void CheckMotion(ReferenceOperationWindow window,string output){
+        window.StartPosition=FormStartPosition.Manual;
+        window.Location=new Point(-2200,-1400);
+        Point target=window.Location;
+        var entrance=window.Presentation;
+        var surface=Field<OperationSurface>(window,"surface");
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        long frames=AnimationClock.Frames,shown=-1,presented=-1,finished=-1;
+        double initial=-1,first=-1;
+        int uiThread=System.Threading.Thread.CurrentThread.ManagedThreadId,presentationThread=-1;
+        bool ownsHandle=false;
+        window.Shown+=(s,e)=>{shown=watch.ElapsedMilliseconds;initial=window.Opacity;};
+        entrance.Presented+=()=>{
+            presentationThread=System.Threading.Thread.CurrentThread.ManagedThreadId;
+            // A timer dispatch may restore the previous ambient context.
+            // Verify the actual HWND owner, not the context type during WM_TIMER.
+            ownsHandle=window.IsHandleCreated&&!window.InvokeRequired;
+            first=window.Opacity;
+            presented=watch.ElapsedMilliseconds;
+        };
+        try{
+            window.Show();
+            PumpUntil(()=>shown>=0,"operation window Shown");
+            Check(initial==0,"native controls must be assembled at zero opacity");
+            PumpUntil(()=>presented>=0,"first visible operation frame");
+            Check(presentationThread==uiThread&&ownsHandle,"entrance must run on the WinForms thread");
+            Check(first>0&&first<=1,"Presented must correspond to a visible frame");
+            PumpUntil(()=>!entrance.Active,"operation entrance completion");
+            finished=watch.ElapsedMilliseconds;
+            Check(DialogEntrance.Duration==300&&entrance.Progress==1,"300ms entrance must complete");
+            Check(window.Opacity==1,"operation window must reach full opacity");
+            Check(window.Location==target,"operation window must restore requested native bounds");
+
+            surface.Report("one",1,4);
+            PumpUntil(()=>surface.DisplayProgress>0,"operation progress start");
+            Check(surface.DisplayProgress<.25,"180ms operation transition has intermediate frames");
+            PumpUntil(()=>surface.DisplayProgress==.25,"operation progress endpoint");
+        }finally{
+            File.WriteAllText(Path.Combine(output,"snapshot-motion.txt"),String.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "shown={0} initial={1} presented={2} first={3} finished={4} elapsed={5} frames={6} dpi={7} reduced={8} active={9} progress={10} opacity={11} target={12} actual={13} bar={14} ui={15} presentedThread={16} ownsHandle={17}",
+                shown,initial,presented,first,finished,watch.ElapsedMilliseconds,AnimationClock.Frames-frames,
+                window.DeviceDpi,MotionPaint.Reduced,entrance.Active,entrance.Progress,window.Opacity,target,window.Location,surface.DisplayProgress,uiThread,presentationThread,ownsHandle));
+        }
+    }
     static void CheckZipRestore(){
         var calls=new List<string>();
         bool conflict=true;
@@ -100,7 +157,7 @@ static class SnapshotUiTests {
                 using(var view=new SnapshotCatalogView(service,"test",J.O("vm_state","stopped","rows",new[]{compactEntry}),false,true)){
                     host.Controls.Add(view);host.Show();Application.DoEvents();
                     var searchInput=Field<FieldInput>(view,"search");var type=Field<ThemedSelector>(view,"filter");
-                    Check(searchInput.Top==type.Top&&searchInput.Height==type.Height,"snapshot search and filter share exact vertical bounds");Check(searchInput.CornerRadius==10&&type.CornerRadius==10,"snapshot toolbar uses matching rounded controls");
+                    Check(searchInput.Top==type.Top&&searchInput.Height==type.Height,"snapshot search and filter share exact vertical bounds");Check(searchInput.CornerRadius==Theme.ControlRadius&&type.CornerRadius==Theme.ControlRadius,"snapshot toolbar uses the shared control radius");
                     var details=Field<SnapshotDetailsCard>(view,"detail");var viewport=Field<ScrollSurface>(view,"detailScroll");
                     Check(details.Height<=viewport.ClientSize.Height,"snapshot details and normal description fit without vertical scrolling");
                     using(var image=WindowFrame.Capture(host))image.Save(Path.Combine(args[0],"snapshots-compact-layout.png"));
@@ -108,7 +165,7 @@ static class SnapshotUiTests {
                     Check(details.Height==details.GetPreferredSize(new Size(details.Width,0)).Height,"selecting a snapshot without description recomputes card height without resizing the window");
                     using(var image=WindowFrame.Capture(host))image.Save(Path.Combine(args[0],"snapshots-card-spacing.png"));
                     details.ShowEntry(new SnapshotUiEntry(compactEntry));Application.DoEvents();Check(details.Height==details.GetPreferredSize(new Size(details.Width,0)).Height,"switching back restores space for description without clipping");
-                    searchInput.Text="nothing matches";Application.DoEvents();var emptyPanel=Field<SnapshotUiList>(view,"list").Parent;Check(emptyPanel is RoundedZone&&emptyPanel.Margin.Right==0,"empty snapshot surface stays rounded and reaches the toolbar right edge");
+                    searchInput.Text="nothing matches";Application.DoEvents();var emptyPanel=Field<SnapshotUiList>(view,"list").Parent;Check(emptyPanel is RoundedZone&&((RoundedZone)emptyPanel).Plain&&emptyPanel.Margin.Right==0,"flat empty snapshot surface reaches the toolbar right edge");
                     using(var image=WindowFrame.Capture(host))image.Save(Path.Combine(args[0],"snapshots-empty-layout.png"));host.Close();
                 }
             }
@@ -178,8 +235,7 @@ static class SnapshotUiTests {
             }
             if(!MotionPaint.Reduced){
                 Program.TestMode=false;using(var animated=new ReferenceOperationWindow("motion test",()=>Task.FromResult(0))){
-                    animated.StartPosition=FormStartPosition.Manual;animated.Location=new Point(-2200,-1400);Point target=animated.Location;double firstOpacity=-1;animated.Shown+=(sender,eventArgs)=>firstOpacity=animated.Opacity;animated.Show();Application.DoEvents();Check(firstOpacity==0&&animated.Opacity<1,"first visible frame is assembled before the 300ms entrance");var entranceUntil=DateTime.UtcNow.AddMilliseconds(400);while(DateTime.UtcNow<entranceUntil){Application.DoEvents();System.Threading.Thread.Sleep(5);}Check(animated.Opacity==1&&animated.Location==target,"300ms entrance ends at the exact requested native bounds");
-                    var surface=Field<OperationSurface>(animated,"surface");surface.Report("one",1,4);var until=DateTime.UtcNow.AddMilliseconds(60);while(DateTime.UtcNow<until){Application.DoEvents();System.Threading.Thread.Sleep(5);}Check(surface.DisplayProgress>0&&surface.DisplayProgress<.25,"180ms operation transition has intermediate frames");
+                    CheckMotion(animated,args[0]);
                     animated.Finish("completed","confirmed");animated.Close();
                 }Program.TestMode=true;
             }

@@ -144,6 +144,10 @@ def archive(runtime, key, journal):
         journal.pop('nic_operations')
 
 
+def active_key(request):
+    return request['vm_id']+('' if request['slot']=='rp1' else '/'+request['slot'])
+
+
 def validate(request):
     if type(request) is not dict or set(request) != FIELDS:
         raise NicConflict('Некорректный состав запроса NIC.')
@@ -167,8 +171,8 @@ def validate(request):
             or int(mac[:2],16) & 1 or not int(mac.replace(':',''),16)):
         raise NicConflict('Нужен индивидуальный MAC.')
     if (request['action'] not in NEXT or request['mode'] != 'temporary'
-            or request['model'] != 'virtio-net-pci' or request['slot'] != 'rp1'):
-        raise NicConflict('Доступна только временная VirtIO-карта на подготовленном rp1.')
+            or request['model'] != 'virtio-net-pci' or request['slot'] not in ('rp1','rp2')):
+        raise NicConflict('Доступна только временная VirtIO-карта на подготовленном PCIe-порту.')
 
 
 def guard(journal):
@@ -202,7 +206,7 @@ def execute(journal, request, plan, identity, write, drive, observe):
         raise NicConflict('Запуск ВМ изменился.')
     request = deepcopy(request)
     op = request['operation_id']
-    vm = request['vm_id']
+    vm = active_key(request)
     records = journal.get('nic_operations',{})
     old = records.get(op)
     pending = journal.get('nic_pending')

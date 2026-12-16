@@ -11,6 +11,10 @@ using System.Windows.Forms;
 
 // Presentation only. No VM operations, persistence, process discovery or timers.
 static partial class Theme {
+    // Logical pixels. WinForms scales Padding, custom painters scale radii explicitly.
+    internal const int Gutter=16, ControlRadius=3, WindowRadius=5;
+    internal static Padding ContentInset { get { return new Padding(Gutter,14,Gutter,14); } }
+    internal static Padding ActionInset { get { return new Padding(Gutter,12,Gutter-8,12); } }
     public static Color VmColor(object row){try{return ColorTranslator.FromHtml(J.S(J.V(row,"data"),"ui_color","#65C7FF"));}catch(ArgumentException){return Accent;}}
     public static string State(string value){switch(value){case "running":return "Работает";case "paused":return "На паузе";case "stopped":return "Выключена";case "prelaunch":return "Запускается";case "shutdown":return "Выключается";case "saved":return "Сохранена";case "error":return "Ошибка запуска";case "starting":return "Запускается";case "stopping":return "Выключается";case "mixed":return "Смешанное";case "empty":return "Пустой стенд";case "checking":return "Проверяется…";case "recovery-required":return "Нужна проверка снимков";case "no-qmp":return "Запущена · нет QMP";default:return "Состояние неизвестно";}}
     public static Color StateColor(string value){return value=="running"?Green:value=="stopped"?Muted:new[]{"paused","prelaunch","shutdown","checking"}.Contains(value)?Yellow:Red;}
@@ -57,10 +61,10 @@ static partial class Theme {
     }
     public static void Dialog(Control host,Control content,Control buttons,string title,string subtitle,string eyebrow="",bool compact=false){
         if(content is TableLayoutPanel&&content.Tag is int)content=FieldsView((TableLayoutPanel)content);
-        content.Dock=DockStyle.Fill;buttons.Dock=DockStyle.Bottom;buttons.BackColor=Theme.Surface;buttons.Padding=new Padding(30,16,22,16);content.Padding=new Padding(30,26,30,26);
+        content.Dock=DockStyle.Fill;buttons.Dock=DockStyle.Bottom;buttons.BackColor=Theme.Bg;buttons.Padding=ActionInset;content.Padding=ContentInset;
         var actions=buttons as FlowLayoutPanel;if(actions!=null){var ordered=actions.Controls.Cast<Control>().ToArray();actions.FlowDirection=FlowDirection.RightToLeft;for(int i=0;i<ordered.Length;i++)actions.Controls.SetChildIndex(ordered[i],ordered.Length-1-i);}
         Control header;
-        if(compact){var layout=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=1,RowCount=2,Padding=new Padding(24,16,24,8),BackColor=Bg};var heading=Label(title,18,null,true);var detail=Label(subtitle,9,Muted);layout.Controls.Add(heading,0,0);layout.Controls.Add(detail,0,1);layout.SizeChanged+=(sender,args)=>{int width=Math.Max(1,layout.ClientSize.Width-layout.Padding.Horizontal);heading.MaximumSize=detail.MaximumSize=new Size(width,0);};header=layout;}
+        if(compact){var layout=new TableLayoutPanel{Dock=DockStyle.Top,AutoSize=true,ColumnCount=1,RowCount=2,Padding=new Padding(Gutter,14,Gutter,6),BackColor=Bg};var heading=Label(title,18,null,true);var detail=Label(subtitle,9,Muted);layout.Controls.Add(heading,0,0);layout.Controls.Add(detail,0,1);layout.SizeChanged+=(sender,args)=>{int width=Math.Max(1,layout.ClientSize.Width-layout.Padding.Horizontal);heading.MaximumSize=detail.MaximumSize=new Size(width,0);};header=layout;}
         else header=Header(title,subtitle,eyebrow);
         host.Controls.Add(content);host.Controls.Add(buttons);host.Controls.Add(header);var form=host as Form;if(form!=null){new ReferenceDialogChrome(form,header);new ReferenceDialogBackdrop(form);
             var dialog=form as MotionDialog;if(dialog!=null&&dialog.Presentation!=null)dialog.Presentation.Header=header as ReferenceHeader;
@@ -69,7 +73,7 @@ static partial class Theme {
     public static void AuxiliaryDialog(Form form,Control content,Control buttons,string title,string subtitle,string eyebrow="ПАРАМЕТРЫ",bool compact=false){
         Dialog(form,content,buttons,title,subtitle,eyebrow);
         var header=form.Controls.OfType<ReferenceHeader>().SingleOrDefault();if(header!=null){Action fit=()=>{float available=Math.Max(100,header.Width-85),size=38,width;using(var path=MotionPaint.TextPath(title,size,-size*.032F,out width,800))if(width>available)size=Math.Max(24,size*available/width);header.Compact(title.Split(' ')[0].ToUpperInvariant(),size);};header.SizeChanged+=(s,e)=>fit();fit();}
-        StyleAuxiliary(content);StyleAuxiliary(buttons);content.Padding=new Padding(24);buttons.Padding=new Padding(24,16,24,16);
+        StyleAuxiliary(content);StyleAuxiliary(buttons);
         var actions=buttons as FlowLayoutPanel;if(actions!=null){actions.AutoSize=true;actions.AutoSizeMode=AutoSizeMode.GrowAndShrink;actions.WrapContents=true;}
     }
     public static void StyleAuxiliary(Control root){
@@ -79,7 +83,7 @@ static partial class Theme {
             if(control is FieldInput||control is ThemedSelector)control.Font=UiTypography.Make(11);
             if(control is CheckBox||control is RadioButton)control.Font=UiTypography.Make(10);
             if(control is ThemedEditor)control.Font=UiTypography.Make(11);
-            var table=control as TableLayoutPanel;if(table!=null&&table.Tag is int)foreach(Control block in table.Controls){var cell=table.GetPositionFromControl(block);bool full=table.GetColumnSpan(block)>1;block.Margin=new Padding(full||cell.Column==0?0:8,0,full||cell.Column==1?0:8,16);}
+            var table=control as TableLayoutPanel;if(table!=null&&table.Tag is int)foreach(Control block in table.Controls){var cell=table.GetPositionFromControl(block);bool full=table.GetColumnSpan(block)>1;block.Margin=new Padding(full||cell.Column==0?0:8,0,full||cell.Column==1?0:8,12);}
         }
         foreach(var tabs in new[]{root}.Concat(Descendants(root)).OfType<WorkspaceTabs>())tabs.FitAuxiliaryNavigation();
     }
@@ -89,7 +93,7 @@ static partial class Theme {
         try{
         var flow=buttons as FlowLayoutPanel;if(flow!=null){var order=flow.Controls.Cast<Control>().ToArray();foreach(var control in order)flow.Controls.SetChildIndex(control,0);flow.Dock=DockStyle.Right;flow.AutoSize=false;flow.Padding=Padding.Empty;flow.FlowDirection=FlowDirection.LeftToRight;flow.WrapContents=false;flow.Width=248;flow.Height=41;foreach(Button button in flow.Controls){button.Font=UiTypography.Make(9,500);button.AutoSize=false;button.MinimumSize=Size.Empty;button.Size=new Size(120,39);button.Margin=new Padding(0,0,8,0);button.Padding=new Padding(10,8,10,8);}if(flow.Controls.Count>0)flow.Controls[flow.Controls.Count-1].Margin=Padding.Empty;}
         var footer=new BufferedPanel{Height=71};footer.Controls.Add(buttons);
-        Dialog(form,tabs,footer,title,subtitle,create?"СОЗДАНИЕ МАШИНЫ":"ПАРАМЕТРЫ МАШИНЫ");footer.Padding=new Padding(30,15,30,15);tabs.Padding=Padding.Empty;tabs.SettingsPresentation();
+        Dialog(form,tabs,footer,title,subtitle,create?"СОЗДАНИЕ МАШИНЫ":"ПАРАМЕТРЫ МАШИНЫ");footer.Padding=new Padding(Gutter,15,Gutter,15);tabs.Padding=Padding.Empty;tabs.SettingsPresentation();
         var header=form.Controls.OfType<ReferenceHeader>().Single();header.Compact(create?"CREATE":"SETTINGS");
         Action pageTitle=()=>{int index=tabs.SelectedIndex;header.Present(title,subtitle,create?"СОЗДАНИЕ МАШИНЫ":(index+1).ToString("00")+" / ПАРАМЕТРЫ МАШИНЫ");};tabs.SelectedPageChanged+=(s,e)=>pageTitle();pageTitle();
         foreach(var control in Descendants(tabs).ToArray()){
@@ -98,7 +102,7 @@ static partial class Theme {
             if(control is FieldInput||control is ThemedSelector)control.Font=UiTypography.Make(11);
             if(control is ThemedEditor)control.Font=UiTypography.Make(((ThemedEditor)control).ReadOnly?10:12);
             if(control is AppearanceView||control is ExtraHelpView)control.Padding=Padding.Empty;
-            var table=control as TableLayoutPanel;if(table!=null&&table.Tag is int){foreach(Control block in table.Controls){var position=table.GetPositionFromControl(block);bool full=table.GetColumnSpan(block)>1;block.Margin=new Padding(full||position.Column==0?0:8,0,full||position.Column==1?0:8,16);foreach(var fieldLabel in block.Controls.OfType<Label>())fieldLabel.Font=UiTypography.Make(9.5F,500);}}
+            var table=control as TableLayoutPanel;if(table!=null&&table.Tag is int){foreach(Control block in table.Controls){var position=table.GetPositionFromControl(block);bool full=table.GetColumnSpan(block)>1;block.Margin=new Padding(full||position.Column==0?0:8,0,full||position.Column==1?0:8,12);foreach(var fieldLabel in block.Controls.OfType<Label>())fieldLabel.Font=UiTypography.Make(9.5F,500);}}
         }
         foreach(var appearance in Descendants(tabs).OfType<AppearanceView>().ToArray())appearance.ReferenceLayout();
         int n=0;foreach(var page in tabs.Pages){page.BackColor=Theme.Bg;string text=page.Text=="Параметры VM"?(create?"Новая машина":"Параметры VM"):page.Text=="Сеть"?"Сетевые адаптеры":page.Text=="Аргументы QEMU"?"Дополнительные аргументы":page.Text=="Оформление"?"Значок системы":page.Text;string[] tags={"ПАРАМЕТРЫ","СЕТЬ","АРГУМЕНТЫ","СПРАВКА","ЗНАЧОК","JSON"};
@@ -122,7 +126,7 @@ static partial class Theme {
         }
         var block=new TableLayoutPanel {
             ColumnCount=1, AutoSize=true, Dock=DockStyle.Top,
-            Margin=new Padding(0,0,18,18), Padding=new Padding(0)
+            Margin=new Padding(0,0,12,14), Padding=new Padding(0)
         };
         block.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         bool hasTitle=!String.IsNullOrEmpty(title);
@@ -177,7 +181,7 @@ static partial class Theme {
         button.MinimumSize=new Size(88,40);button.AutoSize=false;button.Size=new Size(88,40);button.Padding=new Padding(8);button.Margin=new Padding(12,0,0,0);panel.Controls.Add(button,1,0);return panel;
     }
     public static Control EditorLayout(ThemedEditor editor,string title,string description,Control buttons){
-        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(24),Margin=Padding.Empty};
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=ContentInset,Margin=Padding.Empty};
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var heading=Flow(true);heading.AutoSizeMode=AutoSizeMode.GrowAndShrink;heading.Dock=DockStyle.Top;heading.Margin=new Padding(0,0,0,18);heading.Controls.Add(Label(title,20,null,true));
         var note=Label(description,10,Muted);heading.Controls.Add(note);layout.Controls.Add(heading,0,0);
@@ -193,7 +197,7 @@ static partial class Theme {
 sealed class ToggleButton : CheckBox {
     public ToggleButton(){Appearance=Appearance.Button;AutoSize=true;MinimumSize=new Size(130,40);Padding=new Padding(12,8,12,8);Margin=new Padding(0,0,10,8);FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;Cursor=Cursors.Hand;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);}
     protected override void OnCheckedChanged(EventArgs e){base.OnCheckedChanged(e);Invalidate();}
-    protected override void OnPaint(PaintEventArgs e){e.Graphics.Clear(Parent==null?Theme.Bg:Parent.BackColor);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;Color fill=Checked?Theme.Accent:Theme.Card,ink=Checked?Theme.OnAccent:Theme.Text;if(!Enabled){fill=Theme.Panel;ink=Theme.Muted;}using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),7))using(var brush=new SolidBrush(fill))e.Graphics.FillPath(brush,path);var bounds=new Rectangle(Padding.Left,Padding.Top,Math.Max(1,Width-Padding.Horizontal),Math.Max(1,Height-Padding.Vertical));TextRenderer.DrawText(e.Graphics,Text,Font,bounds,ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(ClientRectangle,-5,-5),ink,fill);}
+    protected override void OnPaint(PaintEventArgs e){e.Graphics.Clear(Parent==null?Theme.Bg:Parent.BackColor);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;Color fill=Checked?Theme.Accent:Theme.Card,ink=Checked?Theme.OnAccent:Theme.Text;if(!Enabled){fill=Theme.Panel;ink=Theme.Muted;}using(var path=Drawing.Rounded(new Rectangle(0,0,Width-1,Height-1),Theme.ControlRadius))using(var brush=new SolidBrush(fill))e.Graphics.FillPath(brush,path);var bounds=new Rectangle(Padding.Left,Padding.Top,Math.Max(1,Width-Padding.Horizontal),Math.Max(1,Height-Padding.Vertical));TextRenderer.DrawText(e.Graphics,Text,Font,bounds,ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,Rectangle.Inflate(ClientRectangle,-5,-5),ink,fill);}
 }
 
 class PolarButton : Button {
@@ -202,7 +206,7 @@ class PolarButton : Button {
     internal Func<float> NavigationAmount;
     protected bool Hovered {get{return hover;}}
     protected bool IsPressed {get{return pressed;}}
-    int EffectiveRadius{get{return Math.Min(Height/2,(int)((CornerRadius<0?7:CornerRadius)*scale));}}
+    int EffectiveRadius{get{return Math.Min(Height/2,(int)((CornerRadius<0?Theme.ControlRadius:CornerRadius)*scale));}}
     void UpdateShape(){if(Region!=null){var previous=Region;Region=null;previous.Dispose();}}
 
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);UpdateShape();}
@@ -282,13 +286,17 @@ sealed class ResourceSummary : UserControl {
 sealed class DiagnosticCard : UserControl {
     readonly Label heading,detail,advice,badge;
     public DiagnosticCard(object item){
-        BackColor=Theme.Panel;Padding=new Padding(18);Margin=new Padding(0,0,0,12);Width=820;
+        BackColor=Theme.Bg;Padding=new Padding(0,10,0,12);Margin=Padding.Empty;Width=820;
         string state=J.S(item,"state");Color color=state=="error"?Theme.Red:state=="warning"?Theme.Yellow:state=="ok"?Theme.Green:Theme.Muted;
         string scope=J.S(item,"scope");heading=Theme.Label((scope.Length==0?"":scope+" / ")+J.S(item,"title"),11,null,true);detail=Theme.Label(J.S(item,"detail"),10,Theme.Muted);advice=Theme.Label(J.S(item,"advice"),9,Theme.Muted);
         badge=Theme.Label(state=="ok"?"OK":state=="error"?"ОШИБКА":state=="warning"?"ВНИМАНИЕ":"НЕ ПРОВЕРЕНО",8,color);
         foreach(var label in new[]{heading,detail,advice,badge})Controls.Add(label);Arrange();
     }
-    void Arrange(){if(heading==null)return;int width=Math.Max(160,ClientSize.Width-Padding.Horizontal);badge.Location=new Point(Math.Max(18,ClientSize.Width-Padding.Right-badge.PreferredWidth),20);heading.MaximumSize=new Size(Math.Max(100,width-badge.PreferredWidth-18),0);heading.Location=new Point(18,16);detail.MaximumSize=advice.MaximumSize=new Size(width,0);detail.Location=new Point(18,heading.Bottom+10);advice.Location=new Point(18,detail.Bottom+8);Height=(String.IsNullOrWhiteSpace(advice.Text)?detail.Bottom:advice.Bottom)+18;}
+    void Arrange(){if(heading==null)return;int width=Math.Max(160,ClientSize.Width-Padding.Horizontal);badge.Location=new Point(Math.Max(0,ClientSize.Width-Padding.Right-badge.PreferredWidth),Padding.Top);heading.MaximumSize=new Size(Math.Max(100,width-badge.PreferredWidth-18),0);heading.Location=new Point(0,Padding.Top);detail.MaximumSize=advice.MaximumSize=new Size(width,0);detail.Location=new Point(0,heading.Bottom+6);advice.Location=new Point(0,detail.Bottom+6);Height=(String.IsNullOrWhiteSpace(advice.Text)?detail.Bottom:advice.Bottom)+Padding.Bottom;}
+    protected override void OnPaint(PaintEventArgs e){
+        base.OnPaint(e);
+        using(var line=new Pen(Theme.Line))e.Graphics.DrawLine(line,0,Height-1,Width,Height-1);
+    }
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);Arrange();}
 }
 sealed class PageSelectingEventArgs : CancelEventArgs {
@@ -357,7 +365,7 @@ sealed class PageDeck : UserControl {
         Controls.Add(navigationScroll);
     }
     public void SettingsPresentation(){
-        content.BackColor=Theme.Bg;content.Padding=new Padding(23,22,23,26);navigationScroll.Width=190;navigationScroll.Padding=new Padding(10,20,0,20);navigationScroll.BackColor=navigation.BackColor=Theme.Surface;
+        content.BackColor=Theme.Bg;content.Padding=Theme.ContentInset;navigationScroll.Width=190;navigationScroll.Padding=new Padding(8,12,0,12);navigationScroll.BackColor=navigation.BackColor=Theme.Surface;
         var kicker=Theme.Label("РАЗДЕЛЫ\nПАРАМЕТРОВ",8,Theme.Muted);kicker.AutoSize=false;kicker.Size=new Size(165,54);kicker.Margin=new Padding(0,0,0,13);kicker.Paint+=(s,e)=>{using(var pen=new Pen(Theme.Line))e.Graphics.DrawLine(pen,0,kicker.Height-1,kicker.Width,kicker.Height-1);};navigation.Controls.Add(kicker);navigation.Controls.SetChildIndex(kicker,0);
         foreach(Button button in navigation.Controls.OfType<Button>()){var page=(PageView)button.Tag;var polar=(PolarButton)button;polar.NavigationMode=true;polar.SideLabel=(Pages.IndexOf(page)+1).ToString("00");button.Size=new Size(165,44);button.Padding=new Padding(7,9,7,9);button.Font=UiTypography.Make(9.5F,500);button.Margin=new Padding(0,0,0,7);button.BackColor=navigation.BackColor;}
         BackColor=Theme.Bg;
@@ -369,7 +377,7 @@ sealed class PageDeck : UserControl {
         button.Tag=page;
         ((PolarButton)button).NavigationAmount=()=>selectionMotion.Amount(button);
         button.AutoSize=false;
-        button.Size=new Size(190,40);button.Padding=new Padding(12);button.Font=MotionPaint.Font("Segoe UI",11);button.TextAlign=ContentAlignment.MiddleLeft;((PolarButton)button).CornerRadius=6;
+        button.Size=new Size(190,40);button.Padding=new Padding(12);button.Font=MotionPaint.Font("Segoe UI",11);button.TextAlign=ContentAlignment.MiddleLeft;((PolarButton)button).CornerRadius=0;
         var textSize=TextRenderer.MeasureText(page.Text,button.Font,new Size(146,0),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix);
         button.Height=Math.Max(40,textSize.Height+button.Padding.Vertical+2);button.SizeChanged+=(s,e)=>{if(((PolarButton)button).NavigationMode)return;int h=TextRenderer.MeasureText(button.Text,button.Font,new Size(Math.Max(1,button.Width-button.Padding.Horizontal),Int32.MaxValue),TextFormatFlags.WordBreak).Height+button.Padding.Vertical+2;if(button.Height!=Math.Max(40,h))button.Height=Math.Max(40,h);};
         button.MinimumSize=Size.Empty;
