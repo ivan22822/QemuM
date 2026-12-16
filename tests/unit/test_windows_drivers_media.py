@@ -24,7 +24,7 @@ import vm_storage
 class WindowsDriversMediaTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='qemum-media-test-')
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.old_root = vm.ROOT
         vm.ROOT = self.root / 'machines'
         vm.ROOT.mkdir(parents=True, exist_ok=True)
