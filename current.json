@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "min_launcher_protocol": 1,
+  "version": "0.1.0-alpha.8",
+  "build": 14,
+  "channel": "alpha",
+  "url": "https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.8/QemuM-0.1.0-alpha.8-build.14-app.zip",
+  "sha256": "d269b9dce2bc923a784e6b1f75c2524c584f0399336832f2e681956d050bbe4e"
+}
