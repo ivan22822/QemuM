@@ -33,6 +33,14 @@ static class StandsHierarchyTests {
                 foreach(var folder in folders)folder.Controls.OfType<Button>().Single().PerformClick();Application.DoEvents();
                 var children=cards.Controls.OfType<StandMemberButton>().ToArray();Check(children.Length==4,"both stands expose separate member rows");
                 foreach(var member in children){var folder=folders.Single(b=>J.S(b.Tag,"id")==member.StandId);Check(member.Left>=folder.Left+12&&member.Right<=folder.Right,"tree indent remains within parent group");Check(member.AccessibleName.Contains(J.S(folder.Tag,"name")),"accessible name exposes the owning stand");}
+                Check(folders.All(f=>!f.Text.Contains("QEMU")),"stand counters omit QEMU");
+                Check(children[0].Bottom==children[1].Top,"continuous branch");
+                folders[0].PerformClick();Application.DoEvents();
+                var tabs=Field<WorkspaceTabs>(main,"standTabs");
+                var help=All(tabs).OfType<Button>().Single(b=>b.AccessibleName=="Справка о стендах");
+                var journal=All(tabs).OfType<Button>().Single(b=>b.Text=="Журнал");
+                Check(help.Visible&&help.PointToScreen(Point.Empty).X>journal.PointToScreen(new Point(journal.Width,0)).X,"help is on the right of stand tabs");
+                Check(!All(Field<ConfigurationInspector>(main,"standInspector")).OfType<Button>().Any(b=>b.Text.StartsWith("Ещё")||b.Text.StartsWith("Изменить состав")),"stand inspector has no nested or duplicate actions");
                 var shared=children.Where(b=>b.VmName=="server").ToArray();shared[0].PerformClick();Application.DoEvents();
                 Check(shared[0].Selected&&!shared[1].Selected,"same VM in two stands selects only the clicked membership");
                 Check(Field<Label>(main,"breadcrumb").Text.Contains(J.S(folders.Single(b=>J.S(b.Tag,"id")==shared[0].StandId).Tag,"name")),"right-side breadcrumb identifies the selected stand");
@@ -45,14 +53,14 @@ static class StandsHierarchyTests {
                 folderTrigger.Trigger();Application.DoEvents();
                 var standMenu=Field<ContextMenuStrip>(main,"libraryActionMenu");
                 var standItems=standMenu.Items.Cast<ToolStripItem>().Select(item=>item.Text).ToArray();
-                Check(standMenu.Visible&&standItems.Contains("Изменить состав и название…")&&standItems.Contains("Удалить папку стенда")&&standItems.All(text=>text.IndexOf("Запуст",StringComparison.OrdinalIgnoreCase)<0),"stand folder three-dots menu exposes management actions without launch");
+                Check(standMenu.Visible&&standItems.SequenceEqual(new[]{"Изменить состав и название…","Дублировать стенд","Экспорт отчёта","Удалить папку стенда"}),"stand folder three-dots menu exposes management actions without launch");
                 standMenu.Close();Application.DoEvents();
                 var memberTrigger=children[0].Controls.OfType<CardMenuTrigger>().Single();
                 Check(memberTrigger.Visible,"stand member row exposes a three-dots menu trigger");
                 memberTrigger.Trigger();Application.DoEvents();
                 var memberMenu=Field<ContextMenuStrip>(main,"libraryActionMenu");
                 var memberItems=memberMenu.Items.Cast<ToolStripItem>().Select(item=>item.Text).ToArray();
-                Check(memberMenu.Visible&&memberItems.Contains("Параметры…")&&memberItems.Contains("Удалить VM")&&memberItems.All(text=>text.IndexOf("Запуст",StringComparison.OrdinalIgnoreCase)<0),"stand member three-dots menu exposes VM management actions without launch");
+                Check(memberMenu.Visible&&memberItems.SequenceEqual(new[]{"Восстановить ВМ из ZIP","Экспортировать ВМ в ZIP","Диагностика VM","Удалить VM"}),"stand member three-dots menu exposes VM management actions without launch");
                 memberMenu.Close();Application.DoEvents();
                 using(var image=new Bitmap(main.Width,main.Height)){main.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(args[1],"stands-hierarchy.png"));}
                 main.Close();

@@ -85,7 +85,7 @@ sealed class StandNicDialog : Form {
                 if(selector.SelectedIndex<0)return;
                 var pair=options[selector.SelectedIndex];
                 Choice=J.V(pair,"choice");
-                detail.Text=J.S(pair,"vm")+"  →  "+J.S(pair,"network")+"\r\nVirtIO · 1 слот PCIe (rp1) · TCG";
+                detail.Text=J.S(pair,"vm")+"  →  "+J.S(pair,"network")+"\r\nVirtIO · 1 слот PCIe (rp1)";
                 if(scroll!=null)scroll.PerformLayout();
             };
             body.Controls.Add(selector);
@@ -222,7 +222,6 @@ sealed partial class MainWindow {
     readonly Dictionary<string,Button> standMemberButtons=new Dictionary<string,Button>();Label standPhase,standNetworkStatus,standPlanNotice;StandTopologyCanvas standGraph;
     readonly Dictionary<string,Label> standMemberStatusLabels=new Dictionary<string,Label>();
     WorkspaceTabs standTabs;ThemedEditor standPlanText;CheckBox standIncludeExisting;Button standConfirmPlan,standDiscardPlan;StandOperationPanel standOperationPanel;
-    ContextMenuStrip standActionsMenu;
     object standPendingPlan;string standPendingId,standPendingAction,standActiveOperationId,standActiveOperationStandId;bool standPendingForce;
     int standPlanTabIndex,standJournalTabIndex;
     int StandJobs;
@@ -262,7 +261,7 @@ sealed partial class MainWindow {
                 models.Add(new VirtualLibraryRow{Key=key,Version=title+"|"+J.N(stand,"revision")+"|"+expandedStands.Contains(id),Tag=captured,AccessibleName="Стенд: "+title,Margin=new Padding(0,0,0,8),EstimatedHeight=48,Measure=width=>virtualCards.StandHeight(StandLibraryText(captured),width,false),Create=()=>StandFolder(captured),Activate=()=>SelectStandFolder(captured),Expanded=()=>expandedStands.Contains(id),Expand=()=>{if(!expandedStands.Remove(id))expandedStands.Add(id);RenderStands();virtualCards.EnsureKeyVisible(key,false);}});
                 if(expandedStands.Contains(id))for(int i=0;i<members.Length;i++){
                     string member=members[i],label=J.S(J.V(Row(member),"data"),"label",member)+(Row(member)==null?" · отсутствует":"");bool last=i==members.Length-1;
-                    models.Add(new VirtualLibraryRow{Key="member/"+id+"/"+member,ParentKey=key,Version=label+"|"+last+"|"+J.N(stand,"revision"),Tag=null,AccessibleName="Машина "+label+", стенд "+title,Margin=new Padding(24,0,0,4),EstimatedHeight=40,Measure=width=>virtualCards.StandHeight(label,width,true),Create=()=>StandChild(member,captured,last),Activate=()=>SelectStandMember(member,captured)});
+                    models.Add(new VirtualLibraryRow{Key="member/"+id+"/"+member,ParentKey=key,Version=label+"|"+last+"|"+J.N(stand,"revision"),Tag=null,AccessibleName="Машина "+label+", стенд "+title,Margin=new Padding(12,0,0,last?6:0),EstimatedHeight=40,Measure=width=>virtualCards.StandHeight(label,width,true),Create=()=>StandChild(member,captured,last),Activate=()=>SelectStandMember(member,captured)});
                 }
             }
             if(models.Count==0)models.Add(new VirtualLibraryRow{Key="empty",Version=search.Text,AccessibleName="По запросу ничего не найдено",Margin=Padding.Empty,Measure=width=>80,Create=()=>Theme.Label("По запросу ничего не найдено. Измени поиск или очисти поле.",10,Theme.Muted)});
@@ -292,30 +291,36 @@ sealed partial class MainWindow {
             &&!stateReadFailed&&(DateTime.UtcNow-lastStateUtc).TotalSeconds<=10)return label+" · "+SlotCaption(name);
         return label;
     }
+    string MemberState(string name){
+        if(Row(name)==null)return "error";
+        return demo||(!stateReadFailed&&lastStateUtc!=DateTime.MinValue&&(DateTime.UtcNow-lastStateUtc).TotalSeconds<=10)?State(name):"checking";
+    }
     Button StandChild(string name,object stand,bool last){
         string title=J.S(stand,"name"),id=J.S(stand,"id");
         Action<Control> openMenu=Row(name)==null?(Action<Control>)null:anchor=>ShowVmCardMenu(name,anchor,stand);
-        var child=new StandMemberButton(id,name,last,openMenu){Text=StandChildText(id,name),AccessibleName="Машина "+StandChildText(id,name)+", стенд "+title};
+        var child=new StandMemberButton(id,name,last,openMenu){Status=MemberState(name),Text=StandChildText(id,name),AccessibleName="Машина "+StandChildText(id,name)+", стенд "+title};
         child.Click+=(s,e)=>SelectStandMember(name,stand);
         child.Width=Math.Max(112,cards.Width-child.Margin.Horizontal);child.MaximumSize=new Size(child.Width,0);return child;
     }
-    StandFolderButton StandFolder(object stand){StandFolderButton folder=null;folder=new StandFolderButton(StandLibraryText(stand),()=>SelectStandFolder(folder.Tag),()=>ToggleStandFolder(folder.Tag,folder),anchor=>ShowStandCardMenu(folder.Tag,anchor));folder.Tag=stand;folder.Expanded=expandedStands.Contains(J.S(stand,"id"));folder.AccessibleName="Стенд: "+J.S(stand,"name");return folder;}
+    StandFolderButton StandFolder(object stand){string status;StandFolderButton folder=null;folder=new StandFolderButton(StandLibraryText(stand,out status),()=>SelectStandFolder(folder.Tag),()=>ToggleStandFolder(folder.Tag,folder),anchor=>ShowStandCardMenu(folder.Tag,anchor));folder.Status=status;folder.Tag=stand;folder.Expanded=expandedStands.Contains(J.S(stand,"id"));folder.AccessibleName="Стенд: "+J.S(stand,"name");return folder;}
     void ShowStandCardMenu(object stand,Control anchor){
         if(stand==null)return;
         string standId=J.S(stand,"id");
         ShowLibraryMenu(anchor,
             "Изменить состав и название…",(Action)(()=>{SelectStandFolder(stand);EditStand(stand);}),
-            "Сеть и соединения…",(Action)(()=>{SelectStandFolder(stand);OpenNetworkWorkspace(stand);}),
-            "Временная карта…",(Action)(()=>{SelectStandFolder(stand);OpenStandNic(stand,null);}),
             "Дублировать стенд",(Action)(()=>{SelectStandFolder(stand);DuplicateStand(stand);}),
             "Экспорт отчёта",(Action)(()=>{SelectStandFolder(stand);ExportStand(standId);}),
             "Удалить папку стенда",(Action)(()=>{SelectStandFolder(stand);RemoveStand(stand);}));
     }
     void SelectStandMember(string name,object stand){string id=J.S(stand,"id");standSelectedVm=name;standSelectedParent=restoreStand=id;selectedStand=null;standDetail.Visible=false;SelectVm(name);breadcrumb.Text="Стенды / "+J.S(stand,"name")+" / "+name;PaintStandStatus();}
-    string StandLibraryText(object stand){
+    string StandLibraryText(object stand){string status;return StandLibraryText(stand,out status);}
+    string StandLibraryText(object stand,out string status){
         var members=J.A(J.V(stand,"members")).Select(Convert.ToString).ToArray();int running=members.Count(n=>new[]{"running","paused","prelaunch"}.Contains(State(n)));bool fresh=demo||(!stateReadFailed&&lastStateUtc!=DateTime.MinValue&&(DateTime.UtcNow-lastStateUtc).TotalSeconds<=10);
         string aggregate=members.Length==0?"empty":!fresh?"unknown":members.Any(n=>new[]{"error","recovery-required"}.Contains(State(n)))?"error":members.Any(n=>!new[]{"running","paused","prelaunch","stopped"}.Contains(State(n)))?"unknown":running==members.Length?"running":running>0?"partial":"stopped";
-        var activity=J.V(standActivity,J.S(stand,"id"));if(new[]{"starting","stopping","error","interrupted"}.Contains(J.S(activity,"state")))aggregate=J.S(activity,"state");return J.S(stand,"name")+"\n"+StandOperationWindow.StateName(aggregate)+" · "+(fresh?running.ToString():"?")+"/"+members.Length+" QEMU";
+        var activity=J.V(standActivity,J.S(stand,"id"));if(new[]{"starting","stopping","error","interrupted"}.Contains(J.S(activity,"state")))aggregate=J.S(activity,"state");
+        status=aggregate=="empty"?"stopped":new[]{"partial","starting","stopping","unknown"}.Contains(aggregate)?"checking":
+            aggregate=="running"&&members.Any(n=>State(n)!="running")?"paused":aggregate;
+        return J.S(stand,"name")+"\n"+StandOperationWindow.StateName(aggregate)+" · "+(fresh?running.ToString():"?")+"/"+members.Length;
     }
     void SelectStandFolder(object stand){string id=J.S(stand,"id");bool changed=!Object.ReferenceEquals(selectedStand,stand)||!standDetail.Visible;standSelectedVm=null;standSelectedParent=null;selectedStand=stand;restoreStand=id;if(changed)ShowStand();PaintStandStatus();}
     void ToggleStandFolder(object stand,Button folder){
@@ -347,15 +352,13 @@ sealed partial class MainWindow {
         libraryScroll.SuspendLayout();cards.SuspendLayout();
         try{
         foreach(var button in cards.Controls.OfType<Button>()){
-            var stand=button.Tag;if(stand==null)continue;var members=J.A(J.V(stand,"members")).Select(Convert.ToString).ToArray();
-            int running=members.Count(n=>new[]{"running","paused","prelaunch"}.Contains(State(n)));
-            bool fresh=demo||(!stateReadFailed&&lastStateUtc!=DateTime.MinValue&&(DateTime.UtcNow-lastStateUtc).TotalSeconds<=10);
-            string aggregate=members.Length==0?"empty":!fresh?"unknown":members.Any(n=>new[]{"error","recovery-required"}.Contains(State(n)))?"error":members.Any(n=>!new[]{"running","paused","prelaunch","stopped"}.Contains(State(n)))?"unknown":running==members.Length?"running":running>0?"partial":"stopped";
-            var activity=J.V(standActivity,J.S(stand,"id"));if(new[]{"starting","stopping","error","interrupted"}.Contains(J.S(activity,"state")))aggregate=J.S(activity,"state");
-            string id=J.S(stand,"id"),text=J.S(stand,"name")+"\n"+StandOperationWindow.StateName(aggregate)+" · "+(fresh?running.ToString():"?")+"/"+members.Length+" QEMU";if(button.Text!=text){button.Text=text;if(virtualCards.VirtualMode)virtualCards.InvalidateMeasurement("stand/"+id);}var folder=button as StandFolderButton;if(folder!=null)folder.Expanded=expandedStands.Contains(id);
+            var stand=button.Tag;if(stand==null)continue;
+            string status,id=J.S(stand,"id"),text=StandLibraryText(stand,out status);
+            if(button.Text!=text){button.Text=text;if(virtualCards.VirtualMode)virtualCards.InvalidateMeasurement("stand/"+id);}var folder=button as StandFolderButton;if(folder!=null){folder.Expanded=expandedStands.Contains(id);folder.Status=status;}
             bool active=J.S(selectedStand,"id")==id||standSelectedParent==id;if(folder!=null)folder.NavigationSelected=active;button.ForeColor=active?Theme.OnSelected:Theme.Text;button.BackColor=active?Theme.Selected:Theme.Panel;
         }
         foreach(var member in cards.Controls.OfType<StandMemberButton>()){
+            member.Status=MemberState(member.VmName);
             member.Selected=member.StandId==standSelectedParent&&member.VmName==standSelectedVm;
             string text=StandChildText(member.StandId,member.VmName);
             if(member.Text!=text){
@@ -401,7 +404,6 @@ sealed partial class MainWindow {
         var title=Theme.Label(J.S(selectedStand,"name"),18,null,true);title.Margin=new Padding(0,0,0,2);title.MaximumSize=new Size(Math.Max(260,detail.Width-80),0);stack.Controls.Add(title);
         string standDescription=J.S(selectedStand,"description");if(!String.IsNullOrWhiteSpace(standDescription)){var desc=Theme.Label(standDescription,10,Theme.Muted);desc.Margin=new Padding(0,0,0,2);desc.MaximumSize=new Size(Math.Max(260,detail.Width-80),0);stack.Controls.Add(desc);}
         var configure=Theme.Flow();configure.MaximumSize=new Size(Math.Max(260,detail.ClientSize.Width-80),0);
-        configure.Controls.Add(Theme.Button("Изменить состав и название",()=>EditStand(selectedStand)));
         configure.Controls.Add(Theme.Button("Сеть и соединения",()=>OpenNetworkWorkspace(selectedStand)));
         if(J.A(J.V(selectedStand,"switches")).Length>0)
             configure.Controls.Add(Theme.Button("Горячая сеть",OpenHotNetwork));
@@ -419,11 +421,9 @@ sealed partial class MainWindow {
                 string issues=String.Join("\n",J.A(J.V(result,"issues")).Select(Convert.ToString));MessageBox.Show(this,String.IsNullOrEmpty(issues)?"Сверка выполнена. Можно сформировать новый план запуска/продолжения.":issues,"Сверка стенда");
             });
         };
-        if(standActionsMenu!=null)RetireStandControl(standActionsMenu);
-        standActionsMenu=BuildMenu("Проверить после сбоя",reconcile,"Дублировать стенд",(Action)(()=>DuplicateStand(selectedStand)),"Удалить папку стенда",(Action)(()=>RemoveStand(selectedStand)),"Экспорт отчёта",(Action)(()=>ExportStand(standId)),"Справка о стендах",(Action)(()=>{using(var faq=new FaqWindow())faq.ShowDialog(this);}));
-        var extra=Theme.Button("Ещё…",()=>{});extra.Click+=(s,e)=>standActionsMenu.Show(extra,new Point(0,extra.Height));configure.Controls.Add(extra);
         standPhase=Theme.Label("",10,Theme.Muted);standPhase.Visible=false;standPhase.MaximumSize=new Size(Math.Max(260,detail.ClientSize.Width-80),0);stack.Controls.Add(standPhase);
         var tabs=new WorkspaceTabs{Width=Math.Max(260,detail.ClientSize.Width-80),Height=365};standTabs=tabs;
+        tabs.AddHelp(()=>{using(var faq=new FaqWindow("Стенды"))faq.ShowDialog(this);});
         standGraph=null;standNetworkStatus=null;
         var overview=Theme.Flow(true);overview.Dock=DockStyle.Fill;overview.AutoScroll=false;
         overview.Controls.Add(Theme.Label("Участники стенда",17,null,true));
@@ -651,6 +651,13 @@ sealed partial class MainWindow {
         standPlanNotice.ForeColor=standPendingForce?Theme.Red:Theme.Muted;standConfirmPlan.Text=standPendingForce?"Подтвердить остановку QEMU":"Подтвердить план";standConfirmPlan.Enabled=standDiscardPlan.Enabled=true;
         standIncludeExisting.Checked=J.V(plan,"include_existing") is bool && (bool)J.V(plan,"include_existing");standIncludeExisting.Enabled=false;
     }
+    internal static string ForwardNotice(object state){
+        var rules=J.A(J.V(state,"rules")).Select(r=>Convert.ToString(r)
+            .Replace("tcp:127.0.0.1:","TCP ").Replace("udp:127.0.0.1:","UDP ").Replace("-:"," → ")).ToArray();
+        int dropped=J.N(state,"dropped");
+        return "Будет доступен выход наружу. Порты 127.0.0.1 → ВМ: "+(rules.Length==0?"нет":String.Join(", ",rules))+
+            (dropped>0?"\nНесовместимые правила будут пропущены: "+dropped+".":"");
+    }
     internal static Form HotNetworkDialog(object state,out ThemedSelector selector){
         bool prepare=J.V(state,"candidates")!=null;
         var options=J.A(J.V(state,prepare?"candidates":"targets"));
@@ -670,10 +677,21 @@ sealed partial class MainWindow {
         var label=Theme.Label(prepare?"Выбери один адаптер перед запуском стенда":J.S(end,"vm")+" / "+J.S(end,"nic")+" · "+J.S(state,"mac"),11,null,true);
         body.Controls.Add(label);body.Controls.Add(pick);
         var hint=Theme.Label(prepare?"Тестовый режим для временных стендов. Коммутаторы без VLAN и изолированный NAT. После остановки вернётся исходная схема.":
-            (J.B(state,"connected")?"Канал подключён":"Канал отключён")+" · "+J.S(options[current],"name")+". При смене сети может понадобиться обновление DHCP. Внешний NAT открывает выход наружу. При смене подсети TCP/SSH могут прерваться.",10,Theme.Muted);
+            (J.B(state,"connected")?"Канал подключён":"Канал отключён")+" · "+J.S(options[current],"name")+". При смене подсети TCP/SSH могут прерваться. Проверь адрес и при необходимости обнови DHCP.",10,Theme.Muted);
         body.Controls.Add(hint);
+        var notice=Theme.Label("",10,Theme.Text);
+        notice.Name="ForwardNotice";
+        body.Controls.Add(notice);
+        Action preview=()=>{
+            int index=pick.SelectedIndex;
+            bool external=!prepare&&index>=0&&index<options.Length&&J.S(options[index],"id")=="external";
+            notice.Text=external?ForwardNotice(state):"";
+            notice.Visible=external;
+        };
+        pick.SelectedIndexChanged+=(s,e)=>preview();
+        preview();
         pick.Margin=new Padding(0,0,0,12);
-        Action fit=()=>{int w=Math.Max(1,body.ClientSize.Width-body.Padding.Horizontal);pick.Width=w;hint.MaximumSize=label.MaximumSize=new Size(w,0);};
+        Action fit=()=>{int w=Math.Max(1,body.ClientSize.Width-body.Padding.Horizontal);pick.Width=w;notice.MaximumSize=hint.MaximumSize=label.MaximumSize=new Size(w,0);};
         body.Resize+=(s,e)=>fit();
         var buttons=Theme.Flow();buttons.Controls.Add(Theme.Button("Отмена",()=>form.Close()));
         buttons.Controls.Add(Theme.Button(prepare?"Создать план":"Переключить",()=>{form.DialogResult=DialogResult.OK;},true));
@@ -698,7 +716,7 @@ sealed partial class MainWindow {
             bool prepare=J.V(state,"candidates")!=null;
             PresentRoute(prepare?null:state);
             var options=J.A(J.V(state,prepare?"candidates":"targets"));
-            if(options.Length==0){MessageBox.Show(this,"Для Access запусти стенд обычным способом с TCG и VirtIO с явным MAC. Отдельная подготовка доступна на обычном коммутаторе.");return;}
+            if(options.Length==0){MessageBox.Show(this,"Для Access запусти стенд обычным способом с поддерживаемой картой и явным MAC. Отдельная подготовка доступна на обычном коммутаторе.");return;}
             ThemedSelector pick;
             using(var form=HotNetworkDialog(state,out pick)){
                 if(form.ShowDialog(this)!=DialogResult.OK||pick.SelectedIndex<0)return;
@@ -713,7 +731,7 @@ sealed partial class MainWindow {
                 request["endpoint"]=J.V(state,"endpoint");request["cable_epoch"]=J.V(state,"cable_epoch");
                 bool external=J.S(selectedOption,"id")=="external";
                 if(MessageBox.Show(this,J.S(state,"mac")+" → "+J.S(selectedOption,"name")+"\nВозможна смена подсети и потеря TCP/SSH. "+
-                    (external?"Будет выход наружу. Локальные пробросы: "+String.Join(", ",J.A(J.V(state,"rules")).Select(Convert.ToString))+". Несовместимых: "+J.N(state,"dropped"):"Пробросы NAT будут отключены."),
+                    (external?ForwardNotice(state):"Пробросы NAT будут отключены."),
                     "Смена сети до выключения",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
                 request["allow_external"]=external;
                 Run("Переключаю сеть…",()=>Backend.Call("stand_hot_network",request),result=>{
@@ -832,9 +850,36 @@ sealed partial class MainWindow {
 }
 
 class StandTreeButton : PolarButton {
-    Font rowFont;
-    float rowScale=1F;
-    public StandTreeButton(){Font=rowFont=UiTypography.Make(11,500);CornerRadius=0;Quiet=true;}
+    Font rowFont,statusFont;
+    protected float rowScale=1F;
+    string status="checking";
+    public string Status{get{return status;}set{if(status!=value){status=value;Invalidate();}}}
+    protected override void OnPaint(PaintEventArgs e){
+        Color fill=NavigationSelected?Theme.Selected:Theme.Panel;
+        if(Enabled&&!Theme.HighContrast){
+            if(IsPressed)fill=Theme.Pressed;
+            else if(Hovered&&!NavigationSelected)fill=Theme.Hover;
+        }
+        e.Graphics.Clear(fill);
+        foreach(Control child in Controls)if(child.BackColor!=fill)child.BackColor=fill;
+        if(NavigationSelected&&this is StandFolderButton)
+            using(var stripe=new SolidBrush(Theme.HighContrast?Theme.OnSelected:Theme.StateColor(Status)))
+                e.Graphics.FillRectangle(stripe,0,0,(int)Math.Round(4*rowScale),Height);
+        var bounds=Rectangle.FromLTRB(Padding.Left,Padding.Top,Width-Padding.Right,Height-Padding.Bottom);
+        var flags=TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
+        int split=Text.IndexOf('\n');
+        Color ink=NavigationSelected?Theme.OnSelected:Theme.Text;
+        if(this is StandFolderButton&&split>0){
+            string title=Text.Substring(0,split),summary=Text.Substring(split+1);
+            int titleHeight=TextRenderer.MeasureText(title,Font,bounds.Size,flags).Height;
+            int summaryHeight=TextRenderer.MeasureText(summary,statusFont,bounds.Size,flags).Height;
+            int y=Math.Max(bounds.Top,(Height-titleHeight-summaryHeight)/2);
+            TextRenderer.DrawText(e.Graphics,title,Font,new Rectangle(bounds.X,y,bounds.Width,titleHeight),ink,flags);
+            TextRenderer.DrawText(e.Graphics,summary,statusFont,new Rectangle(bounds.X,y+titleHeight,bounds.Width,summaryHeight),Theme.HighContrast?ink:Theme.Muted,flags);
+        }else TextRenderer.DrawText(e.Graphics,Text,Font,bounds,ink,flags|TextFormatFlags.VerticalCenter);
+        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,bounds,Theme.Text,fill);
+    }
+    public StandTreeButton(){statusFont=UiTypography.Make(10,400);Font=rowFont=UiTypography.Make(11,500);CornerRadius=0;Quiet=true;}
     protected override void OnParentChanged(EventArgs e){
         base.OnParentChanged(e);
         var panel=Parent as VirtualLibraryPanel;
@@ -851,14 +896,15 @@ class StandTreeButton : PolarButton {
         if(Math.Abs(next-rowScale)<.001F)return;
         rowScale=next;bool child=this is StandMemberButton;
         int pad=(int)Math.Round(8*next);
-        Padding=new Padding((int)Math.Round((child?36:44)*next),pad,(int)Math.Round((child?36:38)*next),pad);
+        Padding=new Padding((int)Math.Round((36)*next),pad,(int)Math.Round((child?36:34)*next),pad);
         UiTypography.SetGdi(this,ref rowFont,11*next,500);
+        statusFont.Dispose();statusFont=UiTypography.Gdi(10*next,400);
         LayoutMenuTrigger();
     }
     protected virtual void LayoutMenuTrigger(){}
     protected override void Dispose(bool disposing){
         base.Dispose(disposing);
-        if(disposing&&rowFont!=null){rowFont.Dispose();rowFont=null;}
+        if(disposing&&rowFont!=null){rowFont.Dispose();rowFont=null;statusFont.Dispose();}
     }
     string measuredText;Font measuredFont;int measuredWidth;Padding measuredPadding;Size measuredMinimum,measuredSize;
     public override Size GetPreferredSize(Size proposedSize){
@@ -870,21 +916,33 @@ class StandTreeButton : PolarButton {
     }
 }
 
+sealed class StandChevron : PolarButton {
+    protected override void OnPaint(PaintEventArgs e){
+        e.Graphics.Clear(BackColor);
+        float side=Math.Min(Width,Height)*.54F;
+        e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        ReferenceIcons.Draw(e.Graphics,IconName,new RectangleF((Width-side)/2,(Height-side)/2,side,side),Hovered?Theme.Accent:Theme.Muted);
+        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(e.Graphics,ClientRectangle);
+    }
+}
+
 sealed class StandFolderButton : StandTreeButton {
-    readonly Button toggle;
+    readonly StandChevron toggle;
     readonly CardMenuTrigger menuTrigger;
-    public bool Expanded{set{toggle.Text=value?"▾":"▸";toggle.AccessibleName=value?"Свернуть участников стенда":"Раскрыть участников стенда";}}
+    public bool Expanded{set{toggle.IconName=value?"chevron-down":"chevron-right";toggle.Invalidate();toggle.AccessibleName=value?"Свернуть участников стенда":"Раскрыть участников стенда";}}
     public StandFolderButton(string text,Action select,Action expand,Action<Control> openMenu=null){
-        Text=text;CornerRadius=0;AutoSize=true;MinimumSize=new Size(118,40);Padding=new Padding(44,8,38,8);Margin=new Padding(0,0,0,8);
+        Text=text;CornerRadius=0;AutoSize=true;MinimumSize=new Size(118,57);Padding=new Padding(36,8,34,8);Margin=new Padding(0,0,0,8);
         BackColor=Theme.Panel;ForeColor=Theme.Text;TextAlign=ContentAlignment.MiddleLeft;Click+=(s,e)=>select();
-        toggle=Theme.Button("▸",expand);toggle.AutoSize=false;toggle.MinimumSize=Size.Empty;toggle.Size=new Size(32,32);toggle.Location=new Point(6,4);toggle.Padding=Padding.Empty;toggle.BackColor=Theme.Panel;((PolarButton)toggle).Quiet=true;Controls.Add(toggle);
+        toggle=new StandChevron{Size=new Size(32,32),BackColor=Theme.Panel};toggle.Click+=(s,e)=>expand();Expanded=false;Controls.Add(toggle);
         menuTrigger=new CardMenuTrigger("Действия стенда",openMenu){BackColor=Theme.Panel};Controls.Add(menuTrigger);
         LayoutMenuTrigger();
     }
     protected override void LayoutMenuTrigger(){
         if(menuTrigger==null)return;
-        float scale=Padding.Left/44F;if(scale<=0)scale=1F;
-        int size=(int)Math.Round(24*scale),edge=(int)Math.Round(8*scale);
+        int side=(int)Math.Round(30*rowScale);
+        toggle.SetBounds((int)Math.Round(5*rowScale),(Height-side)/2,side,side);
+        float scale=Padding.Left/36F;if(scale<=0)scale=1F;
+        int size=(int)Math.Round(24*scale),edge=(int)Math.Round(6*scale);
         menuTrigger.SetBounds(Math.Max(0,Width-size-edge),Math.Max(0,(Height-size)/2),size,size);
     }
     protected override void OnSizeChanged(EventArgs e){base.OnSizeChanged(e);LayoutMenuTrigger();}
@@ -897,7 +955,7 @@ sealed class StandMemberButton : StandTreeButton {
     public bool Selected {get{return selected;}set{if(selected==value)return;selected=NavigationSelected=value;BackColor=value?Theme.Card:Theme.Panel;ForeColor=value?Theme.OnSelected:Theme.Text;Invalidate();}}
     public StandMemberButton(string stand,string vm,bool last,Action<Control> openMenu=null){
         StandId=stand;VmName=vm;this.last=last;CornerRadius=0;Quiet=true;AutoSize=true;MinimumSize=new Size(112,40);Padding=new Padding(36,8,36,8);
-        Margin=new Padding(24,0,0,4);TextAlign=ContentAlignment.MiddleLeft;BackColor=Theme.Panel;ForeColor=Theme.Text;AccessibleDescription="stand-member";
+        Margin=new Padding(12,0,0,last?6:0);TextAlign=ContentAlignment.MiddleLeft;BackColor=Theme.Panel;ForeColor=Theme.Text;AccessibleDescription="stand-member";
         menuTrigger=new CardMenuTrigger("Действия машины",openMenu){BackColor=Theme.Panel};Controls.Add(menuTrigger);
         LayoutMenuTrigger();
     }
@@ -911,10 +969,12 @@ sealed class StandMemberButton : StandTreeButton {
     protected override void OnBackColorChanged(EventArgs e){base.OnBackColorChanged(e);if(menuTrigger!=null)menuTrigger.BackColor=NavigationSelected?Theme.Selected:BackColor;}
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);int middle=Height/2;float scale=Padding.Left/36F;
-        using(var pen=new Pen(selected?Theme.Accent:Theme.Border,Math.Max(1,1.5F*scale))){
-            e.Graphics.DrawLine(pen,11*scale,0,11*scale,last?middle:Height);e.Graphics.DrawLine(pen,11*scale,middle,24*scale,middle);
+        using(var pen=new Pen(Theme.Muted,Math.Max(1,scale))){
+            e.Graphics.DrawLine(pen,10*scale,0,10*scale,last?middle:Height);
+            e.Graphics.DrawLine(pen,10*scale,middle,24*scale,middle);
         }
-        using(var brush=new SolidBrush(selected?Theme.Accent:Theme.Muted))e.Graphics.FillRectangle(brush,24*scale,middle-3*scale,6*scale,6*scale);
+        e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using(var brush=new SolidBrush(Theme.StateColor(Status)))e.Graphics.FillEllipse(brush,20*scale,middle-4*scale,8*scale,8*scale);
     }
 }
 

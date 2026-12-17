@@ -523,7 +523,7 @@ class Runtime:
                 configs={n:self.host.config(n) for n in row['members']}
                 if not any(self.host.identity(n,data) for n,data in configs.items()) and 'target' not in args:
                     return dict(candidates=selection(row,configs))
-                raise Conflict('Нет подготовки. Запусти стенд заново с TCG и VirtIO с явным MAC.')
+                raise Conflict('Нет подготовки. Запусти стенд заново с совместимой картой и явным MAC.')
             if journal.get('topology')!=fingerprint(row) or (endpoint and hot['endpoint']!=endpoint):
                 raise Conflict('Топология или адаптер изменились.')
             name=hot['endpoint']['vm']
@@ -535,11 +535,16 @@ class Runtime:
                         or ('vm_epoch' in args and args['vm_epoch']!=nic_hotplug.epoch(actual))):
                     raise Conflict('Запущенный адаптер не подтверждён.')
                 changes=any(k in args for k in ('target','up','save_only'))
+                if changes:
+                    from vm_live_nic import check_route
+                    check_route(self.root,name,key,actual,hot['endpoint']['nic'],args.get('nic_revision'))
                 if observe and changes:
                     raise Conflict('Запрос состояния не изменяет маршрут.')
                 if hot.get('intent') and (observe or changes):
                     raise Conflict('Исход переключения неизвестен. Открой горячую сеть для сверки.')
                 from vm_stand_hot import RelayOutcomeUnknown
+                if isinstance(self.host,Host) and ('target' in args or 'up' in args or hot.get('intent')):
+                    self.host.service.guest_addresses.pop((name,hot['mac'].lower()),None)
                 try:
                     result=HotSession(self,row,journal,hot).apply(args)
                 except RelayOutcomeUnknown as exc:
@@ -588,12 +593,13 @@ class Runtime:
                 hot=journal['hot']['endpoint']
                 if not identities.get(hot['vm']):raise Conflict('Сначала останови стенд для повторной подготовки.')
             auto=None
-            if action=='start' and hot is None and nic is None and (not running or journal.get('layout')):
+            if (action=='start' and hot is None and nic is None and (not running or journal.get('layout'))
+                    and row.get('switches') and getattr(self.host.switch_manager(),'helper',None)):
                 auto=network_plan.layout(row,configs)
                 if running:
                     if journal.get('topology')!=fingerprint(row):raise Conflict('Изменилась схема портов.')
                     auto=deepcopy(journal['layout'])
-                if not auto['routes'] and not auto['slots']:auto=None
+                if not auto['routes'] and not auto['slots'] and not auto.get('spares'):auto=None
                 if auto and not running:
                     for s in auto['slots']:
                         saved=journal.get('saved_slots',{}).get(network_plan.slot_key(s))
@@ -608,7 +614,7 @@ class Runtime:
             if hot is not None:
                 extra=slots(row,hot)
                 if not any((c['vm'],c['nic'])==(hot['vm'],hot['nic']) for c in selection(row,configs)):
-                    raise Conflict('Поддерживается только VirtIO с явным MAC.')
+                    raise Conflict('Нужна поддерживаемая карта с явным MAC.')
             ports={};leases={};owned=journal.get('owned',{})
             try:
                 used=self.host.ports()
@@ -712,7 +718,7 @@ class Runtime:
                     value['preferences']=fingerprint([journal.get('saved_routes'),journal.get('saved_slots')])
                     public['prepared']=list(auto['routes'])
                     public['nic_slots']=deepcopy(auto['slots'])
-                    public['warning']='Горячая сеть: '+', '.join(auto['routes'])+'. Свободные PCIe: '+str(len(auto['slots']))+'. '+public['warning']
+                    public['warning']='Горячая сеть: '+', '.join(auto['routes'])+'. Управление адаптерами доступно в дашборде. Дополнительные порты прежнего режима: '+str(len(auto['slots']))+'. '+public['warning']
                     for key_id,route in auto['routes'].items():
                         if network_plan.initial(journal,route)[0]=='external':
                             public['warning']='Внешний NAT при старте: '+key_id+' (сохранён). '+public['warning']
@@ -892,7 +898,10 @@ class Runtime:
                         options={'prepare_nic':True} if slot and slot['vm']==name else {}
                         prepared=sum(s['vm']==name for s in journal.get('nic_slots',[]))
                         if prepared:options['prepare_nic']=prepared
-                        result=self.host.start(name,data,value['hashes'][name],**options)
+                        from vm_live_nic import boot_streams
+                        streams=boot_streams(self,row,journal,name)
+                        launch_data=dict(data,_scope=key,_streams=streams) if isinstance(self.host,Host) else data
+                        result=self.host.start(name,launch_data,value['hashes'][name],**options)
                     except (ValueError,OSError) as exc:
                         # Only a proven non-start of an independent member permits continuing.
                         self.host.assert_stopped(name)
@@ -923,6 +932,9 @@ class Runtime:
                                     route=journal['routes'][network_plan.address(end)]
                                     HotSession(self,row,journal,route).attach(result['identity'])
                                 elif end['vm']==name:self.host.switch_manager().authorize(journal['switches'][group['id']],index,result['identity'])
+                        for route in journal.get('routes',{}).values():
+                            if route.get('extra') and route['endpoint']['vm']==name:
+                                HotSession(self,row,journal,route).attach(result['identity'])
                     self._event(job,'Процесс создан; проверка QMP',name);job['steps'][name]='process-created'
                     observed={}
                     def ready():
@@ -957,7 +969,13 @@ class Runtime:
                         from vm_stand_hot import HotSession
                         session=HotSession(self,row,journal,route)
                         if session.record and not session.record.get('pending'):
-                            self._wait(job,lambda:not session.control.check(session.record),8,'Помощник ещё работает.')
+                            # No command is sent here. During teardown Windows can lose the
+                            # executable path before the original process handle is signalled.
+                            def ended():
+                                from vm_switch import alive,SwitchError
+                                try:return not session.control.check(session.record)
+                                except SwitchError:return not alive(session.record)
+                            self._wait(job,ended,8,'Помощник ещё работает.')
                         del journal['routes'][key_id]
                     if not confirmed:
                         journal.pop('layout',None)
@@ -1163,7 +1181,8 @@ class Runtime:
                 networks[nic['plan']['network_id']]['temporary_adapters']=nic['adapters']
                 result['network_diagnostics']=summarize(row,configs,states,networks)
         if journal.get('routes'):
-            network_plan.project_routes(result,journal)
+            from vm_live_nic import project
+            network_plan.project_routes(result,journal,project(self.root,journal,key))
         return result
     def activity(self):
         with self.guard:

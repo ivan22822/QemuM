@@ -139,6 +139,10 @@ class Service:
     def stand_hot_network(self,args):
         return self.stand_runtime.hot_network(args)
 
+    def live_nic(self,args):
+        import vm_live_nic
+        return vm_live_nic.operate(self,args)
+
     def guest_network(self,args):
         from vm_guest_network import query
         return query(self,args)
@@ -325,7 +329,7 @@ class Service:
                 error = str(failure)
             rows.append(dict(name=name, data=data, network_view=network_display(data), snapshot_recovery=bool(error), snapshot_error=error))
         return dict(rows=rows,
-                    mode=vm.manager_settings()['launch_mode'], version='0.1.0-alpha.8')
+                    mode=vm.manager_settings()['launch_mode'], version='0.2.0')
 
     def states(self, args):
         if not self.inventory_running and time.monotonic() - self.inventory_time > 10:
@@ -624,7 +628,6 @@ class Service:
                 candidate=deepcopy(data)
                 if 'network_adapters' in stand_data:candidate['network_adapters']=stand_data['network_adapters']
                 if prepare_nic:
-                    if accelerator!='tcg':raise ValueError('Горячая карта требует TCG.')
                     candidate['extra_args']=list(candidate.get('extra_args',[]))
                     for number in range(1,int(prepare_nic)+1):
                         candidate['extra_args']+=['-device',f'pcie-root-port,id=rp{number},chassis={number},slot={number}']
@@ -664,7 +667,10 @@ class Service:
                 if vm.config_path(name).read_bytes() != before:
                     raise ValueError('Параметры изменились перед запуском. VM не запущена.')
                 runtime_media = prepare_runtime_media(self.root, name, data)
-                command = [exe] + vm.build_args(name, data, boot, accelerator=accelerator, runtime_media=runtime_media)
+                import vm_live_nic
+                managed,plan=vm_live_nic.cold(self.root,name,vm.load(name),data,
+                    (stand_data or {}).get('_scope',''),(stand_data or {}).get('_streams'))
+                command = [exe] + vm.build_args(name, data, boot, accelerator=accelerator, runtime_media=runtime_media,managed_network=managed)
                 if args.get('paused') is True:command+=['-S']
                 event_port = None
                 use_safe_reboot = (
@@ -688,6 +694,7 @@ class Service:
                 raise
             self.sessions[name] = dict(process=process, log=path, accelerator=accelerator,
                                        dashboard_iso=data.get("iso_path", "") if boot != "disk" else "")
+            self.register_cards(name,plan,process)
             if event_port is not None:
                 threading.Thread(
                     target=self._watch_whpx_reboot,
@@ -698,6 +705,12 @@ class Service:
             self.event(name, 'Запущен QEMU, PID ' + str(process.pid))
             # No retry with another accelerator after a real guest process starts.
             return dict(pid=process.pid, accelerator=accelerator, log=str(path), detail=checked['detail'], checkpoint=checkpoint)
+
+    def register_cards(self,name,plan,process):
+        from vm_live_nic import register
+        try:register(plan,process)
+        except (OSError,ValueError,AttributeError,TypeError) as error:
+            self.event(name,'Горячие карты недоступны для этого запуска. '+str(error))
 
     def control(self, args):
         name = self.name(args)
@@ -1131,7 +1144,9 @@ class Service:
                     data = vm.load(name)
                     next_boot = 'disk' if data.get('disk_path') else current_boot
                     runtime_media = prepare_runtime_media(self.root, name, data)
-                    command = [exe] + vm.build_args(name, data, next_boot, accelerator=accelerator, runtime_media=runtime_media)
+                    import vm_live_nic
+                    managed,plan=vm_live_nic.cold(self.root,name,data,data)
+                    command = [exe] + vm.build_args(name, data, next_boot, accelerator=accelerator, runtime_media=runtime_media,managed_network=managed)
                     next_port = self._ephemeral_local_port()
                     if next_port is not None:
                         command += ['-no-reboot', '-qmp', 'tcp:127.0.0.1:{},server=on,wait=off'.format(next_port)]
@@ -1143,6 +1158,7 @@ class Service:
                             command, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
                             shell=False, creationflags=HIDDEN | getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
                         )
+                    self.register_cards(name,plan,next_proc)
                     self.sessions[name] = dict(process=next_proc, log=log_path, accelerator=accelerator)
                     self.event(
                         name,
@@ -1224,7 +1240,7 @@ COMMANDS = {'zip_restore_preview','snapshot_export_plan','snapshot_job_start','s
             'snapshots', 'snapshot_plan', 'snapshot_offline_plan', 'snapshot_operation_plan', 'snapshot_execute', 'snapshot_recover', 'snapshot_adopt', 'snapshot_metadata', 'snapshot_schedule', 'snapshot_chain_plan', 'snapshot_ram_restore', 'delete_plan', 'delete', 'mode', 'doctor', 'report_save', 'logs', 'support_export'}
 
 
-COMMANDS |= {'stand_list', 'stand_save','stand_plan','stand_execute','stand_status','stand_cancel','stand_overview','stand_move_vlan','stand_discard','stand_activity','stand_hot_network','stand_save_slot','stand_slot_cable','guest_network','stand_nic_options','stand_nic_add','stand_nic_remove','stand_nic_recover'}
+COMMANDS |= {'live_nic','stand_list', 'stand_save','stand_plan','stand_execute','stand_status','stand_cancel','stand_overview','stand_move_vlan','stand_discard','stand_activity','stand_hot_network','stand_save_slot','stand_slot_cable','guest_network','stand_nic_options','stand_nic_add','stand_nic_remove','stand_nic_recover'}
 COMMANDS.update(('vbox_transfer','vbox_transfer_preview','vbox_transfer_status'))
 COMMANDS |= {'stand_remove','stand_duplicate','stand_reconcile','stand_report_preview','stand_report_save'}
 

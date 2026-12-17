@@ -1,5 +1,7 @@
 # Temporary network adapters in QemuM
 
+> This document covers the legacy slot workflow. See [dashboard networking](DASH-NET.md) for NET-06.
+
 See [the dashboard guide](DASH-NET.md) for automatic preparation and saved cards. The instructions below describe the older explicit single-slot plan.
 
 [Русский и технические подробности](NIC-HOTPLUG.ru.md)

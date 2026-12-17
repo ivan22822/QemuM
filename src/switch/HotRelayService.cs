@@ -148,6 +148,6 @@ sealed class HotRelayService {
 
     bool GuestEnded(){return guestPid!=0&&!WindowsPeer.MayBeAlive(guestPid,guestCreated);}
     bool ShouldExit(){
-        if(prepared!=null&&prepared.Age.ElapsedMilliseconds>15000)DiscardPrepared();
+        if(prepared!=null&&(prepared.Exited||prepared.Age.ElapsedMilliseconds>15000))DiscardPrepared();
         return guestPid==0?startup.ElapsedMilliseconds>=20000:GuestEnded();}
 }

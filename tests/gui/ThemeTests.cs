@@ -56,21 +56,25 @@ static class ThemeTests {
     }
     static void Profiles(string root,string path) {
         OpenProfile(root);
-        Check(Theme.Mode==ThemeMode.Light&&!File.Exists(path),"A new or legacy profile starts light without writing");
+        Check(Theme.Mode==ThemeMode.System&&!File.Exists(path),"A new or legacy profile follows Windows without writing");
         Theme.SetMode(ThemeMode.Dark);
         Check(!File.Exists(path),"A preview created a settings file");
         Theme.Save();Theme.Shutdown();
         string other=Directory.CreateDirectory(Path.Combine(root,"other")).FullName;
         string otherPath=Path.Combine(other,"qemum-theme.txt");
         OpenProfile(other);
-        Check(Theme.Mode==ThemeMode.Light,"The second portable profile inherited the first");
+        Check(Theme.Mode==ThemeMode.System,"The second portable profile inherited the first");
         Theme.SetMode(ThemeMode.System);Theme.Save();Theme.Shutdown();
         OpenProfile(other);
         Check(Theme.Mode==ThemeMode.System,"System mode was not restored");
         Theme.Shutdown();
+        File.WriteAllText(otherPath,"Light");
+        OpenProfile(other);
+        Check(Theme.Mode==ThemeMode.Light&&(Theme.HighContrast||!Theme.IsDark),"Explicit light preference");
+        Theme.Shutdown();
         File.WriteAllText(otherPath,"unknown-value");
         OpenProfile(other);
-        Check(Theme.Mode==ThemeMode.Light&&File.ReadAllText(otherPath)=="unknown-value","Invalid preference fallback");
+        Check(Theme.Mode==ThemeMode.System&&File.ReadAllText(otherPath)=="unknown-value","Invalid preference fallback");
         Theme.Shutdown();
         OpenProfile(root);
         Check(Theme.Mode==ThemeMode.Dark&&File.ReadAllText(path).Trim()=="Dark","Independent profile restore");

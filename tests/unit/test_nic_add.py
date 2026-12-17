@@ -24,7 +24,8 @@ class PlanTests(unittest.TestCase):
         row=dict(switches=[group])
         cfg=dict(launch_profile='tcg',network_adapters=[dict(model='virtio-net-pci',mac='52:54:00:11:22:33')])
         self.assertEqual(preparation(choice,row,{'a':cfg})['port_id'],2)
-        for override in (dict(launch_profile='whpx'),dict(extra_args=['-device','pcie-root-port,id=rp1'])):
+        self.assertEqual(preparation(choice,row,{'a':dict(cfg,launch_profile='whpx')})['port_id'],2)
+        for override in (dict(launch_profile='invalid'),dict(disk_bus='ide'),dict(extra_args=['-device','pcie-root-port,id=rp1'])):
             with self.assertRaises(NicConflict):
                 preparation(choice,row,{'a':dict(cfg,**override)})
         with self.assertRaises(NicConflict):
@@ -45,6 +46,8 @@ class QmpTests(unittest.TestCase):
             '-device','pcie-root-port,id=rp1,chassis=1,slot=1',
             '-netdev','hubport,id=lan,hubid=0','-device','virtio-net-pci,id=primary,netdev=lan'],
             creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        self.proc=proc
+        self.qmp_port=port
         stack.callback(proc.wait,5)
         stack.callback(proc.kill)
         self.calls=[]
@@ -168,6 +171,41 @@ class QmpTests(unittest.TestCase):
         self.assertTrue(diagnostics[0]['members'][0]['temporary'])
         self.assertTrue(diagnostics[0]['members'][0]['connected'])
         self.assertEqual(self.calls.count('device_add'),1)
+
+    @unittest.skipUnless(sys.platform=='win32','Windows process identity required')
+    def test_replaced_process_after_reservation(self):
+        from vm_runtime import watch_qmp_process
+        def identity(*_):
+            watcher=watch_qmp_process(self.qmp_port)
+            try:return dict(pid=watcher.pid,created=watcher.creation_time)
+            finally:watcher.close()
+        self.add.owner=identity()
+        self.add.host.identity.side_effect=identity
+        def replace_at_reservation(state,*args,**kwargs):
+            if state!='reserved':return
+            self.proc.kill()
+            self.proc.wait(5)
+            replacement=subprocess.Popen(self.proc.args,creationflags=subprocess.CREATE_NO_WINDOW)
+            self.addCleanup(replacement.wait,5)
+            self.addCleanup(replacement.kill)
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                try:
+                    if vm.qmp_command(self.name,self.qmp_port,'query-status',timeout=2)['running']:break
+                except OSError:pass
+                time.sleep(.1)
+            else:self.fail('Replacement QMP unavailable')
+            self.assertNotEqual(identity()['pid'],self.add.owner['pid'])
+            self.assertEqual(identity()['pid'],replacement.pid)
+            # Another owner has taken the test port while the first operation waited.
+            self.manager.status.return_value['ports'][2]['claim']='b'*32
+        with self.assertRaisesRegex(NicConflict,'Процесс QEMU изменился'):
+            self.add.drive(replace_at_reservation)
+        self.assertNotIn('netdev_add',self.calls)
+        self.assertNotIn('device_add',self.calls)
+        self.assertNotIn('netdev_del',self.calls)
+        self.assertEqual(self.manager.claim.call_count,1)
+        self.assertEqual(self.manager.status.return_value['ports'][2]['claim'],'b'*32)
 
     def test_rejected_device_releases(self):
         self.inject='reject'

@@ -37,6 +37,8 @@ static class StandNicDialogTests {
                         if(scale>1F)form.Scale(new SizeF(scale,scale));
                         if(narrow)form.Size=form.MinimumSize;
                         form.Show();Application.DoEvents();
+                        if(scale==1F&&mode=="prepare"&&!narrow)
+                            File.WriteAllText(Path.Combine(args[0],"dpi.txt"),form.DeviceDpi.ToString());
                         var buttons=Walk(form).OfType<Button>().Where(b=>b.Visible&&b.Text.Length>0).ToArray();
                         var submit=buttons.FirstOrDefault(b=>b.Text!="Закрыть"&&b.Text!="×");
                         if(mode=="prepare"&&form.Choice==null)throw new Exception("missing selection");

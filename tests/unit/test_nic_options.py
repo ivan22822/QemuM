@@ -23,7 +23,7 @@ class NicOptionsTests(unittest.TestCase):
         self.assertEqual(result['action'], 'prepare')
         self.assertEqual([x['choice'] for x in result['candidates']], [dict(vm='a', network_id=self.key)])
         self.runtime.host.config.return_value['launch_profile'] = 'whpx'
-        self.assertIn('TCG', options(self.runtime, self.args)['reason'])
+        self.assertEqual(options(self.runtime, self.args)['action'],'prepare')
 
     def test_running_without_slot_and_revision_change(self):
         self.state['members']['a'] = 'running'

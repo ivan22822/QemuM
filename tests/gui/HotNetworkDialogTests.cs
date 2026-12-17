@@ -23,6 +23,13 @@ static class HotNetworkDialogTests {
                     J.O("endpoint",end,"mac","52:54:00:77:00:01","choice","b","connected",true,
                         "targets",new[]{J.O("id","a","name","Сегмент A"),J.O("id","b","name","Сегмент B")});
             }
+            bool preview=args.Length==3&&args[1]=="--preview";
+            if(preview){
+                state=J.Json().DeserializeObject(File.ReadAllText(args[2]));
+                var data=J.D(state);
+                data["choice"]="nat";data["connected"]=true;
+                data["targets"]=new[]{J.O("id","nat","name","Изолированный NAT"),J.O("id","external","name","Внешний NAT")};
+            }
             ThemedSelector selector;
             using(var form=MainWindow.HotNetworkDialog(state,out selector)){
                 form.StartPosition=FormStartPosition.Manual;
@@ -33,6 +40,14 @@ static class HotNetworkDialogTests {
                 var targets=J.A(J.V(state,"targets"));
                 if(targets.Length>0&&J.S(targets[selector.SelectedIndex],"id")!=J.S(state,"choice"))
                     throw new Exception("Stale selected route");
+                if(preview){
+                    var warning=form.Controls.Find("ForwardNotice",true)[0];
+                    if(warning.Visible)throw new Exception("Stale warning");
+                    selector.SelectedIndex=1;Application.DoEvents();
+                    if(!warning.Visible||!warning.Text.Contains("TCP ")||!warning.Text.Contains("UDP ")||
+                        !warning.Text.Contains("пропущены: 1.")||warning.Right>warning.Parent.ClientSize.Width)
+                        throw new Exception("Missing or clipped forwarding warning");
+                }
                 using(var image=new Bitmap(form.Width,form.Height)){
                     form.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));
                     image.Save(args[0],System.Drawing.Imaging.ImageFormat.Png);

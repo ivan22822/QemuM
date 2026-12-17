@@ -1,4 +1,5 @@
 """Selected NET-03 acceptance checks on the disposable Alpine stand only."""
+import json
 from contextlib import ExitStack
 from time import monotonic
 from unittest.mock import patch
@@ -9,7 +10,7 @@ from vm_nic_hotplug import NicConflict
 from vm_stand_runtime import Conflict
 from vm_nic_remove import Removal
 
-CASES = ('T03', 'T04', 'T05', 'T06', 'T07', 'T09', 'T10')
+CASES = ('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10')
 
 
 def denied(action, reason, error=NicConflict):
@@ -120,7 +121,15 @@ def run_cases(root, service, rpc, names, guest, right, initial, identity, report
         assert trace == (['netdev_add'] if kind == 'before' else ['netdev_add', 'device_add'])
         assert journal()['nic_pending'] == op and port()['claim'] == op
         denied(lambda: service.stand_nic_add(request()), 'Сначала сверь')
-        result = service.stand_nic_recover(dict(id=key, operation_id=op, confirm=op))
+        if record['case']=='T08' or (kind=='locked' and 'T08' in report['nic_cases']):
+            from test_nic_recovery_gui import check_recovery
+            output=root/'recovered.json'
+            output.unlink(missing_ok=True)
+            check_recovery(root,key,name,'pending:'+op)
+            result=json.loads(output.read_text(encoding='utf-8-sig'))
+            record.setdefault('new_manager',[]).append(dict(failure=kind,state=result['state']))
+        else:
+            result = service.stand_nic_recover(dict(id=key, operation_id=op, confirm=op))
         assert result['state'] == ('rejected' if kind == 'before' else 'attached'), result
         assert service.stand_nic_add(req) == result
         if kind != 'before':
@@ -155,11 +164,12 @@ def run_cases(root, service, rpc, names, guest, right, initial, identity, report
                 req = request()
                 assert service.stand_nic_add(req)['state'] == 'attached'
                 record['macs'].append(cycle(req, delayed=True))
-            elif case == 'T07':
+            elif case in ('T07','T08'):
                 record['scope'] = 'injected transport failures around device_add'
                 fault('before', record)
                 free()
-                fault('after', record)
+                if case=='T07' or 'T09' not in report['nic_cases']:
+                    fault('after', record)
             elif case == 'T09':
                 with path.open('rb') as handle:
                     before = handle.read()

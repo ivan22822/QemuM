@@ -146,6 +146,7 @@ sealed partial class MainWindow : SmoothForm {
     protected override void ScaleControl(SizeF factor,BoundsSpecified specified){layoutScale*=factor.Width;base.ScaleControl(factor,specified);}
     EmbeddedToolPage liveLogPage,snapshotPage;AdapterCards adapterCards;SnapshotsWindow bootSnapshots;string bootSnapshotsName;
     StateStage machineStage;LibraryModeSwitch libraryMode;
+    Button machineRestart,machineStop,machineDoctor,machineDelete;
     ConfigurationInspector machineInspector;readonly Label machineStateText=Theme.Label("",12,Theme.Muted);
     readonly Label mediaSummary=Theme.Label("",10,Theme.Muted);
     readonly Button startButton,pauseButton,shutdownButton,logsButton,consoleButton;
@@ -169,7 +170,7 @@ sealed partial class MainWindow : SmoothForm {
         searchDebounce=new System.Windows.Forms.Timer(uiComponents){Interval=120};searchDebounce.Tick+=(s,e)=>{searchDebounce.Stop();RenderCards();};
         RootPath=root;this.python=python;this.demo=demo;Visuals=new AppearanceStore(root);
         Visuals.Changed+=(sender,args)=>{appearanceEpoch++;visualKey=null;RefreshEmblem(selected,J.V(Row(selected),"data"));Post(RenderCards);};
-        machineMenu=BuildMenu("Диагностика VM",(Action)(()=>RunDoctor(selected)),"Перезагрузка",(Action)(()=>ControlVm(selected,"reset")),"Остановить QEMU",(Action)(()=>ControlVm(selected,"quit")),"Удалить VM",(Action)(()=>DeleteVm(selected)));
+        machineMenu=BuildMenu("Выключить",(Action)(()=>ControlVm(selected,"shutdown")),"Перезагрузить",(Action)(()=>ControlVm(selected,"reset")),"Принудительно выключить",(Action)(()=>ControlVm(selected,"quit")));
         Text="QEMU VM Manager";Theme.Form(this,1280,800);MinimumSize=new Size(920,680);
         var working=Screen.FromPoint(Cursor.Position).WorkingArea;MinimumSize=new Size(Math.Min(920,working.Width),Math.Min(680,working.Height));Size=new Size(Math.Min(Width,working.Width),Math.Min(Height,working.Height));if(!Program.TestMode){StartPosition=FormStartPosition.Manual;Location=new Point(working.Left+(working.Width-Width)/2,working.Top+(working.Height-Height)/2);}
         var top=new BufferedPanel { Dock=DockStyle.Top,Height=78,Padding=new Padding(16,0,16,0) };
@@ -222,11 +223,10 @@ sealed partial class MainWindow : SmoothForm {
         actionTips=Theme.ToolTip(uiComponents);
         consoleButton=Theme.Button("К дашборду",()=>OpenRunning(selected),true);((PolarButton)consoleButton).IconName="monitor";consoleButton.AccessibleDescription="Перейти на вкладку работающей машины.";actionTips.SetToolTip(consoleButton,consoleButton.AccessibleDescription);primary.Controls.Add(consoleButton);
         pauseButton=Theme.Button("Пауза / продолжить",()=>ControlVm(selected,"toggle"));primary.Controls.Add(pauseButton);
-        shutdownButton=Theme.Button("Выключить",()=>{var menu=BuildMenu("Выключить",(Action)(()=>ControlVm(selected,"shutdown")),"Перезагрузить",(Action)(()=>ControlVm(selected,"reset")),"Принудительно выключить",(Action)(()=>ControlVm(selected,"quit")));menu.Closed+=(s,e)=>{if(IsHandleCreated&&!Disposing)BeginInvoke((Action)menu.Dispose);};menu.Show(shutdownButton,new Point(0,shutdownButton.Height));});primary.Controls.Add(shutdownButton);((PolarButton)shutdownButton).IconName="power";((PolarButton)shutdownButton).TrailingIcon="chevron-down";
+        shutdownButton=Theme.Button("Выключить",()=>machineMenu.Show(shutdownButton,new Point(0,shutdownButton.Height)));primary.Controls.Add(shutdownButton);((PolarButton)shutdownButton).IconName="power";((PolarButton)shutdownButton).TrailingIcon="chevron-down";
 
 
         logsButton=Theme.Button("Журналы",()=>{workspace.SelectedIndex=2;});
-        Button moreActions=null;moreActions=Theme.Button("Ещё…",()=>ShowMachineMenu(moreActions));((PolarButton)moreActions).Quiet=true;primary.Controls.Add(moreActions);
         foreach(Button button in primary.Controls.OfType<Button>()){button.Font=MotionPaint.Font("Arial",10);button.Padding=new Padding(13,8,13,8);button.MinimumSize=new Size(0,33);button.Margin=new Padding(0,0,8,6);}
         actions.Controls.Add(primary);
         var launchLabel=Theme.Label("",9,Theme.Muted);launchLabel.Visible=false;launchLabel.Margin=new Padding(0,0,0,4);actions.Controls.Add(launchLabel);actionTips.SetToolTip(launchLabel,"Применяется ко всем виртуальным машинам.");
@@ -239,6 +239,13 @@ sealed partial class MainWindow : SmoothForm {
         workspace.Add("События",liveLogPage);
         snapshotPage=new EmbeddedToolPage(name=>new SnapshotCatalogView(new LegacySnapshotUiService(this,name),name,CachedSnapshots(name),false,true));workspace.Add("Снимки",snapshotPage);
         machineInspector=new ConfigurationInspector("Параметры",()=>EditVm(selected));
+        var commands=Theme.Flow();
+        machineDoctor=Theme.Button("Диагностика VM",()=>RunDoctor(selected));
+        machineRestart=Theme.Button("Перезагрузка",()=>ControlVm(selected,"reset"));
+        machineStop=Theme.Button("Остановить QEMU",()=>ControlVm(selected,"quit"),false,true);
+        machineDelete=Theme.Button("Удалить VM",()=>DeleteVm(selected),false,true);
+        commands.Controls.AddRange(new Control[]{machineDoctor,machineRestart,machineStop,machineDelete});
+        machineInspector.AddAction(commands);
 
         var contextActions=Theme.Flow();contextActions.Dock=DockStyle.None;contextActions.WrapContents=true;contextActions.Visible=false;
         var networkSettings=Theme.Button("Настроить адаптеры",()=>EditVm(selected,"network"));networkSettings.AutoSize=false;networkSettings.MinimumSize=Size.Empty;networkSettings.Size=new Size(220,42);networkSettings.Margin=Padding.Empty;networkSettings.Padding=new Padding(6);
@@ -294,6 +301,7 @@ sealed partial class MainWindow : SmoothForm {
         SelectVm(null);
     }
     void SetSearchVisible(bool value){searchOpen=true;search.Visible=true;if(!value)search.Text="";search.Focus();}
+    internal Action<IWin32Window> OpenUpdater=AlphaIntegration.Updates;
     void ShowService(){
         if(DialogLaunch.Defer(this,ShowService))return;
         Action selectedAction=null;
@@ -349,9 +357,10 @@ sealed partial class MainWindow : SmoothForm {
             var doctorVm=Theme.Button("VM Doctor · "+(vmName??"выбери VM"),()=>choose(()=>RunDoctor(vmName)));doctorVm.Enabled=vmName!=null;diagnostics.Controls.Add(doctorVm);
             diagnostics.Controls.Add(Theme.Button("Помощь / отчёт",()=>choose(()=>{using(var window=new SupportWindow(this,vmName,true))window.ShowDialog(this);})));
             if(selectedStand!=null){string id=J.S(selectedStand,"id");diagnostics.Controls.Add(Theme.Button("Отчёт стенда · "+J.S(selectedStand,"name"),()=>choose(()=>ExportStand(id))));}
-            var updates=category("dialog:layers","Обновления","Версия, канал и проверка обновлений");
-            updates.Controls.Add(Theme.Label("QemuM "+AlphaIntegration.Version+" · Канал Alpha",11,Theme.Muted));
-            updates.Controls.Add(Theme.Button("Проверить обновления",()=>choose(()=>AlphaIntegration.Updates(this))));
+            var updates=new ReferenceServiceTile("dialog:layers","Обновления",
+                Busy?"Дождитесь завершения операции":"Открыть обновлятор · "+AlphaIntegration.Version,
+                ()=>choose(()=>OpenUpdater(this))){TabIndex=3,Enabled=!Busy};
+            grid.Controls.Add(updates,1,1);
             foreach(var page in body.Controls.OfType<FlowLayoutPanel>()){
                 foreach(Control item in page.Controls){
                     item.Margin=new Padding(6,6,6,4);
@@ -385,11 +394,6 @@ sealed partial class MainWindow : SmoothForm {
             item.Danger=label=="Удалить VM"||label=="Остановить QEMU"||label=="Принудительно выключить"||label=="Удалить папку стенда";}
         return menu;
     }
-    void ShowMachineMenu(Control anchor) {
-        bool fresh=demo||(!stateReadFailed&&lastStateUtc!=DateTime.MinValue&&(DateTime.UtcNow-lastStateUtc).TotalSeconds<=10);bool canControl=!Busy&&fresh&&new[]{"running","paused"}.Contains(State(selected));
-        foreach(ToolStripItem item in machineMenu.Items)if(item.Text=="Перезагрузка"||item.Text=="Остановить QEMU")item.Enabled=canControl;
-        machineMenu.Show(anchor,new Point(0,anchor.Height));
-    }
     void ShowLibraryMenu(Control anchor,params object[] entries) {
         if(anchor==null||anchor.IsDisposed)return;
         if(libraryActionMenu!=null&&!libraryActionMenu.IsDisposed){libraryActionMenu.Close();libraryActionMenu.Dispose();}
@@ -400,16 +404,12 @@ sealed partial class MainWindow : SmoothForm {
         if(String.IsNullOrEmpty(name)||Row(name)==null)return;
         Action focusTarget=()=>{if(stand!=null)SelectStandMember(name,stand);else SelectVm(name);};
         ShowLibraryMenu(anchor,
-            "Параметры…",(Action)(()=>{focusTarget();EditVm(name);}),
-            "Сеть и адаптеры…",(Action)(()=>{focusTarget();EditVm(name,"network");}),
-            "Снимки",(Action)(()=>{focusTarget();Snapshots(name);}),
             "Восстановить ВМ из ZIP",(Action)OpenZipRestore,
             "Экспортировать ВМ в ZIP",(Action)(()=>{
                 focusTarget();Snapshots(name);
                 var view=snapshotPage.Tool as SnapshotCatalogView;
                 if(selected==name&&view!=null)view.ExportCurrent(name);
             }),
-            "События и логи",(Action)(()=>{focusTarget();if(selected==name)workspace.SelectedIndex=2;}),
             "Диагностика VM",(Action)(()=>{focusTarget();RunDoctor(name);}),
             "Удалить VM",(Action)(()=>{focusTarget();DeleteVm(name);}));
     }
@@ -560,6 +560,8 @@ sealed partial class MainWindow : SmoothForm {
         bool running=vmState=="running"||vmState=="paused";
         startButton.Enabled=row!=null&&!Busy&&!modeSaving&&!modeUnconfirmed&&fresh&&new[]{"stopped","error"}.Contains(vmState);
         pauseButton.Enabled=shutdownButton.Enabled=row!=null&&!Busy&&fresh&&running;
+        machineDoctor.Enabled=machineDelete.Enabled=row!=null&&!Busy;
+        machineRestart.Enabled=machineStop.Enabled=shutdownButton.Enabled;
         string unavailable=row==null?"Выбери виртуальную машину.":Busy?"Дождись завершения операции.":!fresh?"Дождись подтверждения текущего состояния.":vmState=="recovery-required"?"Сначала проверь незавершённые операции снимков.":running?"Машина уже запущена.":"Запуск недоступен в текущем состоянии.";
         startButton.AccessibleDescription=startButton.Enabled?(vmState=="error"?"Повторный запуск после предупреждения и проверки.":"Запустить виртуальную машину."):unavailable;actionTips.SetToolTip(startButton,startButton.AccessibleDescription);
         ((PolarButton)pauseButton).Primary=vmState=="paused";pauseButton.ForeColor=vmState=="paused"?Theme.OnAccent:Theme.Text;pauseButton.Text=vmState=="paused"?"Продолжить":"Приостановить";((PolarButton)pauseButton).IconName=vmState=="paused"?"play":"pause";
@@ -660,6 +662,7 @@ sealed partial class MainWindow : SmoothForm {
     }
     public void StartVm(string name,object snapshot=null,bool quick=false) {
         if(name==null||Backend==null||Busy||modeSaving||modeUnconfirmed)return;
+        if(snapshot==null&&(State(name)=="running"||State(name)=="paused")){OpenRunning(name);return;}
         if(!quick&&snapshot==null && mode=="snapshot"){Snapshots(name,true);return;}
         if(!quick&&State(name)=="error"&&MessageBox.Show(this,"Последний запуск QEMU завершился с ошибкой. Проверь журнал перед повтором. Продолжить?","Повторный запуск · "+name,MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
         object data=J.V(Row(name),"data");string boot=String.IsNullOrEmpty(J.S(data,"disk_path",J.S(data,"kind")=="disk"?J.S(data,"path"):""))?"iso":"disk";
@@ -753,7 +756,7 @@ sealed partial class MainWindow : SmoothForm {
         if(modeSaving){args.Cancel=true;footer.Text="Сохраняем режим запуска…";return;}
         var snapshots=snapshotPage.Tool as SnapshotCatalogView;
         if(Busy||this.running.Busy.Count>0||SnapshotJobs>0||StandJobs>0||snapshots!=null&&snapshots.WriteBusy||bootSnapshots!=null&&!bootSnapshots.IsDisposed&&bootSnapshots.View.WriteBusy){args.Cancel=true;if(!Program.TestMode)MessageBox.Show(this,"Дождись завершения операции. Для стенда можно отменить будущие этапы в окне его состояния, затем закрыть менеджер.","VM Manager");return;}
-        bool running=this.running.Rows.Count>0||requestedVm!=null||rows.Any(row=>State(J.S(row,"name"))!="stopped"&&State(J.S(row,"name"))!="error");
+        bool running=this.running.Rows.Count>0||requests.Count>0||rows.Any(row=>State(J.S(row,"name"))!="stopped"&&State(J.S(row,"name"))!="error");
         if(!Program.TestMode && !closing && running && MessageBox.Show(this,"Закрыть менеджер? Работающие VM продолжат работу. Если статус неизвестен, VM также может быть запущена.","Закрытие менеджера",MessageBoxButtons.YesNo,MessageBoxIcon.Information)!=DialogResult.Yes){args.Cancel=true;return;}
         closing=true;timer.Stop();CancelReads();foreach(var window in logs.Values.ToArray())window.CloseImmediately();if(Backend!=null)Backend.Dispose();
     }

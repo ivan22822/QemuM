@@ -70,7 +70,7 @@ static class MenuTests {
                 trigger.Trigger();Application.DoEvents();
                 var cardMenu=(ContextMenuStrip)typeof(MainWindow).GetField("libraryActionMenu",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);
                 var cardItems=cardMenu.Items.Cast<ToolStripItem>().Select(item=>item.Text).ToArray();
-                Check(cardMenu.Visible&&cardItems.Contains("Параметры…")&&cardItems.Contains("Удалить VM")&&cardItems.All(text=>text.IndexOf("Запуст",StringComparison.OrdinalIgnoreCase)<0),"machine card three-dots menu exposes management actions without launch");
+                Check(cardMenu.Visible&&cardItems.SequenceEqual(new[]{"Восстановить ВМ из ZIP","Экспортировать ВМ в ZIP","Диагностика VM","Удалить VM"}),"machine card three-dots menu exposes management actions without launch");
                 cardMenu.Close();Application.DoEvents();
                 var mode=(LaunchModeSelector)typeof(MainWindow).GetField("launchMode",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);
                 var choices=new Button[]{mode};

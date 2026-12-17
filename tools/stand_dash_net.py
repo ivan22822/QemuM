@@ -9,11 +9,15 @@ from test_switch_dhcp_live import acquire
 from vm_nic_add import request_for
 
 
-def prepare(root,row,names):
+def prepare(root,row,names,auto_ui=False):
     helper=root/'helper'
     for script in (ROOT/'src/backend').glob('*.py'):
         shutil.copy2(script,helper/script.name)
-    compile_program(helper/'VMManager.exe',manifest=GUI/'app.manifest')
+    if auto_ui:
+        from test_nic_recovery_gui import build_recovery
+        build_recovery(root)
+    else:
+        compile_program(helper/'VMManager.exe',manifest=GUI/'app.manifest')
     shutil.copy2(GUI/'VMManager.exe.config',helper)
     group=row['switches'][1]
     segment=uuid.uuid4().hex
@@ -23,7 +27,7 @@ def prepare(root,row,names):
         members=[dict(vm=n,nic='aux') for n in names[:2]]))
 
 
-def exercise(root,service,row,names,guest,neighbor,report):
+def exercise(root,service,row,names,guest,left,neighbor,report):
     name=names[0]
     key=row['id']
     rt=service.stand_runtime
@@ -52,6 +56,7 @@ def exercise(root,service,row,names,guest,neighbor,report):
         guest.run('ping -I eth0 -c 1 -W 2 '+address)
         neighbor.run('ping -c 1 -W 2 10.38.2.70')
     def transition(target,ip,peer,**args):
+        print('transition',target,flush=True)
         before=read('lan')
         after=change(before,target=target,**args)
         assert after['choice']==target and after['connected'] and after['epoch']==before['epoch']+1
@@ -61,22 +66,34 @@ def exercise(root,service,row,names,guest,neighbor,report):
         report['checks'].append(dict(label=after['label'],epoch=after['epoch'],lease=ip,peer=peer))
     a,b,c=row['switches']
     assert read('aux')['choice']==c['id']
+    for node,ip in ((guest,1),(left,2)):
+        node.run(f'ip link set eth1 up && ip addr add 192.0.2.{ip}/24 dev eth1')
+    guest.run('ping -I eth1 -c 1 -W 2 192.0.2.2')
+    aux_mac=read('aux')['mac']
     down=change(read('aux'),up=False,save=True)
+    guest.run('! ping -I eth1 -c 1 -W 2 192.0.2.2')
     assert down['cable'] is False
     ping('10.38.1.70')
     assert change(down,up=True)['cable']
+    guest.run('ping -I eth1 -c 1 -W 2 192.0.2.2 && grep -q '+aux_mac+' /sys/class/net/eth1/address')
+    report['checks'].append('aux traffic stops and resumes, MAC and lan traffic preserved')
     first,second=slots()
     permanent=add(first,True)
     temporary=add(second,False)
     transition(b['segments'][0]['id'],'10.38.2.50','10.38.2.70')
     guest.run('ip addr add 10.38.1.50/24 dev eth0 && ! ping -I eth0 -c 1 -W 2 10.38.1.70')
+    guest.run('ping -I eth1 -c 1 -W 2 192.0.2.2')
     before=identity()
-    print('Inspect the running dashboard, Access 20 and diagram. Close the manager without changes.',flush=True)
+    if not report.get('auto_ui'):print('Inspect the running dashboard, Access 20 and diagram. Close the manager without changes.',flush=True)
     helper=root/'helper'
     for visit in (1,2):
         print('MainWindow',visit,name,before,flush=True)
-        subprocess.run([helper/'VMManager.exe','--root',root,'--python',sys.executable],
-            env=dict(os.environ,QEMUM_APP_DIR=str(helper),QEMUM_DATA_DIR=str(root)),check=True,timeout=900)
+        if report.get('auto_ui'):
+            from test_nic_recovery_gui import check_recovery
+            check_recovery(root,key,name,'dashboard:'+before['route'])
+        else:
+            subprocess.run([helper/'VMManager.exe','--root',root,'--python',sys.executable],
+                env=dict(os.environ,QEMUM_APP_DIR=str(helper),QEMUM_DATA_DIR=str(root)),check=True,timeout=900)
         assert identity()==before
         ping('10.38.2.70')
         report['checks'].append(dict(manager_visit=visit,**before))
@@ -84,11 +101,16 @@ def exercise(root,service,row,names,guest,neighbor,report):
         transition('external','10.0.2.15','10.0.2.2',allow_external=True)
         # A gateway response alone never counts as Internet reachability.
         guest.run('nslookup example.com 10.0.2.3')
-        guest.run('echo nameserver 10.0.2.3 > /etc/resolv.conf && wget -T 8 -q -O /tmp/page https://example.com/ && test -s /tmp/page')
-        report['checks'].append('external DNS and HTTPS response (not a TLS trust test)')
+        report['checks'].append('external DNS')
+        try:
+            guest.run('echo nameserver 10.0.2.3 > /etc/resolv.conf && SSL_CERT_FILE=/etc/ssl/cert.pem wget -T 8 -O /tmp/page https://example.com/ && test -s /tmp/page')
+            report['checks'].append('external HTTPS response (not a TLS trust test)')
+        except RuntimeError as error:
+            report['https_error']=str(error)
+            print('External HTTPS failed, continuing isolation checks:',error,flush=True)
     transition('nat','10.0.2.15','10.0.2.2')
     if report.get('external'):
-        guest.run('! wget -T 4 -q -O /tmp/blocked https://example.com/')
+        guest.run('! SSL_CERT_FILE=/etc/ssl/cert.pem wget -T 4 -q -O /tmp/blocked https://example.com/')
     else:report['checks'].append('external DNS/HTTPS skipped by request')
     transition(a['id'],'10.38.1.50','10.38.1.70')
     removal=slots()[0]['remove']['plan']

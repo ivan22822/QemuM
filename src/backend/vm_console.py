@@ -322,7 +322,7 @@ class VMConsole:
             return compact[:height]
         return lines[:height]
 
-    def run(self, launch_command=None):
+    def run(self, launch_command=None, nic_plan=None):
         log = None
         worker = None
         exited = False
@@ -338,6 +338,10 @@ class VMConsole:
                     flags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
                     self.process = subprocess.Popen(launch_command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, shell=False, creationflags=flags)
                     self.message = 'VM started. Connecting to QMP...'
+                    if nic_plan:
+                        from vm_live_nic import register
+                        try:register(nic_plan,self.process)
+                        except (OSError,ValueError) as error:self.message='NIC controls unavailable: '+str(error)
                 else:
                     attached_watcher = self.watcher_factory(self.port)
                     self.process = attached_watcher

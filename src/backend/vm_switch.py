@@ -16,11 +16,16 @@ class SwitchError(ValueError):
     def __init__(self,message,category='helper-unavailable'):
         super().__init__(message);self.category=category if category in ('helper-unavailable','helper-start','port-unavailable','permission','identity','protocol','connection') else 'helper-unavailable'
 
-def alive(record):
-    try:watcher=ProcessWatcher(record['pid'])
+def _watch(record):
+    try:return ProcessWatcher(record['pid'])
     except OSError as error:
-        if getattr(error,'winerror',None)==87:return False
+        if getattr(error,'winerror',None)==87:return None
         raise SwitchError('Не удалось проверить владельца коммутатора.') from error
+
+
+def alive(record):
+    watcher=_watch(record)
+    if watcher is None:return False
     try:return watcher.creation_time==record['created'] and watcher.poll() is None
     finally:watcher.close()
 
@@ -112,16 +117,26 @@ class Manager:
     def check(self,record):
         if not isinstance(record,dict) or record.get('pending') or type(record.get('pid')) is not int or type(record.get('created')) is not int:raise SwitchError('Неподтверждённый запуск коммутатора; нужна сверка процессов.')
         if record.get('protocol')!=1 or record.get('pipe')!=self.pipe_prefix+identifier(record.get('run_id')):raise SwitchError('Повреждён журнал коммутатора.')
-        if not alive(record):return False
-        self.safe(self.helper)
-        if str(self.helper.resolve()).casefold()!=str(record.get('executable','')).casefold() or hashlib.sha256(self.helper.read_bytes()).hexdigest()!=record.get('sha256'):raise SwitchError('Исполняемый файл коммутатора изменился.')
-        watcher=ProcessWatcher(record['pid'])
+        # A relay may exit between the liveness and executable checks.
+        # Keep the same process handle throughout, including the final poll.
+        watcher=_watch(record)
+        if watcher is None:return False
         try:
-            api=watcher.kernel;api.QueryFullProcessImageNameW.argtypes=[W.HANDLE,W.DWORD,W.LPWSTR,ctypes.POINTER(W.DWORD)]
-            buf=ctypes.create_unicode_buffer(32768);size=W.DWORD(len(buf))
-            if watcher.creation_time!=record['created'] or not api.QueryFullProcessImageNameW(watcher.handle,0,buf,ctypes.byref(size)) or Path(buf.value).resolve()!=self.helper.resolve():raise SwitchError('Не подтверждён исполняемый процесс коммутатора.')
+            if watcher.creation_time!=record['created'] or watcher.poll() is not None:return False
+            self.safe(self.helper)
+            helper=self.helper.resolve()
+            if str(helper).casefold()!=str(record.get('executable','')).casefold() or hashlib.sha256(self.helper.read_bytes()).hexdigest()!=record.get('sha256'):
+                raise SwitchError('Исполняемый файл коммутатора изменился.')
+            api=watcher.kernel
+            api.QueryFullProcessImageNameW.argtypes=[W.HANDLE,W.DWORD,W.LPWSTR,ctypes.POINTER(W.DWORD)]
+            buf=ctypes.create_unicode_buffer(32768)
+            size=W.DWORD(len(buf))
+            known=api.QueryFullProcessImageNameW(watcher.handle,0,buf,ctypes.byref(size))
+            if watcher.poll() is not None:return False
+            if not known or Path(buf.value).resolve()!=helper:
+                raise SwitchError('Не подтверждён исполняемый процесс коммутатора.')
+            return True
         finally:watcher.close()
-        return True
     def status(self,record):
         if not self.check(record):raise SwitchError('Коммутатор остановлен. Сначала выключи участников сети.')
         state=pipe_call(record,dict(action='status'))

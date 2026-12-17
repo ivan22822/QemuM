@@ -86,7 +86,7 @@ def prepare_qmp_port(name, data, original, stopped):
         return dict(data, qmp_port=port), path.read_bytes(), port, backup
     raise ValueError('Не найден доступный локальный QMP-порт. VM не запущена; параметры не изменены.')
 
-def qmp_command(name, port, command, arguments=None, timeout=3.0, *, unplug_event=False):
+def qmp_command(name, port, command, arguments=None, timeout=3.0, *, unplug_event=False, owner=None):
     """Negotiate QMP and verify the VM identity before sending a command."""
     deadline = time.monotonic() + timeout
     pending = bytearray()
@@ -157,6 +157,14 @@ def qmp_command(name, port, command, arguments=None, timeout=3.0, *, unplug_even
         identity = execute('query-name')
         if not isinstance(identity, dict) or identity.get('name') != name:
             raise ValueError('QMP VM name does not match {}: {}'.format(name, identity))
+        if owner is not None:
+            from vm_runtime import watch_qmp_process
+            watcher=watch_qmp_process(port)
+            try:
+                if watcher.pid!=owner['pid'] or watcher.creation_time!=owner['created'] or watcher.poll() is not None:
+                    raise ValueError('Процесс QEMU изменился.')
+                return execute(command, arguments)
+            finally:watcher.close()
         return execute(command, arguments)
 
 def query_qmp_status(name, port, timeout=3.0):
@@ -337,7 +345,7 @@ def vbox_drive(path, fmt, bus, port, unit, index):
             '-device','ide-hd,drive='+identifier+',bus=ide.'+str(port)+',unit='+str(unit)]
 
 
-def build_args(name, data, boot=None, accelerator=None, runtime_media=None):
+def build_args(name, data, boot=None, accelerator=None, runtime_media=None, managed_network=None):
     validate_extra_args(data)
     validate_profile(data)
     accelerator = accelerator or initial_accelerator(data)
@@ -373,7 +381,7 @@ def build_args(name, data, boot=None, accelerator=None, runtime_media=None):
             args += ['-drive', 'file=' + disk + ',format=' + disk_format(data) + ',if=ide,index=0']
         else:
             args += ['-drive', 'file=' + disk + ',format=' + disk_format(data) + ',if=virtio']
-    args += network_args(data)
+    args += network_args(data) if managed_network is None else managed_network
     if data.get('guest_agent_enabled'):
         agent_port=data.get('guest_agent_port')
         if type(agent_port) is not int or not 1024<=agent_port<=65535 or agent_port==port:
@@ -464,8 +472,10 @@ def _launch(name, boot=None, iso_override=None, prepared_data=None):
         notice('Недоступный QMP-порт заменён на {}. Копия: {}'.format(port, backup))
     data['_runtime_accelerator'] = accelerator
     runtime_media = prepare_runtime_media(ROOT.parent, name, data)
-    command = [exe] + build_args(name, data, boot, accelerator=accelerator, runtime_media=runtime_media)
-    return VMConsole(name, data, port, qmp_command, query_qmp_status).run(command)
+    from vm_live_nic import cold
+    managed,plan=cold(ROOT.parent,name,load(name),data)
+    command = [exe] + build_args(name, data, boot, accelerator=accelerator, runtime_media=runtime_media,managed_network=managed)
+    return VMConsole(name, data, port, qmp_command, query_qmp_status).run(command,nic_plan=plan)
 
 def expand_path(value):
     return Path(os.path.expandvars(value.strip().strip('"'))).expanduser().resolve()

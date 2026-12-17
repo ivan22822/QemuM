@@ -53,7 +53,8 @@ sealed class HotRelayNat : IDisposable {
             BitConverter.GetBytes(0x2000).CopyTo(limits,16);
             if(IntPtr.Size!=8||job==IntPtr.Zero||!SetInformationJobObject(job,9,limits,limits.Length))
                 throw new IOException("nat-job-unavailable");
-            string args="-no-user-config -machine none -nodefaults -display none -monitor none -serial none"+
+            // No guest CPU or RAM workload. Keep both helpers affordable during a NAT handover.
+            string args="-name qemum-nat-"+operation.ToString("N")+" -no-user-config -machine none -accel tcg,tb-size=4 -m 16M -nodefaults -display none -monitor none -serial none"+
                 " -netdev "+user+" -netdev hubport,id=router,hubid=0,netdev=nat"+
                 " -netdev socket,id=tcp,listen=127.0.0.1:"+port+" -netdev hubport,id=edge,hubid=0,netdev=tcp";
             child=Process.Start(new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(exe)});
@@ -61,6 +62,7 @@ sealed class HotRelayNat : IDisposable {
             Target=new HotRelayTarget(operation,"nat",port,child.Id,child.StartTime.ToUniversalTime().ToFileTimeUtc());
         }catch{Dispose();throw;}
     }
+    internal bool Exited { get { return child==null||child.HasExited; } }
     public void Dispose(){
         if(job!=IntPtr.Zero){CloseHandle(job);job=IntPtr.Zero;}
         if(child!=null){

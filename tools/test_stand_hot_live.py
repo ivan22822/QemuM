@@ -1,5 +1,6 @@
 """Disposable end-to-end Windows hot switch run through QemuM's stand RPCs."""
 import argparse
+import os
 from contextlib import ExitStack
 import gzip
 import hashlib
@@ -55,17 +56,45 @@ class Serial:
         return self.wait(token+':0')
 
 
+def https_overlay(iso):
+    """Only take the TLS helper and its dependencies from the pinned test ISO."""
+    import io
+    import tarfile
+    files={
+        'ca-certificates-bundle-20261020-r0':'etc/ssl/certs/ca-certificates.crt',
+        'ssl_client-1.37.0-r31':'usr/bin/ssl_client',
+        'musl-1.2.6-r3':'lib/ld-musl-x86_64.so.1',
+        'libssl3-3.5.9-r0':'usr/lib/libssl.so.3',
+        'libcrypto3-3.5.9-r0':'usr/lib/libcrypto.so.3',
+    }
+    overlay=b''
+    for package,member in files.items():
+        raw=subprocess.check_output(['tar','-xOf',str(iso),'apks/x86_64/'+package+'.apk'])
+        with tarfile.open(fileobj=io.BytesIO(raw),ignore_zeros=True) as apk:
+            data=apk.extractfile(member).read()
+            if package.startswith('ca-certificates'):
+                if b'BEGIN CERTIFICATE' not in data:raise ValueError(member)
+                overlay+=cpio_file('etc/ssl',b'',0o040755)+cpio_file('etc/ssl/cert.pem',data,0o100644)
+                continue
+            if not data.startswith(b'\x7fELF'):raise ValueError(member)
+            overlay+=cpio_file('bin/ssl_client' if package.startswith('ssl_client') else
+                               'lib/'+Path(member).name,data)
+    return overlay
+
+
 def run(root,report,live):
-    image=(Path.home()/'Downloads/alpine-virt-3.24.3-x86_64.iso').read_bytes()
+    iso=Path(os.environ.get('QEMUM_TEST_ISO',Path.home()/'Downloads/alpine-virt-3.24.3-x86_64.iso'))
+    image=iso.read_bytes()
     if hashlib.sha256(image).hexdigest()!=SHA:raise ValueError('Alpine ISO checksum mismatch')
     boot=iso_boot(image)
-    overlay=cpio_file('init',INIT)+cpio_file('qemum-lease',LEASE_SCRIPT)+cpio_file('TRAILER!!!',b'',0)
+    overlay=https_overlay(iso) if report.get('external') else b''
+    overlay+=cpio_file('init',INIT)+cpio_file('qemum-lease',LEASE_SCRIPT)+cpio_file('TRAILER!!!',b'',0)
     (root/'kernel').write_bytes(boot['vmlinuz-virt'])
     (root/'initrd').write_bytes(boot['initramfs-virt']+gzip.compress(overlay,mtime=0))
     (root/'modloop').write_bytes(boot['modloop-virt'])
     subprocess.run(['qemu-img','convert','-f','raw','-O','qcow2',str(root/'modloop'),str(root/'base.qcow2')],check=True)
     compile_switch(root/'helper')
-    if report.get('recovery_gui') or report.get('route_gui'):
+    if report.get('recovery_gui') or report.get('route_gui') or 'T08' in report.get('nic_cases',[]):
         from test_nic_recovery_gui import build_recovery, check_recovery
         build_recovery(root)
     if report.get('faults'):
@@ -105,7 +134,7 @@ def run(root,report,live):
                           pool_start=prefix+'10',pool_end=prefix+'19',reservations=[dict(mac=MAC,ip=prefix+'50')])))
         if report.get('dash_net'):
             from stand_dash_net import prepare
-            prepare(root,row,names)
+            prepare(root,row,names,report.get("auto_ui"))
         row=Store(root).save(row,0)
         a,b=[g['id'] for g in row['switches'][:2]]
         rpc=dict(id=row['id'],revision=row['revision'])
@@ -121,7 +150,7 @@ def run(root,report,live):
         def finish(plan):
             service.stand_execute(dict(plan_id=plan['id'],confirm=plan['id']))
             job=service.stand_runtime.jobs[plan['id']]
-            job['thread'].join(150)
+            job['thread'].join(300)
             status=service.stand_status(dict(operation_id=plan['id']))
             if status['state']!='completed':raise RuntimeError(str(status))
         try:
@@ -152,7 +181,7 @@ def run(root,report,live):
             if report.get('dash_net'):
                 from stand_dash_net import exercise
                 snapshot=(root/'machines'/(names[0]+'.json')).read_bytes()
-                permanent,temporary=exercise(root,service,row,names,guest,neighbor,report)
+                permanent,temporary=exercise(root,service,row,names,guest,left,neighbor,report)
             elif report.get('nic_cases'):
                 from stand_nic_cases import run_cases
                 old_request=run_cases(root,service,rpc,names,guest,right,initial,guest_identity,report)
@@ -291,6 +320,7 @@ def run(root,report,live):
                 assert not list((root/'stand-runtime/active').glob('*.lock'))
                 report['checks'].append('NAT exited and active markers cleared')
             report['checks'].append('shutdown')
+            if report.get('https_error'):raise AssertionError(report['https_error'])
             report['passed']=True
         finally:
             service.stand_runtime.close()
@@ -316,8 +346,10 @@ if __name__=='__main__':
     from stand_nic_cases import CASES
     parser.add_argument('--nic-cases',nargs='+',choices=CASES,help='selected 5B acceptance cases on one temporary stand')
     parser.add_argument('--dash-net',action='store_true',help='interactive build 9 delta, opens MainWindow twice')
+    parser.add_argument('--auto-ui',action='store_true',help='verify dashboard in two isolated MainWindow processes with --dash-net')
     parser.add_argument('--external',action='store_true',help='explicitly allow outbound DNS/HTTPS in --dash-net')
     args=parser.parse_args()
+    if args.auto_ui and not args.dash_net:parser.error('--auto-ui requires --dash-net')
     if args.external and not args.dash_net:parser.error('--external requires --dash-net')
     if args.dash_net and (not args.live or args.faults or args.nic or args.remove or args.nic_cases or args.recovery_gui):
         parser.error('use --live --dash-net separately')
@@ -333,12 +365,15 @@ if __name__=='__main__':
     if args.remove:args.nic=True
     if args.nic and args.faults:parser.error('choose one test')
     if not __debug__:parser.error('Assertions must be enabled')
-    folder=Path('C:/workspace/qemum-5b' if args.nic else 'C:/workspace/qemum-4b')/uuid.uuid4().hex
-    if args.dash_net:folder=Path(tempfile.mkdtemp(prefix='qemum-dash-')).resolve()
-    else:folder.mkdir(parents=True)
+    if os.environ.get('QEMUM_TEST_DIR'):
+        folder=Path(tempfile.mkdtemp(prefix='qemum-live-',dir=os.environ['QEMUM_TEST_DIR'])).resolve()
+    else:
+        folder=Path('C:/workspace/qemum-5b' if args.nic else 'C:/workspace/qemum-4b')/uuid.uuid4().hex
+        if args.dash_net:folder=Path(tempfile.mkdtemp(prefix='qemum-dash-')).resolve()
+        else:folder.mkdir(parents=True)
     report=dict(passed=False,checks=[],route_gui=args.route_gui,live=args.live,faults=args.faults,nic=args.nic,remove=args.remove,recovery_gui=args.recovery_gui,nic_cases=list(dict.fromkeys(args.nic_cases or [])))
     if args.dash_net:
-        report.update(dash_net=True,external=args.external)
+        report.update(dash_net=True,external=args.external,auto_ui=args.auto_ui)
         print(folder,flush=True)
     try:
         with tempfile.TemporaryDirectory(dir=folder) as temp:run(Path(temp),report,args.live)

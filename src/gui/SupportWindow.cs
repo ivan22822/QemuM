@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 static class AlphaIntegration {
-    public const string Version="0.1.0-alpha.8";
+    public const string Version="0.2.0";
     public const string Issues="https://github.com/ivan22822/QemuM/issues/new/choose";
     public static string AppRoot(string fallback) { return Environment.GetEnvironmentVariable("QEMUM_APP_DIR") ?? fallback; }
     public static void OpenIssues() { Process.Start(new ProcessStartInfo(Issues){UseShellExecute=true}); }
@@ -147,7 +147,7 @@ sealed class FaqWindow : MotionDialog {
         new FaqEntry("Стенды","Почему слушатель должен запускаться первым?","Одна машина сначала открывает соединение, другая подключается к ней. QemuM проверяет, что соединение открыл именно нужный процесс QEMU. Программа не подменяет эту проверку фиксированной паузой. Если порядок неверен, сохранение отклоняется с объяснением; скрытой перестановки нет."),
         new FaqEntry("Стенды","Назначаются ли IP и DHCP автоматически?","Нет. Связь соединяет сетевые адаптеры, но адреса, DHCP, маршруты и правила гостевого firewall настраиваются внутри ОС. Несколько пар связей не являются одним общим коммутатором. Если QEMU запущен, это ещё не доказывает IP-связность гостей."),
         new FaqEntry("Стенды","Что означают готовность и задержка?","Задержка — пауза перед запуском, а не гарантия загрузки ОС. «Процесс создан» дополнительно проверяет владельца QMP. «QMP готов» подтверждает QEMU, но не рабочий стол или вход в ОС. TCP-проверка ждёт доступный сервис на 127.0.0.1, например явный проброс SSH-порта. Guest Agent для неё не нужен; пароли и команды гостя не сохраняются."),
-        new FaqEntry("Стенды","Как отменить, продолжить или восстановиться после сбоя?","План открывается во вкладке «Запуск» карточки стенда: проверь его и подтверди или отмени там же. Во вкладке «Журнал» нажми «Отменить будущие этапы». Работающие VM остаются. После сбоя открой «Проверить после сбоя»: программа сверит QMP, PID и время создания процессов без автоматического запуска. Затем сформируй новый план. Уже подтверждённые участники не запускаются повторно. Неизвестный процесс не присваивается стенду по одному имени или PID."),
+        new FaqEntry("Стенды","Как отменить, продолжить или восстановиться после сбоя?","План открывается во вкладке «Запуск и план» карточки стенда: проверь его и подтверди или отмени там же. Во вкладке «Журнал» нажми «Отменить будущие этапы». Работающие VM остаются. После сбоя выбери «Запуск и план» → «Сверить состояние»: программа сверит QMP, PID и время создания процессов без автоматического запуска. Затем сформируй новый план. Уже подтверждённые участники не запускаются повторно. Неизвестный процесс не присваивается стенду по одному имени или PID."),
         new FaqEntry("Стенды","Чем отличаются выключение и удаление папки?","«Выключить стенд» отправляет гостям штатный запрос в обратном порядке и ждёт завершения до тайм-аута. Принудительная остановка QEMU — отдельное подтверждаемое действие. Ранее работавшие VM по умолчанию исключены из остановки. Удаление папки убирает только определение; VM, диски и журнал сохраняются, процессы продолжают работать."),
         new FaqEntry("Стенды","Копия стенда копирует диски и снимки?","Нет. Дублирование копирует только ссылки и настройки стенда. Обе папки используют те же VM; одновременная работа с разной сетью отклоняется. Снимок отдельной VM не является согласованным снимком всего стенда. Одновременное сохранение нескольких гостей требует отдельного механизма."),
         new FaqEntry("Стенды","Как передать отчёт и обновить приложение?","«Экспорт отчёта» показывает JSON перед сохранением. Имена заменяются, диски, RAM, дампы, конфигурации и гостевые документы не собираются. Проверь текст перед ручной передачей: автоматической отправки нет. Отказ QEMU, kernel panic и ожидание сети внутри ОС различаются; один статус QMP не определяет причину. Перед обновлением заверши или отмени операции стендов и закрой менеджер. Определения и журнал находятся в пользовательских данных отдельно от кода."),
@@ -196,14 +196,15 @@ sealed class FaqWindow : MotionDialog {
     readonly ThemedList questions=new FaqQuestionList();
     readonly ThemedEditor answer=Theme.Editor();
     readonly Label count=Theme.Label("",10,Theme.Muted);
-    public FaqWindow(){
+    public FaqWindow():this(null){}
+    public FaqWindow(string topic){
         Text="FAQ · QemuM";Theme.Form(this,1080,760);MinimumSize=new Size(800,580);
         search.AccessibleName="Поиск по вопросам и ответам FAQ";search.Placeholder="Поиск по справке";search.SearchIcon=true;
         category.AccessibleName="Тема FAQ";questions.AccessibleName="Вопросы FAQ";answer.AccessibleName="Ответ на выбранный вопрос";
         var content=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=Theme.ContentInset};
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));content.RowStyles.Add(new RowStyle(SizeType.Absolute,54));content.RowStyles.Add(new RowStyle(SizeType.AutoSize));content.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         var toolbar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=Padding.Empty};toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,65));toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,35));search.Margin=new Padding(0,0,12,12);category.Margin=new Padding(0,0,0,12);toolbar.Controls.Add(search,0,0);toolbar.Controls.Add(category,1,0);content.Controls.Add(toolbar,0,0);content.Controls.Add(count,0,1);
-        category.Items.Add("Все темы");foreach(string item in Entries.Select(entry=>entry.Category).Distinct())category.Items.Add(item);category.SelectedIndex=0;
+        category.Items.Add("Все темы");foreach(string item in Entries.Select(entry=>entry.Category).Distinct())category.Items.Add(item);category.SelectedIndex=topic==null?0:Math.Max(0,category.Items.IndexOf(topic));
         var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,Margin=new Padding(0,12,0,0)};body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,40));body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,60));questions.Dock=DockStyle.Fill;questions.Margin=new Padding(0,0,16,0);answer.ReadOnly=true;body.Controls.Add(questions,0,0);body.Controls.Add(answer,1,0);content.Controls.Add(body,0,2);
         var buttons=Theme.Flow();var close=Theme.Button("Закрыть",Close);buttons.Controls.Add(close);CancelButton=close;
         Theme.AuxiliaryDialog(this,content,buttons,"Ответы на вопросы","Поиск по вопросам и ответам · работает без интернета","СПРАВКА");

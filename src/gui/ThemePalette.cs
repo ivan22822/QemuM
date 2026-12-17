@@ -39,6 +39,8 @@ static partial class Theme {
     public static Color Text {get{return TextRole.Value;}}
     static readonly Role MutedRole=new Role("Muted","#524C44","#B6B6B6",()=>SystemColors.WindowText);
     public static Color Muted {get{return MutedRole.Value;}}
+    static readonly Role DashboardDetailRole=new Role("DashboardDetail","#38332D","#B7B7B7",()=>SystemColors.WindowText);
+    public static Color DashboardDetail {get{return DashboardDetailRole.Value;}}
     static readonly Role DisabledRole=new Role("Disabled","#544D43","#A6A6A6",()=>SystemColors.GrayText);
     public static Color Disabled {get{return DisabledRole.Value;}}
     static readonly Role AccentRole=new Role("Accent","#FA3900","#FF5722",()=>SystemColors.Highlight);
@@ -82,12 +84,12 @@ static partial class Theme {
     public static Color Overlay {get{return HighContrast?Color.Transparent:IsDark?Color.FromArgb(112,0,0,0):Color.FromArgb(0x49,0x1c,0x18,0x13);}}
 
     static ThemeMode ReadMode(string preferencePath) {
-        ThemeMode initial=ThemeMode.Light;
+        ThemeMode initial=ThemeMode.System;
         try {
             var file=new FileInfo(preferencePath);
             if(file.Exists && file.Length<=64 && (file.Attributes&FileAttributes.ReparsePoint)==0){
                 string value=System.IO.File.ReadAllText(file.FullName).Trim();
-                if(value=="System")initial=ThemeMode.System;
+                if(value=="Light")initial=ThemeMode.Light;
                 else if(value=="Dark")initial=ThemeMode.Dark;
             }
         } catch(IOException){} catch(UnauthorizedAccessException){} catch(System.Security.SecurityException){}

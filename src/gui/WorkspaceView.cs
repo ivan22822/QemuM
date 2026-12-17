@@ -700,9 +700,40 @@ sealed class WorkspaceTabs : UserControl,IThemeAware {
     public void RefreshTheme(){
         foreach(var button in navigation.Controls.OfType<Button>())StyleTab(button);
     }
-    void UpdateNavigationHeight(){int width=Math.Max(150,ClientSize.Width),line=0,rows=1,lineHeight=(int)Math.Ceiling(navigationLineHeight*scale);
+    sealed class InfoButton : PolarButton {
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;
+            g.Clear(Theme.Bg);
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            float unit=Math.Min(Width*.75F,Height)/36F,x=Width/2F,y=Height/2F-5*unit;
+            Color color=Hovered||Focused?Theme.Accent:Theme.Muted;
+            using(var pen=new Pen(color,1.7F*unit))
+            using(var dot=new SolidBrush(color)){
+                g.DrawEllipse(pen,x-9*unit,y-9*unit,18*unit,18*unit);
+                g.FillEllipse(dot,x-1.2F*unit,y-5*unit,2.4F*unit,2.4F*unit);
+                g.DrawLine(pen,x,y-unit,x,y+5*unit);
+            }
+            if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
+        }
+    }
+    InfoButton help;
+    BufferedPanel helpRow;
+    public void AddHelp(Action open){
+        help=new InfoButton{AccessibleName="Справка о стендах",TabIndex=1};
+        help.Click+=(s,e)=>open();
+        helpRow=new BufferedPanel{Dock=DockStyle.Top,BackColor=Theme.Bg};
+        navigation.Dock=DockStyle.Fill;
+        help.Dock=DockStyle.Right;
+        helpRow.Controls.Add(navigation);helpRow.Controls.Add(help);
+        Controls.Add(helpRow);UpdateNavigationHeight();
+    }
+    void UpdateNavigationHeight(){
+        int reserved=help==null?0:(int)Math.Round(48*scale);
+        if(help!=null)help.Width=reserved;
+        int width=Math.Max(150,ClientSize.Width-reserved),line=0,rows=1,lineHeight=(int)Math.Ceiling(navigationLineHeight*scale);
         foreach(Control item in navigation.Controls){var preferred=item.PreferredSize;int needed=preferred.Width+item.Margin.Horizontal;if(line>0&&line+needed>width){rows++;line=0;}line+=needed;lineHeight=Math.Max(lineHeight,preferred.Height+item.Margin.Vertical);}
-        int height=rows*lineHeight;if(navigation.Height!=height)navigation.Height=height;
+        var bar=helpRow??(Control)navigation;
+        int height=rows*lineHeight;if(bar.Height!=height)bar.Height=height;
     }
     public void NetworkPresentation(){navigationLineHeight=46;tabSize=10;UpdateTabFont();body.Padding=new Padding(0,17,0,0);foreach(var button in buttons){button.Margin=new Padding(0,0,(int)(12*scale),0);button.Padding=new Padding((int)(3*scale),0,(int)(3*scale),(int)(4*scale));}UpdateNavigationHeight();}
     public void FitAuxiliaryNavigation(){tabSize=9.5F;UpdateTabFont();foreach(var button in buttons){button.Margin=new Padding(0,0,(int)(16*scale),0);button.Padding=new Padding(0,0,0,(int)(11*scale));}UpdateNavigationHeight();}

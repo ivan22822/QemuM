@@ -21,9 +21,12 @@ def preparation(choice,row,configs,*,dedicated=False):
             and len(group['members'])<64 and (dedicated or all(e['vm']!=name for e in group['members'])),
             'Нужен отдельный коммутатор без VLAN со свободным портом.')
     data=configs[name]
-    require(data.get('launch_profile')=='tcg','Для подготовки NIC выбери профиль TCG.')
-    require(any(n.get('model')=='virtio-net-pci' and n.get('mac')
-                for n in data.get('network_adapters') or []),'Нужна основная VirtIO-карта с MAC.')
+    from vm_profiles import PROFILES
+    from vm_live_nic import MODELS
+    require(data.get('launch_profile','whpx') in PROFILES,'Неизвестный профиль запуска.')
+    require((data.get('vbox_controller') or [data.get('disk_bus')])[0]!='ide','Для отдельного порта PCIe нужна машина q35.')
+    require(any(n.get('model','virtio-net-pci') in MODELS and n.get('mac')
+                for n in data.get('network_adapters') or []),'Нужна поддерживаемая карта с MAC.')
     extras=data.get('extra_args',[])
     allowed={'-display','-monitor','-serial','-kernel','-initrd','-append'}
     require(len(extras)%2==0 and all(flag in allowed for flag in extras[::2]),

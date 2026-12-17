@@ -29,6 +29,13 @@ static class EditLayoutTests {
    Check(!All(stage).OfType<Label>().Any(l=>l.Visible&&(l.Text.StartsWith("СТЕНД /")||l.Text.StartsWith("СОСТОЯНИЕ")||l.Text=="Выключен")),"stand stage removes redundant header and footer strips");
    stage.Present("stopped",false);stage.Context("example","4096 MB","4");Application.DoEvents();
    Check(!All(stage).OfType<Label>().Any(l=>l.Visible&&(l.Text.StartsWith("QEMU /")||l.Text.StartsWith("СОСТОЯНИЕ")||l.Text=="Выключена")),"machine stage also removes redundant header and footer strips");
+   foreach(bool stand in new[]{true,false})foreach(string state in new[]{"running","paused","mixed","checking","error","stopped"}){
+    stage.Present(state,stand);Application.DoEvents();
+    Check(stage.Controls.OfType<Label>().Single(l=>l.Visible).Text.Contains("ОЗУ: 4096 MB     CPU: 4"),"only resource summary for "+state);
+    Check(stage.Controls.OfType<TrackedWord>().Single().Word==state.ToUpperInvariant(),"large status for "+state);
+   }
+   stage.Present("select");Check(stage.Controls.OfType<Label>().Any(l=>l.Visible&&l.Text.Contains("Выбери машину")),"keep selection help");
+   stage.Present("stopped");
    Check(stage.Region!=null&&!stage.Region.IsVisible(0,0),"state stage clips square corners");
    var ready=Stopwatch.StartNew();while(!stage.BackgroundReady&&ready.ElapsedMilliseconds<5000){Application.DoEvents();System.Threading.Thread.Sleep(2);}using(var image=WindowFrame.Capture(form))image.Save(Path.Combine(args[1],"stand-clean-stage.png"));
    stage.Visible=false;var inspector=new ConfigurationInspector("Параметры",()=>{});foreach(string key in new[]{"Память","Процессор","Ускорение","Диск","ISO","Сеть"})inspector.Value(key,"Проверка");var disclosure=new ConfigurationDisclosure(inspector){Location=new Point(350,0)};form.Controls.Add(disclosure);disclosure.Expanded=true;Application.DoEvents();

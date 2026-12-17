@@ -66,7 +66,7 @@ static partial class Theme {
     }
 
     public static void SetMode(ThemeMode mode) {
-        if(!Enum.IsDefined(typeof(ThemeMode),mode))mode=ThemeMode.Light;
+        if(!Enum.IsDefined(typeof(ThemeMode),mode))mode=ThemeMode.System;
         bool contrast=SystemInformation.HighContrast;
         bool dark=ResolveDark(mode,contrast);
         Mode=mode;

@@ -20,10 +20,11 @@ def slots(row, endpoint):
 
 
 def selection(row,configs):
+    from vm_live_nic import MODELS
     return [dict(vm=e['vm'],nic=e['nic'],mac=n['mac'],name=g['name'])
             for g in row.get('switches',[]) if 'segments' not in g for e in g['members']
             for n in configs[e['vm']].get('network_adapters',[]) or []
-            if n.get('id')==e['nic'] and n.get('model')=='virtio-net-pci' and n.get('mac')]
+            if n.get('id')==e['nic'] and n.get('model','virtio-net-pci') in MODELS and n.get('mac')]
 
 
 class HotSession:
@@ -112,7 +113,7 @@ class HotSession:
             if target['kind']!='nat' or target['network']!=op:raise ValueError('Неверная цель NAT.')
             deadline=time.monotonic()+4
             while not self.runtime.host.listener(target['port'],target):
-                if not self.runtime.host.alive(target):raise ValueError('NAT завершился. Проверь конфликт пробросов.')
+                if not self.runtime.host.alive(target):raise ValueError('NAT завершился. Проверь свободную память и конфликты пробросов портов.')
                 if time.monotonic()>=deadline:raise TimeoutError('Помощник NAT не готов.')
                 time.sleep(.05)
         else:

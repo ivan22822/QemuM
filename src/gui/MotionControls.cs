@@ -727,13 +727,13 @@ sealed class StateStage : BufferedPanel,IThemeAware {
         Invalidate(true);
     }
     readonly Label caption=Theme.Label("QEMU",8,Theme.Muted),metadata=Theme.Label("",9,Theme.Muted),description=Theme.Label("",12,Theme.Muted),marker=Theme.Label("",8,Theme.Muted),footer=Theme.Label("СОСТОЯНИЕ МАШИНЫ",8,Theme.Muted);
-    readonly TrackedWord word=new TrackedWord{StageColors=true};readonly Control actions;readonly BufferedPanel dock=new BufferedPanel();readonly Control legacy;
+    readonly TrackedWord word=new TrackedWord{StageColors=true};readonly Control actions;readonly BufferedPanel dock=new BufferedPanel();
     Bitmap backdropFrame;bool preparingBackground,backgroundDisposed,backgroundQueued;string backgroundKey,requestedBackground;
     System.Threading.CancellationTokenSource backgroundCancellation;readonly string backgroundOwner=GraphicsResources.Owner("state-frame");internal bool BackgroundReady{get{return backdropFrame!=null&&backgroundKey==requestedBackground&&BackgroundError==null;}}
     internal string BackgroundError{get;private set;}
     string id="",memory="",cpu="",accelerator="",phase="checking";bool stand,arranging;float scale=1;
     public StateStage(Control state,Control actions){
-        this.legacy=state;this.actions=actions;BackColor=Theme.Bg;state.Visible=false;Controls.Add(state);Controls.Add(caption);Controls.Add(marker);Controls.Add(word);Controls.Add(description);Controls.Add(metadata);Controls.Add(dock);Controls.Add(footer);dock.Controls.Add(actions);dock.BackColor=Color.Transparent;actions.BackColor=dock.BackColor;foreach(Control child in actions.Controls)child.BackColor=dock.BackColor;
+        this.actions=actions;BackColor=Theme.Bg;state.Visible=false;Controls.Add(state);Controls.Add(caption);Controls.Add(marker);Controls.Add(word);Controls.Add(description);Controls.Add(metadata);Controls.Add(dock);Controls.Add(footer);dock.Controls.Add(actions);dock.BackColor=Color.Transparent;actions.BackColor=dock.BackColor;foreach(Control child in actions.Controls)child.BackColor=dock.BackColor;
         foreach(var text in new[]{caption,marker,metadata,footer})text.Font=MotionPaint.Font("Courier New",11);
         description.Font=MotionPaint.Font("Arial",12);description.AutoSize=metadata.AutoSize=caption.AutoSize=marker.AutoSize=footer.AutoSize=false;description.TextAlign=metadata.TextAlign=ContentAlignment.MiddleCenter;marker.TextAlign=ContentAlignment.MiddleRight;caption.TextAlign=footer.TextAlign=ContentAlignment.MiddleLeft;
         foreach(var text in new[]{caption,marker,metadata,footer,description})text.BackColor=Color.Transparent;
@@ -750,7 +750,9 @@ sealed class StateStage : BufferedPanel,IThemeAware {
         word.Word=text;word.Running=phase=="running";marker.Text=phase=="running"?"Работает":phase=="paused"?"На паузе":phase=="stopped"?(stand?"Выключен":"Выключена"):Theme.State(phase);marker.ForeColor=Theme.StateColor(phase);
         bool vacant=!stand&&(phase=="empty"||phase=="select");
         dock.Visible=metadata.Visible=!vacant;
-        description.Text=vacant?(phase=="empty"?"В библиотеке пока нет машин. Нажми «Новая машина», чтобы добавить первую.":"Выбери машину в библиотеке слева."):phase=="running"?"Машина работает. Для работы с гостевой системой открой консоль.":phase=="paused"?"Машина на паузе. Продолжи текущий сеанс.":phase=="stopped"?(stand?"Запусти стенд с настроенными машинами или выбери машину для просмотра параметров.":"Машина готова к запуску с текущими параметрами."):phase=="error"?"Запуск завершился ошибкой. Проверь параметры и журнал событий.":phase=="saved"?"Сеанс сохранён. Восстанови его или запусти новый.":phase=="prelaunch"||phase=="starting"?"Подготовка гостевой системы к запуску.":phase=="shutdown"||phase=="stopping"?"Ожидание завершения работы гостевой системы.":legacy.Text;
+        description.Visible=vacant;
+        description.Text=!vacant?"":phase=="empty"?"В библиотеке пока нет машин. Нажми «Новая машина», чтобы добавить первую.":"Выбери машину в библиотеке слева.";
+        word.AccessibleName=text;
         caption.Visible=marker.Visible=footer.Visible=false;footer.Text="СОСТОЯНИЕ МАШИНЫ";UpdateContext();Clock();RequestBackground();PerformLayout();Invalidate(true);
     }
     public void Context(string id,string memory,string cpu){bool selectionChanged=this.id!=id;this.id=id;this.memory=memory;this.cpu=cpu;UpdateContext();if(selectionChanged){word.Replay();Clock();}}
@@ -769,14 +771,14 @@ sealed class StateStage : BufferedPanel,IThemeAware {
         if(dock.Region!=null){var old=dock.Region;dock.Region=null;old.Dispose();}
         int column=Math.Max(1,Width-2*pad);
         int detailWidth=Math.Min((int)(440*scale),column);
-        int detailHeight=TextRenderer.MeasureText(description.Text,description.Font,new Size(detailWidth,Int32.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height;
-        detailHeight=Math.Max((int)(42*scale),detailHeight);
+        int detailHeight=description.Visible?TextRenderer.MeasureText(description.Text,description.Font,new Size(detailWidth,Int32.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height:0;
+        if(detailHeight>0)detailHeight=Math.Max((int)(42*scale),detailHeight);
         int metaHeight=dock.Top>=120*scale?(int)(24*scale):0;
         int metaGap=dock.Top>=175*scale?(int)(20*scale):0;
         metadata.SetBounds(pad,Math.Max(0,dock.Top-metaGap-metaHeight),column,metaHeight);
         int space=Math.Max(0,dock.Visible?metadata.Top-head:Height-head);
         int gap=space>190*scale?(int)(18*scale):(int)(8*scale);
-        if(space<detailHeight+gap+38*scale){detailHeight=0;gap=0;}
+        if(detailHeight==0||space<detailHeight+gap+38*scale){detailHeight=0;gap=0;}
         int wordHeight=Math.Min((int)(112*scale),Math.Max(0,space-detailHeight-gap));
         int top=head+Math.Max(0,(space-wordHeight-detailHeight-gap)/2);
         word.SetBounds(pad,top,column,wordHeight);

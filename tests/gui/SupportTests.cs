@@ -27,20 +27,22 @@ static class SupportTests {
                 var service=All(main).OfType<Button>().Single(button=>button.Text=="Сервис");
                 foreach(var mode in new[]{ThemeMode.Light,ThemeMode.Dark}){
                     Theme.SetMode(mode);
+                    int updates=0;
+                    main.OpenUpdater=owner=>{if(owner==main)updates++;};
                     Exception serviceError=null;
                     main.BeginInvoke((Action)(()=>{
                         var window=Application.OpenForms.Cast<Form>().Single(form=>form.Text=="Service · QemuM");
                         try{
                             var tiles=All(window).OfType<ReferenceServiceTile>().OrderBy(t=>t.TabIndex).ToArray();
                             Check(tiles.Length==4&&tiles[2].Text=="Копии и перенос","four service categories");
-                            var expected=new[]{"Обновить список","Помощь / отчёт","Перенести из VirtualBox","Проверить обновления"};
+                            var expected=new[]{"Обновить список","Помощь / отчёт","Перенести из VirtualBox"};
                             foreach(int scale in new[]{100,125,150}){
                                 float factor=scale==125?1.25f:1.2f;
                                 if(scale!=100)window.Scale(new SizeF(factor,factor));
                                 string prefix="service-"+mode+"-"+scale;
                                 Check(tiles.All(t=>t.Visible&&t.Height>=t.Parent.Height*.4),"full-height service grid");
                                 Capture(window,args[0],prefix);
-                                for(int i=0;i<tiles.Length;i++){
+                                for(int i=0;i<expected.Length;i++){
                                     tiles[i].PerformClick();
                                     var actions=All(window).OfType<Button>().Where(b=>b.Visible).ToArray();
                                     Check(!tiles.Any(t=>t.Visible)&&actions.Any(b=>b.Text==expected[i]),"page "+i);
@@ -52,9 +54,10 @@ static class SupportTests {
                                     Check(tiles[i].Visible&&window.DialogResult==DialogResult.None,"return from "+i);
                                 }
                             }
+                            tiles[3].PerformClick();
                         }catch(Exception error){serviceError=error;}finally{window.Close();}
                     }));
-                    service.PerformClick();if(serviceError!=null)throw serviceError;
+                    service.PerformClick();if(serviceError!=null)throw serviceError;Check(updates==1,"updates tile invokes updater directly");
                 }
                 using(var faq=new FaqWindow()){
                     faq.Show();Application.DoEvents();

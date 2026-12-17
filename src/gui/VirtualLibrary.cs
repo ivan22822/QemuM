@@ -31,9 +31,9 @@ sealed class VirtualLibraryPanel : FlowLayoutPanel,IVirtualScrollContent {
  }
  int Px(int units){return (int)Math.Round(units*RowScale);}
  internal int StandHeight(string text,int width,bool child){
-  int padding=child?Px(36)+Px(36):Px(44)+Px(38);
+  int padding=child?Px(36)+Px(36):Px(36)+Px(34);
   int measured=TextRenderer.MeasureText(text,rowFont,new Size(Math.Max(1,width-padding-1),Int32.MaxValue),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix).Height;
-  return Math.Max(Px(40),measured+2*Px(8)+2);
+  return Math.Max(Px(child?40:57),measured+2*Px(8)+2);
  }
  internal void SetRows(IEnumerable<VirtualLibraryRow> rows){
   if(!virtualMode){foreach(Control control in Controls.Cast<Control>().ToArray())control.Dispose();Controls.Clear();shown.Clear();versions.Clear();}

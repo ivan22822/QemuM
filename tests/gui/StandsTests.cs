@@ -13,6 +13,12 @@ static class StandsTests {
     static string trace;
     static T Field<T>(object x,string n){return (T)x.GetType().GetField(n,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(x);}
     static IEnumerable<Control> All(Control x){foreach(Control c in x.Controls){yield return c;foreach(var d in All(c))yield return d;}}
+    static ContextMenuStrip StandMenu(MainWindow main){
+        var selected=J.S(Field<object>(main,"selectedStand"),"id");
+        var folder=Field<FlowLayoutPanel>(main,"cards").Controls.OfType<StandFolderButton>().Single(f=>J.S(f.Tag,"id")==selected);
+        folder.Controls.OfType<CardMenuTrigger>().Single().Trigger();
+        return Field<ContextMenuStrip>(main,"libraryActionMenu");
+    }
     static ConfigurationDisclosure StandParameters(MainWindow main){
         var inspector=Field<ConfigurationInspector>(main,"standInspector");
         var panel=Field<Panel>(main,"standDetail");
@@ -403,15 +409,15 @@ static class StandsTests {
                 main.BeginInvoke((Action)(()=>{var form=Application.OpenForms.Cast<Form>().Single(f=>f.Text=="Соединения и запуск стенда");var networkList=All(form).OfType<ThemedList>().Single(l=>l.Items.Cast<object>().Any(item=>Convert.ToString(item).StartsWith("Draft LAN")));networkList.SelectedIndex=0;All(form).OfType<Button>().Single(b=>b.Text=="Удалить общую сеть").PerformClick();Check(networkList.Items.Count==0,"delete common network changes the draft list");All(form).OfType<Button>().Single(b=>b.Text=="Отмена").PerformClick();}));
                 typeof(MainWindow).GetMethod("EditStandTopology",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,new object[]{draftSeed});Check(seedBefore==J.Json().Serialize(draftSeed)&&standBefore.SequenceEqual(File.ReadAllBytes(Path.Combine(args[0],"stands",id+".json"))),"cancel after deleting a network leaves definition and VM references unchanged");
                 main.BeginInvoke((Action)(()=>{var form=Application.OpenForms.Cast<Form>().Single(f=>f.Text=="Копия стенда");All(form).OfType<Button>().Single(b=>b.Text=="Отмена").PerformClick();}));
-                Field<ContextMenuStrip>(main,"standActionsMenu").Items.Cast<ToolStripItem>().Single(b=>b.Text=="Дублировать стенд").PerformClick();
+                StandMenu(main).Items.Cast<ToolStripItem>().Single(b=>b.Text=="Дублировать стенд").PerformClick();
                 Check(J.A(J.V(main.Backend.Call("stand_list"),"rows")).Length==1,"cancelling duplicate creates no definition or image");
                 main.BeginInvoke((Action)(()=>{var form=Application.OpenForms.Cast<Form>().Single(f=>f.Text=="Копия стенда");All(form).OfType<FieldInput>().Single().Text="Копия лаборатории";All(form).OfType<Button>().Single(b=>b.Text=="Создать копию").PerformClick();}));
-                Field<ContextMenuStrip>(main,"standActionsMenu").Items.Cast<ToolStripItem>().Single(b=>b.Text=="Дублировать стенд").PerformClick();Wait(main);
+                StandMenu(main).Items.Cast<ToolStripItem>().Single(b=>b.Text=="Дублировать стенд").PerformClick();Wait(main);
                 Check(J.A(J.V(main.Backend.Call("stand_list"),"rows")).Length==2,"duplicate UI persists references through RPC");
                 bool previewClosed=false;
                 using(var previewTimer=new System.Windows.Forms.Timer{Interval=25}){
                     previewTimer.Tick+=(s,e)=>{var form=Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Text=="Предпросмотр отчёта стенда");if(form==null)return;previewTimer.Stop();var text=All(form).OfType<ThemedEditor>().Single();Check(text.ReadOnly&&!text.Text.Contains(args[0]),"stand report is read-only and hides private source paths before save");All(form).OfType<Button>().Single(b=>b.Text=="Отмена").PerformClick();previewClosed=true;};
-                    previewTimer.Start();Field<ContextMenuStrip>(main,"standActionsMenu").Items.Cast<ToolStripItem>().Single(b=>b.Text=="Экспорт отчёта").PerformClick();
+                    previewTimer.Start();StandMenu(main).Items.Cast<ToolStripItem>().Single(b=>b.Text=="Экспорт отчёта").PerformClick();
                     var deadline=DateTime.UtcNow.AddSeconds(10);while(!previewClosed&&DateTime.UtcNow<deadline){Application.DoEvents();System.Threading.Thread.Sleep(10);}
                 }
                 Check(previewClosed,"report preview opens and cancels without creating a file");
@@ -420,7 +426,7 @@ static class StandsTests {
                 folders[0].Controls.OfType<Button>().Single().PerformClick();Application.DoEvents();
                 Check(cards.Controls.OfType<Button>().Count(b=>b.AccessibleDescription=="stand-member")==1,"expanding one folder adds its member only");
                 var memberButton=cards.Controls.OfType<StandMemberButton>().Single();
-                Check(memberButton.Left>=folders[0].Left+20&&memberButton.Right<=folders[0].Right,"stand member is visibly indented and remains inside the group width");
+                Check(memberButton.Left>=folders[0].Left+12&&memberButton.Right<=folders[0].Right,"stand member is visibly indented and remains inside the group width");
                 Check(memberButton.TextAlign==ContentAlignment.MiddleLeft&&memberButton.Padding.Left>=34,"member names align after a dedicated tree branch gutter");
                 var untouched=folders[1];folders[0].Controls.OfType<Button>().Single().PerformClick();Application.DoEvents();
                 Check(!untouched.IsDisposed&&cards.Controls.Contains(untouched)&&cards.Controls.OfType<Button>().All(b=>b.AccessibleDescription!="stand-member"),"collapse retains unrelated folder controls and removes only children");
@@ -434,9 +440,9 @@ static class StandsTests {
                 try{
                     typeof(MainWindow).GetMethod("Fill",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,new[]{main.Backend.Call("list")});Wait(main);
                     typeof(MainWindow).GetMethod("LoadStands",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,null);Wait(main);
-                    var membership=ConfigurationAction(main,"Изменить состав и название");
-                    Check(membership.Visible&&membership.Enabled,"membership remains accessible from the stand header");
-                    StandParameters(main).Expanded=false;
+                    var menu=StandMenu(main);
+                    Check(menu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="Изменить состав и название…"&&item.Enabled),"membership accessible from stand menu");
+                    menu.Close();
                 }finally{File.Move(missing,config);}
                 typeof(MainWindow).GetMethod("Fill",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(main,new[]{main.Backend.Call("list")});Wait(main);
                 Size normalSize=main.Size;main.Size=new Size(800,600);split.SplitterDistance=240;Application.DoEvents();

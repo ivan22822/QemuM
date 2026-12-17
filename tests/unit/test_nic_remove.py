@@ -28,6 +28,12 @@ class Events(TestCase):
     def test_before_reply(self):
         self.event(True,'DEVICE_DELETED')
 
+    def test_deletion_after_reply(self):
+        self.event(False,'DEVICE_DELETED')
+
+    def test_guest_error_before_reply(self):
+        self.event(True,'DEVICE_UNPLUG_GUEST_ERROR')
+
     def test_guest_error_after_reply(self):
         self.event(False,'DEVICE_UNPLUG_GUEST_ERROR')
 

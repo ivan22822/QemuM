@@ -38,6 +38,45 @@ def lab():
     return row,host
 
 
+class RelayExit(unittest.TestCase):
+    def test_exit_during_image_lookup_is_distinct_from_unknown_owner(self):
+        import hashlib
+        from vm_switch import Manager,SwitchError
+        with tempfile.TemporaryDirectory() as tmp:
+            helper=Path(tmp)/'helper.exe'
+            helper.write_bytes(b'fixture')
+            manager=Manager(tmp,helper)
+            record=dict(pid=123,created=111,protocol=1,run_id=A,pipe='qemum-switch-'+A,
+                        executable=str(helper.resolve()),sha256=hashlib.sha256(b'fixture').hexdigest())
+            for exit_code in (0,None):
+                with patch('vm_switch.ProcessWatcher') as constructor:
+                    watcher=constructor.return_value
+                    watcher.creation_time=111
+                    watcher.poll.side_effect=[None,exit_code]
+                    watcher.kernel.QueryFullProcessImageNameW.return_value=0
+                    if exit_code is None:
+                        with self.assertRaises(SwitchError):manager.check(record)
+                    else:self.assertFalse(manager.check(record))
+                    constructor.assert_called_once_with(123)
+                    watcher.close.assert_called_once()
+
+
+class PendingOwnership(unittest.TestCase):
+    def test_only_affected_machine_can_recover(self):
+        from vm_dashboard import populate
+        journal=dict(nic_pending='op',nic_operations={'op':dict(state='device_absent',
+                     request=dict(vm_id='a',slot='rp2',device_id='nic2'))})
+        for name in ('a','b'):
+            item=dict(id=name,cards=[],slots=[])
+            populate(None,{},journal,item)
+            if name=='a':
+                self.assertEqual((item['pending'],item['pending_slot'],item['pending_phase']),
+                                 ('op','rp2','device_absent'))
+            else:
+                self.assertNotIn('pending',item)
+                self.assertEqual(item['slot_blocked'],'a')
+
+
 class Planning(unittest.TestCase):
     def test_multi_card_vlan_and_two_slots(self):
         row,host=lab()
@@ -51,13 +90,13 @@ class Planning(unittest.TestCase):
         self.assertEqual(plan['routes']['a/lan']['targets'][W]['vlan'],20)
         self.assertEqual(host.data,before)
 
-    def test_no_trunk_no_unsupported_legacy(self):
+    def test_no_trunk_routes_on_whpx(self):
         row,host=lab()
         row['switches'][1]['members'][0]['mode']='trunk'
         host.data['b']['launch_profile']='whpx'
         plan=layout(row,host.data)
-        self.assertEqual(list(plan['routes']),['a/lan'])
-        self.assertTrue(all(s['vm']=='a' for s in plan['slots']))
+        self.assertEqual(set(plan['routes']),{'a/lan','b/lan','b/aux'})
+        self.assertEqual({s['vm'] for s in plan['slots']},{'a','b'})
 
     def test_actual_plan_auto_and_release(self):
         row,host=lab()
@@ -76,6 +115,22 @@ class Planning(unittest.TestCase):
                 rt.discard(public['id'])
                 self.assertTrue(all(h.fileno()==-1 for h in sockets))
             finally:rt.close()
+
+    def test_forward_restore_is_scoped_to_adapter_and_unchanged_rules(self):
+        row,host=lab()
+        nic=host.data['a']['network_adapters'][0]
+        rules=['tcp:127.0.0.1:2200-:22','udp:127.0.0.1:5300-:53']
+        nic['hostfwd']=rules+['udp:127.0.0.1:8000-10.0.2.20:80']
+        route=layout(row,host.data)['routes']['a/lan']
+        self.assertEqual((route['rules'],route['dropped']),(rules,1))
+        saved=dict(choice='external',mac=route['mac'],rules=rules,cable=False)
+        journal=dict(saved_routes={'a/lan':saved})
+        self.assertEqual(initial(journal,route),('external',False))
+        changed=deepcopy(route)
+        changed['rules'].pop()
+        with self.assertRaisesRegex(ValueError,'пробросы'):initial(journal,changed)
+        saved['mac']='52:54:00:00:00:ff'
+        self.assertEqual(initial(journal,route),(A,True))
 
     def test_incompatible_forward_excluded(self):
         rules=['tcp:127.0.0.1:2200-:22','udp::8080-:80','tcp:127.0.0.1:4500-10.0.2.20:4500']

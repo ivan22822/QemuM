@@ -107,7 +107,13 @@ def snapshot(service,states,args):
                 if (journal.get('topology')!=fingerprint(row) or owner['config_hash']!=runtime.host.config_hash(name)):
                     raise ValueError('Стенд или профиль изменился. Выполни сверку.')
                 populate(runtime,row,journal,item)
+            from vm_live_nic import describe
+            try:
+                describe(getattr(service,'root',None),item,data,journal if name in owners else None)
+            except (OSError,ValueError,TypeError,KeyError):
+                item['problem']='Не удалось прочитать состояние горячих карт.'
             for card in cards:
+                if card.get('present') is False:continue
                 observation=getattr(service,'guest_addresses',{})
                 value=observation.get((name,card['mac'].lower())) if isinstance(observation,dict) else None
                 guest = []
@@ -138,8 +144,14 @@ def populate(runtime,row,journal,item):
     from vm_network_plan import slot_key
     name=item['id']
     pending=journal.get('nic_pending')
-    if pending:
+    pending_record=journal.get('nic_operations',{}).get(pending,{})
+    request=pending_record.get('request',{})
+    if pending and request.get('vm_id')==name:
         item['pending']=pending
+        item['pending_slot']=request.get('slot','')
+        item['pending_phase']=pending_record.get('state','')
+    elif pending:
+        item['slot_blocked']=request.get('vm_id') or 'неизвестная ВМ'
     cache={}
     def observe(card,network,index,vlan):
         if network not in cache:
@@ -154,6 +166,9 @@ def populate(runtime,row,journal,item):
             if scope['vlan']!=(vlan or 0):continue
             for lease in scope.get('addresses',[]):
                 if lease['mac'].lower()==card['mac'].lower().replace(':',''):card['lease']=lease['ip']
+    for route in journal.get('routes',{}).values():
+        if route.get('extra') and route['endpoint']['vm']==name:
+            item['cards'].append(dict(id=route['endpoint']['nic'],model=route['model'],mac=route['mac']))
     for card in item['cards']:
         end=dict(vm=name,nic=card['id'])
         route=journal.get('routes',{}).get(address(end))
@@ -186,12 +201,12 @@ def populate(runtime,row,journal,item):
         token=uuid.uuid4().hex
         saved=journal.get('saved_slots',{}).get(slot_key(slot),{})
         plan=removal['plan'] if removal else info['plan']
-        pending_record=journal.get('nic_operations',{}).get(pending,{})
         if info['adapters'] and not removal:
             binding=info['adapters'][0]
-            if pending_record.get('state')=='device_absent' and pending_record['request']['device_id']==binding['device_id']:continue
+            affected=request.get('vm_id')==name and request.get('slot')==slot['slot']
+            if affected and pending_record.get('state')=='device_absent':continue
             item['cards'].append(dict(id=binding['device_id'],model=binding['model'],mac=binding['mac'],
-                                    slot=binding['slot'],label='Нужна сверка · '+slot['network_name']))
+                                    slot=binding['slot'],label=('Нужна сверка · ' if affected else '')+slot['network_name']))
         if removal:
             card=dict(id=plan['device_id'],model=plan['model'],mac=plan['mac'],label=slot['network_name'],
                       slot=slot['slot'],saved=saved.get('mac','до выключения'))

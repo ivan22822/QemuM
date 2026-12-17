@@ -6,7 +6,7 @@
 
 Start a single VM or a whole lab. Switch between running guests, manage their network connections and restore disk snapshots from one Windows application.
 
-[Download installer](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.8/QemuM-0.1.0-alpha.8-Setup.exe) · [Releases](https://github.com/ivan22822/QemuM/releases/tag/v0.1.0-alpha.8) · [User guide in Russian](docs/ALPHA-GUIDE.md) · [Русский](README.ru.md)
+[Download installer](https://github.com/ivan22822/QemuM/releases/download/v0.2.0/QemuM-0.2.0-Setup.exe) · [Releases](https://github.com/ivan22822/QemuM/releases/tag/v0.2.0) · [User guide in Russian](docs/ALPHA-GUIDE.md) · [Русский](README.ru.md)
 
 </div>
 
@@ -18,11 +18,15 @@ Start a single VM or a whole lab. Switch between running guests, manage their ne
 
 Install 0.1.0-alpha.8 first if you use the legacy updater. Reopen Updates after installation to check for the next release.
 
-1. Download and run the [Windows x64 installer](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.8/QemuM-0.1.0-alpha.8-Setup.exe). Setup uses a detected QEMU installation or offers to install it.
+1. Download and run the [Windows x64 installer](https://github.com/ivan22822/QemuM/releases/download/v0.2.0/QemuM-0.2.0-Setup.exe). Setup uses a detected QEMU installation or offers to install it.
 2. Create a VM and select a disk or ISO. For WHPX hardware acceleration, enable firmware virtualization and the Windows Hypervisor Platform feature. Software acceleration through TCG is also available.
 3. For a lab, switch to lab mode, add VMs, and open the network editor. Configure addresses in the guests and verify connectivity from within their operating systems.
 
-Use **↑ / ↓** to select a VM or lab, **Enter** to start it, and **Esc** to close a dialog. Open **Service → Updates** for new builds. If the manager fails to start, use the QemuM recovery shortcut in the Start menu. [Installation and recovery guide in Russian](docs/ALPHA-GUIDE.md)
+Use **↑ / ↓** to select a VM or lab, **Enter** to start it, and **Esc** to close a dialog. Choose **Сервис → Обновления** to open the updater after confirming that the manager can close. If the manager fails to start, use the QemuM recovery shortcut in the Start menu. [Installation and recovery guide in Russian](docs/ALPHA-GUIDE.md)
+
+Use the arrow to the left of a lab name to show its machines. The overview shows the machine or lab state in a single large label.
+
+The **…** menu on a VM offers ZIP restore, ZIP export, diagnostics and deletion. Open **Параметры** at the top right for configuration and additional VM actions. On a lab, use **…** to edit the name or members, duplicate the lab, export a report or remove the folder. **Параметры** groups network actions. The circled **i** beside the tabs opens lab help.
 
 ## Running machines
 
@@ -38,7 +42,11 @@ Open **Сеть и соединения** to connect adapters to a local switch.
 
 ![Ubuntu, Debian and Alpine on the same LAN](docs/screenshots/stand-network.png)
 
-To move a running guest to another network, select its adapter on the dashboard and choose **Сменить сеть**. Switching requires a prepared VirtIO adapter with a unique MAC under TCG. Changing subnets can interrupt SSH or RDP. Check the new address before reconnecting.
+After a full power-off, start a VM separately or in a stand. QemuM prepares eight slots including boot NICs by default for TCG, WHPX and automatic profiles. Use the dashboard to add, remove, restore or replace VirtIO, e1000e, e1000 and rtl8139 cards. Network changes may interrupt SSH or RDP. Check guest drivers and IP addresses. WHPX hotplug was tested with QEMU 11.1.1 and Alpine virt 3.24.3 (PCI enumeration only for rtl8139).
+
+The dashboard lists machines whose group launch was not confirmed. Resolve an uncertain removal on the affected VM before changing its route or cable.
+
+Use **Обзор** in the running dashboard to select a VM or enable live QEMU window previews. Ctrl+1–9 selects a tab. Drag tabs within their pinned or unpinned group.
 
 [Running machines and networking](docs/DASH-NET.md) · [NIC hotplug](docs/NIC-HOTPLUG.md)
 
@@ -50,7 +58,7 @@ Open **Параметры** for CPU, RAM, display and disk settings. For ZIP, JS
 | --- | --- |
 | ![Virtual hardware](docs/screenshots/machine-settings.png) | ![Service menu](docs/screenshots/service.png) |
 
-Choose **Сервис → Настройки приложения → Тема приложения** to preview Light, Dark or System. Click **Применить** to save. Esc restores the previous theme.
+QemuM follows the Windows app theme by default. Choose **Сервис → Настройки приложения → Тема приложения** to preview Light, Dark or System. Click **Применить** to save. Esc restores the previous theme.
 
 ## Features
 
