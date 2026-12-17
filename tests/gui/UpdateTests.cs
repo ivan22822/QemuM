@@ -145,6 +145,10 @@ static class UpdateTests {
             Check(Core.CompareBuild("0.1.0-alpha.4",2,"0.1.0-alpha.4",0)>0,"patch build upgrades a legacy manifest without changing version");
             Check(Core.CompareBuild("0.1.0-alpha.4",1,"0.1.0-alpha.4",2)<0,"older same-version build is a downgrade");
             Check(Core.CompareBuild("0.1.0-alpha.5",0,"0.1.0-alpha.4",999)>0,"next normal release outranks a patched earlier version");
+            string[] ordered={"0.1.0-alpha.7","0.1.0-alpha.8","0.2.0","0.9.9","0.10.0",
+                              "1.0.0-alpha.9","1.0.0-beta.1","1.0.0-rc.2","1.0.0-rc.10","1.0.0","1.0.1"};
+            for(int i=1;i<ordered.Length;i++)
+                Check(Core.CompareBuild(ordered[i],0,ordered[i-1],999)>0,"version order "+ordered[i]);
             var patchFeed=new Feed{schema=1,min_launcher_protocol=1,channel="alpha",version="0.1.0-alpha.4",build=2,url="https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.4/patch.zip",sha256=new string('a',64)};
             Core.ValidateFeed(patchFeed);
             Action<string,string,long> fetch=(url,path,limit)=>{
@@ -156,6 +160,12 @@ static class UpdateTests {
             Action<string,string,long> onlyPatch=(url,path,limit)=>{File.WriteAllText(path,url==Core.Api?"[]":new JavaScriptSerializer().Serialize(patchFeed));};
             Check(Core.Latest(root,onlyPatch).build==2,"patch discovered without a separate release");
             Reject(()=>Core.Latest(root,(url,path,limit)=>File.WriteAllText(path,"null")),"broken channel cannot silently fall back to an old release");
+            var roadmap=new Feed{schema=1,min_launcher_protocol=1,channel="alpha",version="0.2.0",build=15,
+                url="https://github.com/ivan22822/QemuM/releases/download/v0.2.0/app.zip",sha256=new string('c',64)};
+            Check(Core.Latest(root,(url,path,limit)=>{
+                if(url==Core.PatchChannel)File.WriteAllText(path,new JavaScriptSerializer().Serialize(roadmap));
+                else fetch(url,path,limit);
+            }).version=="0.2.0","current feed outranks legacy releases");
             bool networkFailed=false;try{Core.Latest(root,(url,path,limit)=>{throw new System.Net.WebException("fixture network failure");});}catch(System.Net.WebException){networkFailed=true;}Check(networkFailed,"network errors are surfaced instead of advertising stale metadata");
             foreach(string url in new[]{"https://example.invalid/app.zip","http://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.4/app.zip","https://github.com/another/repo/releases/download/v0.1.0-alpha.4/app.zip","https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.3/app.zip"}){
                 string previous=patchFeed.url;patchFeed.url=url;Reject(()=>Core.ValidateFeed(patchFeed),"untrusted or mismatched patch URL");patchFeed.url=previous;
@@ -171,7 +181,7 @@ static class UpdateTests {
             Reject(()=>Core.Validate(incompatible),"unknown package schema");
             Reject(()=>{using(var source=new MemoryStream(new byte[10]))using(var target=new MemoryStream())Core.CopyBounded(source,target,1);},"lying archive size");
             Reject(()=>{using(var source=new MemoryStream(new byte[1]))using(var target=new MemoryStream())Core.CopyBounded(source,target,10);},"truncated archive entry");
-            foreach(string invalid in new[]{"../bad","1.0.0","01.0.0-alpha.1","1.0.0-alpha.9999999"})Reject(()=>Core.Version(invalid),"invalid version "+invalid);
+            foreach(string invalid in new[]{"../bad","1.0","1.0.0-rc.0","1.0.0-beta.01","1.0.0\n","01.0.0-alpha.1","1.0.0-alpha.9999999"})Reject(()=>Core.Version(invalid),"invalid version "+invalid);
             foreach(string path in new[]{"../outside","/root","a\\b","a/../b","NUL.txt","a:file","a.","a//b"})Reject(()=>Core.Relative(path),"unsafe path "+path);
             string data=Path.Combine(root,"data");Directory.CreateDirectory(data);File.WriteAllText(Path.Combine(data,"sentinel.txt"),"KEEP USER DATA");
             string stands=Path.Combine(data,"stands");Directory.CreateDirectory(stands);string stand=Path.Combine(stands,"fixture.json");File.WriteAllText(stand,"KEEP LOGICAL STAND");

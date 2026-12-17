@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+from release_version import VERSION_PATTERN
 import subprocess
 from urllib.parse import unquote
 
@@ -30,9 +31,9 @@ def summary(line):
 def validate_dispatch(inputs, sha, version, build):
     if (os.environ['GITHUB_REPOSITORY'] != REPO or os.environ['GITHUB_REF'] != 'refs/heads/'+BRANCH
             or not re.fullmatch('[a-f0-9]{40}', sha) or inputs.get('source_sha') != sha
-            or not re.fullmatch(r'\d+\.\d+\.\d+-alpha\.\d+', version)
+            or not VERSION_PATTERN.fullmatch(version)
             or build <= 0 or inputs.get('build') != str(build)):
-        raise ValueError('Expected exact release branch, SHA, alpha version and build')
+        raise ValueError('Expected exact release branch, SHA, version and build')
 
 
 def scope(paths):

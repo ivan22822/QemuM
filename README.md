@@ -6,7 +6,7 @@
 
 Start a single VM or a whole lab. Switch between running guests, manage their network connections and restore disk snapshots from one Windows application.
 
-[Download installer](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-Setup.exe) · [Releases](https://github.com/ivan22822/QemuM/releases/tag/v0.1.0-alpha.7) · [User guide in Russian](docs/ALPHA-GUIDE.md) · [Русский](README.ru.md)
+[Download installer](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.8/QemuM-0.1.0-alpha.8-Setup.exe) · [Releases](https://github.com/ivan22822/QemuM/releases/tag/v0.1.0-alpha.8) · [User guide in Russian](docs/ALPHA-GUIDE.md) · [Русский](README.ru.md)
 
 </div>
 
@@ -16,7 +16,9 @@ Start a single VM or a whole lab. Switch between running guests, manage their ne
 
 ## Quick start
 
-1. Download and run the [Windows x64 installer](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-Setup.exe). Setup uses a detected QEMU installation or offers to install it.
+Install 0.1.0-alpha.8 first if you use the legacy updater. Reopen Updates after installation to check for the next release.
+
+1. Download and run the [Windows x64 installer](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.8/QemuM-0.1.0-alpha.8-Setup.exe). Setup uses a detected QEMU installation or offers to install it.
 2. Create a VM and select a disk or ISO. For WHPX hardware acceleration, enable firmware virtualization and the Windows Hypervisor Platform feature. Software acceleration through TCG is also available.
 3. For a lab, switch to lab mode, add VMs, and open the network editor. Configure addresses in the guests and verify connectivity from within their operating systems.
 

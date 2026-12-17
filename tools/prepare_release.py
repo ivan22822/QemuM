@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+from release_version import VERSION_PATTERN
 import subprocess
 import sys
 import time
@@ -19,8 +20,8 @@ VERSION_FILES = {
 
 def check_version(expected):
     version = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
-    if not re.fullmatch(r'\d+\.\d+\.\d+-alpha\.\d+', version):
-        raise ValueError('VERSION must be an alpha version')
+    if not VERSION_PATTERN.fullmatch(version):
+        raise ValueError('Unsupported QemuM version')
     if expected and version != expected:
         raise ValueError(f'Expected {expected}, found {version}')
     for name, pattern in VERSION_FILES.items():

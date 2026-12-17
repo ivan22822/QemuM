@@ -6,7 +6,7 @@
 
 Запускайте одну ВМ или целый стенд. Переключайтесь между работающими машинами, меняйте сетевые подключения и восстанавливайте диски из снимков в одном окне QemuM.
 
-[Скачать установщик](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-Setup.exe) · [Релизы](https://github.com/ivan22822/QemuM/releases/tag/v0.1.0-alpha.7) · [Руководство](docs/ALPHA-GUIDE.md) · [English](README.md)
+[Скачать установщик](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.8/QemuM-0.1.0-alpha.8-Setup.exe) · [Релизы](https://github.com/ivan22822/QemuM/releases/tag/v0.1.0-alpha.8) · [Руководство](docs/ALPHA-GUIDE.md) · [English](README.md)
 
 </div>
 
@@ -16,7 +16,9 @@
 
 ## Быстрый старт
 
-1. Скачайте и запустите [установщик для Windows x64](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.7/QemuM-0.1.0-alpha.7-Setup.exe). Установщик использует найденный QEMU или предложит его установить.
+Если у вас старый обновлятор, сначала установите 0.1.0-alpha.8. Затем снова откройте «Сервис → Обновления» и проверьте наличие следующей версии.
+
+1. Скачайте и запустите [установщик для Windows x64](https://github.com/ivan22822/QemuM/releases/download/v0.1.0-alpha.8/QemuM-0.1.0-alpha.8-Setup.exe). Установщик использует найденный QEMU или предложит его установить.
 2. Создайте первую ВМ и выберите диск или ISO. Для аппаратного ускорения WHPX включите виртуализацию в прошивке и компонент Windows Hypervisor Platform. Доступен и программный профиль TCG.
 3. Для лаборатории переключитесь в режим стендов, добавьте машины и откройте «Сеть и соединения». Настройте адреса внутри гостевых систем и проверьте связь между ними.
 

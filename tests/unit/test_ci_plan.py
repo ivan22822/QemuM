@@ -83,6 +83,14 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.previous(feed,version,8)
 
+    def test_roadmap_upgrade(self):
+        for old, new in [('0.1.0-alpha.7', '0.1.0-alpha.8'), ('0.1.0-alpha.8', '0.2.0'),
+                         ('0.9.0', '0.10.0'), ('1.0.0-rc.2', '1.0.0')]:
+            url = f'https://github.com/{plan.REPO}/releases/download/v{old}/QemuM-{old}-build.14-app.zip'
+            feed = dict(version=old, build=14, channel='alpha', url=url, sha256='d'*64)
+            self.assertEqual(release.previous(feed, new, 15), [url, 'd'*64])
+            self.assertLess(release.version_key(old), release.version_key(new))
+
     def test_candidate_tampering(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)

@@ -1,4 +1,6 @@
-"""Explicitly publish a checked patch to an EXISTING release; never create/merge a release."""
+"""Publish a verified candidate via Source checks."""
+import base64
+from release_version import BRIDGE, version_key
 import argparse
 import hashlib
 import json
@@ -58,8 +60,8 @@ def main():
     if feed['url'] != expected_url or feed['sha256'] != hash_file(package):
         raise RuntimeError('Unexpected feed URL or hash')
     plan = {'source_commit': args.commit, 'version': VERSION, 'build': BUILD_NUMBER,
-            'channel_branch': CHANNEL_BRANCH, 'existing_release': 'v'+VERSION,
-            'package': package_name, 'new_release': False, 'merge_main': False}
+            'channel_branch': CHANNEL_BRANCH, 'existing_release': None,
+            'package': package_name, 'new_release': True, 'merge_main': False}
     print(json.dumps(plan, indent=2), flush=True)
     if not args.publish:
         return
@@ -89,9 +91,40 @@ def main():
         raise RuntimeError('Incomplete check list')
     if not ci_ready(checks, args.commit):
         raise RuntimeError('Successful GitHub CI for the exact commit is required')
-    release = api('releases/tags/v'+VERSION)
-    if release['draft'] or release['prerelease']:
-        raise RuntimeError('Expected the existing published normal alpha release')
+    if not args.installer or os.environ.get('GITHUB_JOB') != 'publish':
+        raise RuntimeError('A full manual workflow release is required')
+    old = api('git/ref/heads/'+CHANNEL_BRANCH)['object']['sha']
+    if old != os.environ['EXPECTED_CHANNEL']:
+        raise RuntimeError('Channel moved')
+
+    def metadata(name):
+        item = api('contents/'+name+'?ref='+old)
+        return base64.b64decode(item['content'])
+
+    legacy = metadata('alpha.json')
+    prior = json.loads(legacy if VERSION == BRIDGE else metadata('current.json'))
+    if VERSION != BRIDGE and json.loads(legacy)['version'] != BRIDGE:
+        raise RuntimeError('Bridge release is missing')
+    if version_key(prior['version']) >= version_key(VERSION) or prior['build'] >= BUILD_NUMBER:
+        raise RuntimeError('A new version and a new build are required')
+    tag = 'v'+VERSION
+    title = {BRIDGE: 'Обновление загрузчика', '0.2.0': 'Сеть работающих ВМ'}.get(VERSION)
+    name = 'QemuM '+VERSION+(' — '+title if title else '')
+    try:
+        api('git/ref/tags/'+tag)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+    else:
+        raise RuntimeError('Tag already exists. Reconcile publication before continuing.')
+    drafts = [row for row in api('releases?per_page=100') if row['tag_name'] == tag]
+    if drafts:
+        release = drafts[0]
+        if len(drafts) != 1 or not release['draft'] or release['target_commitish'] != args.commit:
+            raise RuntimeError('Conflicting release')
+    else:
+        release = api('releases', 'POST', dict(tag_name=tag, target_commitish=args.commit,
+                      name=name, draft=True, prerelease='-' in VERSION))
     assets = {item['name']: item for item in release['assets']}
 
     def upload(name, content):
@@ -108,72 +141,17 @@ def main():
     payload = package.read_bytes()
     upload(package_name, payload)
     feed_bytes = (OUT/'update.json').read_bytes()
-    def backup_asset(item):
-        # Backups are preserved in the CI artifact, never added as release downloads.
-        target = OUT/'replaced-assets'/item['name']
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(item['browser_download_url'], timeout=90) as response:
-            value = response.read(32*1024*1024+1)
-        if len(value) != item['size'] or len(value) > 32*1024*1024:
-            raise RuntimeError('Release backup size mismatch: '+item['name'])
-        if item.get('digest') and item['digest'] != 'sha256:'+hashlib.sha256(value).hexdigest():
-            raise RuntimeError('Release backup checksum mismatch: '+item['name'])
-        target.write_bytes(value)
-
-    def replace_asset(name, content):
-        item = assets.get(name)
-        if item and item.get('digest') != 'sha256:'+hashlib.sha256(content).hexdigest():
-            backup_asset(item)
-            api('releases/assets/'+str(item['id']), 'DELETE')
-            del assets[name]
-        return upload(name, content)
-
-    if args.installer:
-        for name in [f'QemuM-{VERSION}-Setup.exe', 'QemuM.exe', 'QemuM-Refresh.exe']:
-            replace_asset(name, (OUT/name).read_bytes())
-
-    # Publish a metadata-only tree. Source and compiled binaries stay off this branch.
-    old = None
-    try:
-        old = api('git/ref/heads/'+CHANNEL_BRANCH)['object']['sha']
-    except urllib.error.HTTPError as error:
-        if error.code != 404:
-            raise
-    if old:
-        previous = api('contents/alpha.json?ref='+old)
-        import base64
-        prior_feed = json.loads(base64.b64decode(previous['content']))
-        version_key = lambda text: tuple(int(part) for part in text.replace('-alpha.', '.').split('.'))
-        prior_key = (version_key(prior_feed['version']), prior_feed.get('build', 0))
-        next_key = (version_key(VERSION), BUILD_NUMBER)
-        if prior_key > next_key or (prior_key == next_key and prior_feed != feed):
-            raise RuntimeError('Channel cannot be downgraded or an existing build reused')
-    tree_items = []
-    for name, value in [('alpha.json', feed_bytes.decode('utf-8')),
-                        ('README.md', '# QemuM update channel\n\nMetadata only. Sources: '+args.commit+'.\nNo main merge or new release is required for patch delivery.\n')]:
-        blob = api('git/blobs', 'POST', {'content': value, 'encoding': 'utf-8'})
-        tree_items.append({'path': name, 'mode': '100644', 'type': 'blob', 'sha': blob['sha']})
-    tree = api('git/trees', 'POST', {'tree': tree_items})
-    commit = api('git/commits', 'POST', {'message': f'updates: publish {VERSION} build {BUILD_NUMBER}',
-                 'tree': tree['sha'], 'parents': [old] if old else []})
-    if old:
-        api('git/refs/heads/'+CHANNEL_BRANCH, 'PATCH', {'sha': commit['sha'], 'force': False})
-    else:
-        api('git/refs', 'POST', {'ref': 'refs/heads/'+CHANNEL_BRANCH, 'sha': commit['sha']})
-    print('Patch channel advanced without force push', flush=True)
-
-    # Keep stable legacy feed URLs. Old package ZIPs remain available to cached feeds.
-    replace_asset('update.json', feed_bytes)
-    for name, item in list(assets.items()):
-        if archived_metadata(name):
-            backup_asset(item)
-            api('releases/assets/'+str(item['id']), 'DELETE')
-            del assets[name]
-            print('Archived obsolete metadata: '+name, flush=True)
+    for name in [f'QemuM-{VERSION}-Setup.exe', 'QemuM.exe', 'QemuM-Refresh.exe']:
+        upload(name, (OUT/name).read_bytes())
+    upload('update.json', feed_bytes)
+    expected = {package_name, f'QemuM-{VERSION}-Setup.exe', 'QemuM.exe', 'QemuM-Refresh.exe',
+                'update.json', 'SHA256SUMS.txt'}
+    if set(assets) - expected:
+        raise RuntimeError('Unexpected draft assets')
     sums_bytes = ''.join(item['digest'].split(':', 1)[1]+'  '+name+'\n'
                          for name, item in sorted(assets.items())
                          if item.get('digest') and name != 'SHA256SUMS.txt').encode('ascii')
-    replace_asset('SHA256SUMS.txt', sums_bytes)
+    upload('SHA256SUMS.txt', sums_bytes)
     (OUT/'published-SHA256SUMS.txt').write_bytes(sums_bytes)
     if args.installer:
         body = ('## QemuM '+VERSION+' · сборка '+str(BUILD_NUMBER)+'\n\n'
@@ -182,7 +160,26 @@ def main():
                 '[Пакет обновления — сборка '+str(BUILD_NUMBER)+']('+expected_url+') · '
                 '[Контрольные суммы](https://github.com/ivan22822/QemuM/releases/download/v'+VERSION+'/SHA256SUMS.txt)\n\n'
                 'Установщик содержит ту же сборку, что и канал обновлений. Старые ZIP сохранены для действующих ссылок.\n')
-        api('releases/'+str(release['id']), 'PATCH', {'body': body})
+        if VERSION == BRIDGE:
+            body += '\nПосле установки снова откройте «Сервис → Обновления» для перехода на 0.2.0 после её выхода.\n'
+        if VERSION == '0.2.0':
+            body += '\nНастройка сетевых карт работающих ВМ, VLAN, NAT и восстановление операций. Серия 0.x находится в разработке.\n'
+        if api('git/ref/heads/'+CHANNEL_BRANCH)['object']['sha'] != old:
+            raise RuntimeError('Channel changed during upload')
+        release = api('releases/'+str(release['id']), 'PATCH', {'body': body, 'draft': False})
+    if release['draft'] or api('git/ref/tags/'+tag)['object']['sha'] != args.commit:
+        raise RuntimeError('Verify published tag before advancing channel')
+    published = {item['name']: item['digest'] for item in api('releases/tags/'+tag)['assets']}
+    if published != {name: assets[name]['digest'] for name in expected}:
+        raise RuntimeError('Published assets differ from verified draft')
+    entries = {'current.json': feed_bytes, 'alpha.json': feed_bytes if VERSION == BRIDGE else legacy,
+               'README.md': ('# QemuM update channel\n\nSources: '+args.commit+'\n').encode()}
+    tree_items = [{'path': path, 'mode': '100644', 'type': 'blob', 'content': data.decode('utf8')}
+                  for path, data in entries.items()]
+    tree = api('git/trees', 'POST', {'tree': tree_items})
+    commit = api('git/commits', 'POST', {'message': f'updates: publish {VERSION} build {BUILD_NUMBER}',
+                 'tree': tree['sha'], 'parents': [old]})
+    api('git/refs/heads/'+CHANNEL_BRANCH, 'PATCH', {'sha': commit['sha'], 'force': False})
     receipt = dict(plan, channel_commit=commit['sha'], release=release['html_url'])
     (OUT/'publication.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')
     print(json.dumps(receipt, indent=2))

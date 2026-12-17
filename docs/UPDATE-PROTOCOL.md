@@ -1,35 +1,18 @@
 # QemuM update protocol 1
 
-## Patch builds without a new GitHub Release
+## Release versions and the compatibility bridge
 
-`BUILD-NUMBER` is an independent monotonically increasing integer within VERSION.
-Both package.json and the schema-1 feed carry optional `build`; absence means 0
-for existing installations. Version is compared first, build second. A future
-alpha release still outranks every build of an older alpha. The updater displays
-both values, refuses stale downgrades under its locks, and checks the package's
-version, build and protocol against its feed before replacing application files.
+The legacy feed alpha.json points to 0.1.0-alpha.8. The previous updater
+refreshes the root launcher from the verified package on a version change.
+Reopen Updates after installing the bridge. Its launcher reads current.json
+on codex/alpha-update-channel. Both feeds use schema 1, channel alpha and
+protocol 1. A missing feed permits release discovery. Malformed metadata
+stops the check. Package URLs must match the tag and repository.
 
-The fixed channel is alpha.json on branch `codex/alpha-update-channel` in this
-repository, fetched from raw.githubusercontent.com. Only this exact raw URL is
-allowed. Patch ZIPs remain SHA-256 verified GitHub Release assets in this same
-repository, under the matching version tag. No arbitrary download hosts are
-accepted. Release discovery is retained for later full releases. A missing
-channel (HTTP 404) falls back to Releases; corrupt metadata and network failures
-stop the check without installing anything.
-
-Build with `python tools/release.py --patch`, audit with
-`python tools/audit_release.py --patch`, run unit/GUI and isolated installation
-checks, then commit and push the source branch for CI. The explicit publication
-tool `python tools/publish_patch.py --commit <full SHA> --publish` requires a clean
-checkout and successful CI for that exact commit. It adds uniquely named immutable
-package/feed/checksum assets to the existing release. It never creates a release,
-changes a tag, merges main, force-pushes, or edits the original app ZIP/installer.
-After verifying uploads it advances the JSON-only channel branch. It also refreshes
-the existing release's mutable update.json so old updaters can find the patch;
-the previous feed and checksum file are retained under unique archive names.
-There is a short interval during this feed switch when legacy checks may fail;
-retrying is safe. Future full releases must also publish their latest feed to the
-channel; normal Releases discovery remains active as a compatibility safeguard.
+Publish one complete, verified draft per version via Source checks. Keep tags
+immutable and preserve the legacy feed when advancing current.json. Compare
+numeric major, minor and patch first, then alpha, beta, rc and final, then
+the numeric stage sequence. Build breaks ties only within a version.
 
 Users of the released alpha.4 choose “Обновления” and explicitly reinstall the
 same version once; their old updater ignores the additional build field safely.
@@ -93,10 +76,8 @@ ZIP contains exactly these files plus `package.json`; no directory entries,
 symlinks, duplicate/case-colliding paths or external paths.
 
 `update.json` is a GitHub Release asset with schema, minimum protocol, channel,
-version, package `url` and package `sha256`. Alpha versions use
-`major.minor.patch-alpha.sequence`, compared numerically. The launcher reads
-up to 100 recent releases in the fixed project and selects the greatest alpha
-version. Stable releases are outside protocol 1's alpha channel.
+version, package `url` and package `sha256`. Versions use the ordering above.
+The launcher also checks the latest 100 releases.
 
 Hashes detect corruption. Authenticity relies on HTTPS and the project's GitHub
 release access: a compromised publisher could replace both package and manifest.

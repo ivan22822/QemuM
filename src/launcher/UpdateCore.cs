@@ -66,7 +66,7 @@ namespace QemuM.Update {
         public const int Protocol=1;
         public const string Repository="https://github.com/ivan22822/QemuM";
         public const string Api="https://api.github.com/repos/ivan22822/QemuM/releases?per_page=100";
-        public const string PatchChannel="https://raw.githubusercontent.com/ivan22822/QemuM/codex/alpha-update-channel/alpha.json";
+        public const string PatchChannel="https://raw.githubusercontent.com/ivan22822/QemuM/codex/alpha-update-channel/current.json";
         static JavaScriptSerializer Json(){return new JavaScriptSerializer{MaxJsonLength=2*1024*1024};}
         public static T Read<T>(string path){
             if(new FileInfo(path).Length>2*1024*1024)throw new IOException("Слишком большой manifest.");
@@ -80,10 +80,15 @@ namespace QemuM.Update {
                 if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
             }finally{if(File.Exists(temp))File.Delete(temp);}
         }
+        const string Number=@"(0|[1-9][0-9]{0,5})";
+        const string VersionPattern=Number+@"\."+Number+@"\."+Number+@"(?:-(alpha|beta|rc)\.([1-9][0-9]{0,5}))?";
         public static int[] Version(string value){
-            var match=Regex.Match(value??"",@"^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})-alpha\.(0|[1-9]\d{0,5})$");
-            if(!match.Success)throw new IOException("Неподдерживаемая версия alpha.");
-            return Enumerable.Range(1,4).Select(i=>Int32.Parse(match.Groups[i].Value)).ToArray();
+            var match=Regex.Match(value??"",@"\A"+VersionPattern+@"\z");
+            if(!match.Success)throw new IOException("Неподдерживаемая версия QemuM.");
+            int stage=Array.IndexOf(new[]{"alpha","beta","rc",""},match.Groups[4].Value);
+            int sequence=match.Groups[5].Success?Int32.Parse(match.Groups[5].Value):0;
+            return new[]{Int32.Parse(match.Groups[1].Value),Int32.Parse(match.Groups[2].Value),
+                         Int32.Parse(match.Groups[3].Value),stage,sequence};
         }
         public static int Compare(string left,string right){
             int[] a=Version(left),b=Version(right);
@@ -567,7 +572,7 @@ namespace QemuM.Update {
             foreach(object raw in rows??new object[0]){
                 var row=raw as Dictionary<string,object>;if(row==null||Convert.ToBoolean(row["draft"]))continue;
                 string tag=Convert.ToString(row["tag_name"]);
-                if(!Regex.IsMatch(tag??"",@"^v\d+\.\d+\.\d+-alpha\.\d+$"))continue;
+                if(!Regex.IsMatch(tag??"",@"\Av"+VersionPattern+@"\z"))continue;
                 foreach(var asset in (row["assets"] as object[]??new object[0]).OfType<Dictionary<string,object>>()){
                     if(Convert.ToString(asset["name"])!="update.json")continue;
                     string manifest=Path.Combine(work,Guid.NewGuid().ToString("N")+".json");

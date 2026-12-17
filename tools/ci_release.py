@@ -13,20 +13,22 @@ import zipfile
 from ci_plan import api, output, summary, validate_dispatch, REPO, BRANCH
 from release import VERSION, BUILD_NUMBER, ROOT, OUT, hash_file
 from publish_patch import CHANNEL_BRANCH
+from release_version import BRIDGE, version_key
 
 INPUTS = ROOT / 'build/release-inputs'
 
 
-def channel_at(sha):
-    meta = api('contents/alpha.json?ref='+sha)
+def channel_at(sha, name='current.json'):
+    meta = api('contents/'+name+'?ref='+sha)
     return json.loads(base64.b64decode(meta['content']))
 
 
 def previous(feed, version, number):
     build = feed.get('build')
-    if (feed.get('channel') != 'alpha' or feed.get('version') != version
+    if (feed.get('channel') != 'alpha' or version_key(feed['version']) > version_key(version)
             or type(build) is not int or not 0 < build < number):
-        raise ValueError('Need an earlier published build of this alpha')
+        raise ValueError('Need an earlier published build')
+    version = feed['version']
     url = f'https://github.com/{REPO}/releases/download/v{version}/QemuM-{version}-build.{build}-app.zip'
     if feed['url'] != url or not re.fullmatch('[a-f0-9]{64}', feed['sha256']):
         raise ValueError('Invalid update metadata')
@@ -44,7 +46,8 @@ def check_refs(sha):
 
 def resolve(sha):
     channel = check_refs(sha)
-    prior = previous(channel_at(channel), VERSION, BUILD_NUMBER)
+    name = 'alpha.json' if VERSION == BRIDGE else 'current.json'
+    prior = previous(channel_at(channel, name), VERSION, BUILD_NUMBER)
     setup = (ROOT / 'src/launcher/Setup.cs').read_text('utf-8-sig')
     url = re.search(r'PythonUrl="(https://www\.python\.org/ftp/python/[^"]+)"', setup)[1]
     digest = re.search(r'PythonHash="([a-f0-9]{64})"', setup)[1]
@@ -94,6 +97,9 @@ def publish(sha):
     feed = json.loads((OUT/'update.json').read_bytes())
     if channel != receipt['channel_commit'] or channel_at(channel) != feed:
         raise ValueError('Reconcile published channel')
+    legacy = channel_at(channel, 'alpha.json')
+    if legacy['version'] != BRIDGE or (VERSION == BRIDGE and legacy != feed):
+        raise ValueError('Reconcile legacy update channel')
     assets = {x['name']:x['digest'] for x in api('releases/tags/v'+VERSION)['assets']}
     verify_assets(assets, receipt['package'], OUT)
 

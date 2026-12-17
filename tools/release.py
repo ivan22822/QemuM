@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+from release_version import VERSION_PATTERN
 import shutil
 import subprocess
 import tempfile
@@ -42,7 +43,7 @@ def compile_launcher(output, main, sources, resources=()):
 
 
 def release(patch=False):
-    if not re.fullmatch(r'\d+\.\d+\.\d+-alpha\.\d+', VERSION):
+    if not VERSION_PATTERN.fullmatch(VERSION):
         raise ValueError('Unsupported version')
     icon = build_icon()
     OUT.mkdir(parents=True, exist_ok=True)
