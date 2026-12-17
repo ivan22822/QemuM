@@ -6,7 +6,7 @@
 
 Start a single VM or a whole lab. Switch between running guests, manage their network connections and restore disk snapshots from one Windows application.
 
-[Download installer](https://github.com/ivan22822/QemuM/releases/download/v0.2.0/QemuM-0.2.0-Setup.exe) · [Releases](https://github.com/ivan22822/QemuM/releases/tag/v0.2.0) · [User guide in Russian](docs/ALPHA-GUIDE.md) · [Русский](README.ru.md)
+[Download installer](https://github.com/ivan22822/QemuM/releases/download/v0.2.1/QemuM-0.2.1-Setup.exe) · [Releases](https://github.com/ivan22822/QemuM/releases/tag/v0.2.1) · [User guide in Russian](docs/ALPHA-GUIDE.md) · [Русский](README.ru.md)
 
 </div>
 
@@ -18,7 +18,7 @@ Start a single VM or a whole lab. Switch between running guests, manage their ne
 
 Install 0.1.0-alpha.8 first if you use the legacy updater. Reopen Updates after installation to check for the next release.
 
-1. Download and run the [Windows x64 installer](https://github.com/ivan22822/QemuM/releases/download/v0.2.0/QemuM-0.2.0-Setup.exe). Setup uses a detected QEMU installation or offers to install it.
+1. Download and run the [Windows x64 installer](https://github.com/ivan22822/QemuM/releases/download/v0.2.1/QemuM-0.2.1-Setup.exe). Setup uses a detected QEMU installation or offers to install it.
 2. Create a VM and select a disk or ISO. For WHPX hardware acceleration, enable firmware virtualization and the Windows Hypervisor Platform feature. Software acceleration through TCG is also available.
 3. For a lab, switch to lab mode, add VMs, and open the network editor. Configure addresses in the guests and verify connectivity from within their operating systems.
 
@@ -26,7 +26,7 @@ Use **↑ / ↓** to select a VM or lab, **Enter** to start it, and **Esc** to c
 
 Use the arrow to the left of a lab name to show its machines. The overview shows the machine or lab state in a single large label.
 
-The **…** menu on a VM offers ZIP restore, ZIP export, diagnostics and deletion. Open **Параметры** at the top right for configuration and additional VM actions. On a lab, use **…** to edit the name or members, duplicate the lab, export a report or remove the folder. **Параметры** groups network actions. The circled **i** beside the tabs opens lab help.
+The **…** menu on a VM offers ZIP restore, ZIP export, diagnostics and deletion. Open **Параметры** at the top right for configuration and additional VM actions. On a lab, use **…** to edit the name or members, duplicate the lab, export a report or remove the folder. Open **Параметры → Сеть и соединения** to edit the lab network. Use the dashboard to add adapters, switch networks, restart a running VM or force it to stop. The circled **i** beside the tabs opens lab help.
 
 ## Running machines
 

@@ -405,9 +405,6 @@ sealed partial class MainWindow {
         string standDescription=J.S(selectedStand,"description");if(!String.IsNullOrWhiteSpace(standDescription)){var desc=Theme.Label(standDescription,10,Theme.Muted);desc.Margin=new Padding(0,0,0,2);desc.MaximumSize=new Size(Math.Max(260,detail.Width-80),0);stack.Controls.Add(desc);}
         var configure=Theme.Flow();configure.MaximumSize=new Size(Math.Max(260,detail.ClientSize.Width-80),0);
         configure.Controls.Add(Theme.Button("Сеть и соединения",()=>OpenNetworkWorkspace(selectedStand)));
-        if(J.A(J.V(selectedStand,"switches")).Length>0)
-            configure.Controls.Add(Theme.Button("Горячая сеть",OpenHotNetwork));
-        configure.Controls.Add(Theme.Button("Временная карта",()=>OpenStandNic(selectedStand,null)));
         stack.Controls.Add(configure);
         string standId=J.S(selectedStand,"id");
         var operations=Theme.Flow();operations.MaximumSize=new Size(Math.Max(260,detail.ClientSize.Width-80),0);operations.Controls.Add(Theme.Button("Запустить / продолжить",()=>PlanStand(standId,"start"),true));
@@ -491,7 +488,7 @@ sealed partial class MainWindow {
         if(state==null)return "";
         string choice=J.S(state,"choice");
         var target=J.A(J.V(state,"targets")).FirstOrDefault(t=>J.S(t,"id")==choice);
-        if(J.B(state,"unknown")||target==null)return "Маршрут не подтверждён · открой горячую сеть для сверки";
+        if(J.B(state,"unknown")||target==null)return "Маршрут не подтверждён · открой «Сверить маршрут» в дашборде";
         return J.S(J.V(state,"endpoint"),"nic")+" → "+J.S(target,"name")+
             (J.B(state,"connected")?" · проверь IP и обнови DHCP":" · канал отключён");
     }
@@ -736,10 +733,10 @@ sealed partial class MainWindow {
                 request["allow_external"]=external;
                 Run("Переключаю сеть…",()=>Backend.Call("stand_hot_network",request),result=>{
                     if(J.S(selectedStand,"id")==id)PresentRoute(result);
-                    MessageBox.Show(this,J.B(result,"connected")?"Подключено к «"+J.S(selectedOption,"name")+"». Проверь IP в гостевой ОС и при необходимости обнови DHCP.":"Маршрут записан, но канал отключён. Открой горячую сеть для сверки.","Горячая сеть");
+                    MessageBox.Show(this,J.B(result,"connected")?"Подключено к «"+J.S(selectedOption,"name")+"». Проверь IP в гостевой ОС и при необходимости обнови DHCP.":"Маршрут записан, но канал отключён. Открой «Сверить маршрут» в дашборде.","Горячая сеть");
                 },error=>{
                     if(J.S(selectedStand,"id")==id){PresentRoute(J.O("unknown",true));RefreshNicCard(id);}
-                    MessageBox.Show(this,error.Message+" Открой горячую сеть для сверки перед повтором.","Горячая сеть");
+                    MessageBox.Show(this,error.Message+" Открой «Сверить маршрут» в дашборде перед повтором.","Горячая сеть");
                 },false);
             }
         });

@@ -132,11 +132,7 @@ sealed partial class MainWindow {
             await WaitNic(()=>caption("Нужна сверка карты"),"late VM state");
         }
         for(int pass=0;pass<2;pass++){
-            var disclosure=NicControls(standDetail).OfType<ConfigurationDisclosure>().First(d=>d.Visible);
-            disclosure.Expanded=true;
-            var open=NicControls(standInspector).OfType<Button>().Single(b=>b.Text=="Временная карта");
-            await WaitNic(()=>open.Visible&&open.Enabled,"action visible");
-            open.PerformClick();
+            OpenStandNic(selectedStand,null);
             Func<StandNicDialog> current=()=>Application.OpenForms.OfType<StandNicDialog>().SingleOrDefault();
             await WaitNic(()=>current()!=null&&current().Visible,"dialog");
             var dialog=current();

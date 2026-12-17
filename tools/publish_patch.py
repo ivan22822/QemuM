@@ -164,6 +164,8 @@ def main():
             body += '\nПосле установки снова откройте «Сервис → Обновления» для перехода на 0.2.0 после её выхода.\n'
         if VERSION == '0.2.0':
             body += '\nНастройка сетевых карт работающих ВМ, VLAN, NAT и восстановление операций. Серия 0.x находится в разработке.\n'
+        if VERSION == '0.2.1':
+            body += '\nМеню «Параметры» стало короче. Сетевые карты работающих ВМ, перезагрузка и принудительная остановка доступны в дашборде.\n'
         if api('git/ref/heads/'+CHANNEL_BRANCH)['object']['sha'] != old:
             raise RuntimeError('Channel changed during upload')
         release = api('releases/'+str(release['id']), 'PATCH', {'body': body, 'draft': False})

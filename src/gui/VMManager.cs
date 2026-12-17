@@ -146,7 +146,7 @@ sealed partial class MainWindow : SmoothForm {
     protected override void ScaleControl(SizeF factor,BoundsSpecified specified){layoutScale*=factor.Width;base.ScaleControl(factor,specified);}
     EmbeddedToolPage liveLogPage,snapshotPage;AdapterCards adapterCards;SnapshotsWindow bootSnapshots;string bootSnapshotsName;
     StateStage machineStage;LibraryModeSwitch libraryMode;
-    Button machineRestart,machineStop,machineDoctor,machineDelete;
+    Button machineDoctor,machineDelete;
     ConfigurationInspector machineInspector;readonly Label machineStateText=Theme.Label("",12,Theme.Muted);
     readonly Label mediaSummary=Theme.Label("",10,Theme.Muted);
     readonly Button startButton,pauseButton,shutdownButton,logsButton,consoleButton;
@@ -241,10 +241,8 @@ sealed partial class MainWindow : SmoothForm {
         machineInspector=new ConfigurationInspector("Параметры",()=>EditVm(selected));
         var commands=Theme.Flow();
         machineDoctor=Theme.Button("Диагностика VM",()=>RunDoctor(selected));
-        machineRestart=Theme.Button("Перезагрузка",()=>ControlVm(selected,"reset"));
-        machineStop=Theme.Button("Остановить QEMU",()=>ControlVm(selected,"quit"),false,true);
         machineDelete=Theme.Button("Удалить VM",()=>DeleteVm(selected),false,true);
-        commands.Controls.AddRange(new Control[]{machineDoctor,machineRestart,machineStop,machineDelete});
+        commands.Controls.AddRange(new Control[]{machineDoctor,machineDelete});
         machineInspector.AddAction(commands);
 
         var contextActions=Theme.Flow();contextActions.Dock=DockStyle.None;contextActions.WrapContents=true;contextActions.Visible=false;
@@ -391,7 +389,7 @@ sealed partial class MainWindow : SmoothForm {
         var menu=NightMenuRenderer.Create(uiComponents);
         for(int index=0;index<entries.Length;index+=2){var action=(Action)entries[index+1];string label=(string)entries[index];
             var item=NightMenuRenderer.Add(menu,label,(sender,args)=>action());
-            item.Danger=label=="Удалить VM"||label=="Остановить QEMU"||label=="Принудительно выключить"||label=="Удалить папку стенда";}
+            item.Danger=label=="Удалить VM"||label=="Принудительно выключить"||label=="Удалить папку стенда";}
         return menu;
     }
     void ShowLibraryMenu(Control anchor,params object[] entries) {
@@ -561,7 +559,6 @@ sealed partial class MainWindow : SmoothForm {
         startButton.Enabled=row!=null&&!Busy&&!modeSaving&&!modeUnconfirmed&&fresh&&new[]{"stopped","error"}.Contains(vmState);
         pauseButton.Enabled=shutdownButton.Enabled=row!=null&&!Busy&&fresh&&running;
         machineDoctor.Enabled=machineDelete.Enabled=row!=null&&!Busy;
-        machineRestart.Enabled=machineStop.Enabled=shutdownButton.Enabled;
         string unavailable=row==null?"Выбери виртуальную машину.":Busy?"Дождись завершения операции.":!fresh?"Дождись подтверждения текущего состояния.":vmState=="recovery-required"?"Сначала проверь незавершённые операции снимков.":running?"Машина уже запущена.":"Запуск недоступен в текущем состоянии.";
         startButton.AccessibleDescription=startButton.Enabled?(vmState=="error"?"Повторный запуск после предупреждения и проверки.":"Запустить виртуальную машину."):unavailable;actionTips.SetToolTip(startButton,startButton.AccessibleDescription);
         ((PolarButton)pauseButton).Primary=vmState=="paused";pauseButton.ForeColor=vmState=="paused"?Theme.OnAccent:Theme.Text;pauseButton.Text=vmState=="paused"?"Продолжить":"Приостановить";((PolarButton)pauseButton).IconName=vmState=="paused"?"play":"pause";
