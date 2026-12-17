@@ -1,3 +1,3 @@
 # QemuM update channel
 
-Sources: 7b68fddb3f5049c0a7ffde9d75667d3aa0c1a663
+Sources: 48f4128a030af235daf13a5f24dce1f5b0243313
